@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: mediwise
+  cloud:
+    nacos:
+      # Nacos 地址（含端口）
+      server-addr: ${NACOS_ADDR:132.232.245.216:8848}
+      # 服务端 auth_enabled=false，无需账号密码。
+      # 注意：若配了 username/password，客户端会先调登录接口，
+      # 而 Nacos 2.2.3 在关闭鉴权时该接口可能返回 500，导致启动失败。
+      config:
+        # 拉取 Data ID = mediwise.yaml
+        file-extension: yaml
+        group: DEFAULT_GROUP
+        namespace: ${NACOS_NAMESPACE:0618dcd5-ef7f-4c88-be18-119d626ef6ca}
+        refresh-enabled: true
+      discovery:
+        enabled: false
+
+logging:
+  level:
+    com.alibaba.nacos: info

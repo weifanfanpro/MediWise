@@ -1,0 +1,17 @@
+# ============================================================
+# 本地兜底配置
+# 业务配置全部在 Nacos：Data ID = mediwise.yaml（来源 back/nacos/mediwise.yaml）
+# 本文件只保留与 Nacos 无关的启动项
+# ============================================================
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 20MB
+
+logging:
+  level:
+    com.mediwise: info

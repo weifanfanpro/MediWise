@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知栏小图标：药丸形状，单色（系统会着色） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M4.22,11.29l7.07,-7.07c1.95,-1.95 5.1,-1.95 7.07,0c1.95,1.95 1.95,5.1 0,7.07l-7.07,7.07c-1.95,1.95 -5.1,1.95 -7.07,0C2.27,16.41 2.27,13.24 4.22,11.29zM13.06,5.51l-3.54,3.54l5.66,5.66l3.54,-3.54c1.17,-1.17 1.17,-3.07 0,-4.24C17.55,5.76 15.65,5.76 14.48,6.93L13.06,5.51z" />
+</vector>

@@ -1,0 +1,48 @@
+package com.mediwise.data.model
+
+import com.google.gson.annotations.SerializedName
+
+/** AI 会话，对应后端 AiChatSession。 */
+data class AiChatSession(
+    @SerializedName("id") val id: Long,
+    @SerializedName("userId") val userId: String? = null,
+    @SerializedName("title") val title: String? = null,
+    @SerializedName("createdAt") val createdAt: String? = null,
+    @SerializedName("updatedAt") val updatedAt: String? = null
+)
+
+/** 发送消息请求。 */
+data class AiChatSendRequest(
+    @SerializedName("sessionId") val sessionId: Long? = null,
+    @SerializedName("message") val message: String,
+    @SerializedName("deepThinking") val deepThinking: Boolean = false,
+    @SerializedName("webSearch") val webSearch: Boolean = false,
+    @SerializedName("consultMedicineId") val consultMedicineId: Long? = null
+)
+
+/** AI 回复。 */
+data class AiChatResponse(
+    @SerializedName("sessionId") val sessionId: Long? = null,
+    @SerializedName("title") val title: String? = null,
+    @SerializedName("content") val content: String? = null,
+    @SerializedName("reasoning") val reasoning: String? = null,
+    @SerializedName("deepThinking") val deepThinking: Boolean? = null,
+    @SerializedName("suggestion") val suggestion: Suggestion? = null
+) {
+    data class Suggestion(
+        @SerializedName("reasonable") val reasonable: Boolean? = null,
+        @SerializedName("summary") val summary: String? = null,
+        @SerializedName("suggestedDailyFrequency") val suggestedDailyFrequency: Int? = null,
+        @SerializedName("suggestedTimes") val suggestedTimes: List<String>? = null,
+        @SerializedName("suggestedDoseText") val suggestedDoseText: String? = null,
+        @SerializedName("suggestedMealTiming") val suggestedMealTiming: String? = null,
+        @SerializedName("notes") val notes: String? = null
+    )
+}
+
+/** 更新资料请求。 */
+data class UpdateProfileRequest(
+    @SerializedName("nickName") val nickName: String? = null,
+    @SerializedName("avatarUrl") val avatarUrl: String? = null,
+    @SerializedName("gender") val gender: Int? = null
+)

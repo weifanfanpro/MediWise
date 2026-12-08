@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- CameraX 拍照临时文件 -->
+    <cache-path
+        name="camera_cache"
+        path="." />
+    <external-cache-path
+        name="external_camera_cache"
+        path="." />
+</paths>

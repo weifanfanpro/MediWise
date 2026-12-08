@@ -1,0 +1,80 @@
+package com.mediwise.data.repository
+
+import com.mediwise.data.local.TokenStore
+import com.mediwise.data.model.BindFamilyRequest
+import com.mediwise.data.model.FamilyPendingMedicine
+import com.mediwise.data.model.FamilyRelation
+import com.mediwise.data.model.MedicineInfo
+import com.mediwise.data.model.MedicineLibraryItem
+import com.mediwise.data.model.PageResult
+import com.mediwise.data.model.Pharmacy
+import com.mediwise.data.remote.ApiService
+import com.mediwise.data.remote.apiCall
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/** 家庭关怀：成员绑定与待激活药品。 */
+class FamilyRepository(private val api: ApiService, private val tokenStore: TokenStore) {
+
+    suspend fun relations(): List<FamilyRelation> = apiCall(tokenStore) { api.familyRelations() }
+
+    suspend fun bind(targetUserId: String) {
+        apiCall(tokenStore) { api.bindFamily(BindFamilyRequest(targetUserId.trim())) }
+    }
+
+    suspend fun unbind(relationId: Long) {
+        apiCall(tokenStore) { api.unbindFamily(relationId) }
+    }
+
+    suspend fun inbox(): List<FamilyPendingMedicine> = apiCall(tokenStore) { api.pendingInbox() }
+
+    suspend fun sent(): List<FamilyPendingMedicine> = apiCall(tokenStore) { api.pendingSent() }
+
+    suspend fun activate(id: Long) {
+        apiCall(tokenStore) { api.activatePending(id) }
+    }
+
+    suspend fun ignore(id: Long) {
+        apiCall(tokenStore) { api.ignorePending(id) }
+    }
+}
+
+/** 药品库：浏览与搜索。 */
+class LibraryRepository(private val api: ApiService, private val tokenStore: TokenStore) {
+
+    suspend fun list(page: Int = 1, size: Int = 20): PageResult<MedicineLibraryItem> =
+        apiCall(tokenStore) { api.libraryList(page, size) }
+
+    suspend fun search(keyword: String, page: Int = 1, size: Int = 20): PageResult<MedicineLibraryItem> =
+        apiCall(tokenStore) { api.librarySearch(keyword, page, size) }
+
+    suspend fun get(id: Long): MedicineLibraryItem = apiCall(tokenStore) { api.libraryItem(id) }
+}
+
+/** 附近药店（基于经纬度查询）。 */
+class PharmacyRepository(private val api: ApiService, private val tokenStore: TokenStore) {
+
+    suspend fun nearby(lat: Double, lng: Double, radius: Int = 3000): List<Pharmacy> {
+        val raw = apiCall(tokenStore) { api.nearbyPharmacies(lat, lng, radius) }
+        return raw.map { Pharmacy.fromMap(it) }
+    }
+}
+
+/** 药品拍照识别（后端 OCR）。 */
+class RecognizeRepository(private val api: ApiService, private val tokenStore: TokenStore) {
+
+    /**
+     * 上传图片并识别药品。
+     * @param bytes 图片字节
+     * @param fileName 文件名（含扩展名）
+     */
+    suspend fun recognize(bytes: ByteArray, fileName: String = "medicine.jpg"): MedicineInfo {
+        val part = MultipartBody.Part.createFormData(
+            "file",
+            fileName,
+            bytes.toRequestBody("image/*".toMediaTypeOrNull())
+        )
+        return apiCall(tokenStore) { api.recognizeMedicine(part) }
+    }
+}
