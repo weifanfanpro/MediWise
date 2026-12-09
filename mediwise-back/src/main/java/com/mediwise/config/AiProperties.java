@@ -35,6 +35,15 @@ public class AiProperties {
      */
     private String ocrPurpose = "text_recognition";
 
+    /** 网页搜索路径：POST /v1/tools/search */
+    private String searchPath = "/v1/tools/search";
+
+    /** 联网复查返回条数（1～50）。 */
+    private int searchCount = 6;
+
+    /** 网页搜索超时（毫秒）。 */
+    private int searchTimeoutMs = 60_000;
+
     /** 单用户每日 AI 对话次数上限。 */
     private int dailyRateLimit = 30;
 
@@ -88,12 +97,32 @@ public class AiProperties {
             你是智药助理的AI健康咨询助手。你的职责是提供专业的用药指导、药物相互作用查询和健康科普。请注意：1) 你不替代医嘱，对于严重症状建议用户及时就医；2) 基于提供的药品信息给出针对性建议；3) 回答要简洁明了，适合手机阅读。
             """;
 
+    /**
+     * 联网复查：根据搜索摘要整理药品字段。
+     * 看不清 / 资料不足的字段必须 null。
+     */
+    private String webVerifyPrompt = """
+            你是药品信息核对助手。下面是用户扫药得到的药名，以及联网搜索到的网页摘要。
+            请综合可靠摘要整理药品字段，只返回 JSON，不要 markdown。
+            必须且只能包含字段：
+            name, indication, dosageSummary, isQuantifiable, doseText, totalAmountText,
+            usageMethod, dailyFrequency, mealTiming, warnings, contraindications
+            规则：摘要中未明确出现或互相矛盾的字段必须返回 null，严禁猜测编造。
+            usageMethod 仅允许 oral/topical/eye/nose/inhalation/injection/other 或 null；
+            mealTiming 仅允许 before/after/empty/none 或 null；
+            warnings/contraindications 多条用中文分号「；」合并。
+            """;
+
     public String chatCompletionsUrl() {
         return joinUrl(deepseekBaseUrl, chatCompletionsPath, "/chat/completions");
     }
 
     public String ocrUrl() {
         return joinUrl(deepseekBaseUrl, ocrPath, "/v1/tools/ocr");
+    }
+
+    public String searchUrl() {
+        return joinUrl(deepseekBaseUrl, searchPath, "/v1/tools/search");
     }
 
     private static String joinUrl(String base, String path, String defaultPath) {

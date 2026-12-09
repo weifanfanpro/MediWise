@@ -75,6 +75,8 @@ public class DashboardServiceImpl implements DashboardService {
                     .doseText(reminder.getDoseText())
                     .status(status)
                     .mealTiming(reminder.getMealTiming())
+                    .repeatMode(reminder.getRepeatMode())
+                    .customWeekdays(reminder.getCustomWeekdays())
                     .build());
         }
 

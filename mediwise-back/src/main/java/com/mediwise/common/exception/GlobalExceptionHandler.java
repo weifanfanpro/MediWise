@@ -3,9 +3,11 @@ package com.mediwise.common.exception;
 import com.mediwise.common.result.R;
 import com.mediwise.common.result.ResultCode;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * 全局异常处理：把异常统一转换成 {@link R} 结构。
@@ -42,6 +44,18 @@ public class GlobalExceptionHandler {
                 .findFirst()
                 .orElse("参数校验失败");
         return R.fail(ResultCode.PARAM_ERROR.getCode(), message);
+    }
+
+    /**
+     * 请求方法不支持 / 路径未注册：多为后端未热更新到最新接口。
+     */
+    @ExceptionHandler({
+            HttpRequestMethodNotSupportedException.class,
+            NoResourceFoundException.class
+    })
+    public R<?> handleNotFound(Exception e) {
+        log.warn("接口未命中: {}", e.getMessage());
+        return R.fail(ResultCode.PARAM_ERROR.getCode(), "接口不存在或服务未更新，请重启后端后重试");
     }
 
     /**

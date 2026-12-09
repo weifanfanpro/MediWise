@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.common.exception.BizException;
 import com.mediwise.common.util.ChinaTimeUtil;
 import com.mediwise.common.util.RedisUtil;
+import com.mediwise.config.ReminderProperties;
 import com.mediwise.dto.request.CreateReminderPlanRequest;
 import com.mediwise.dto.request.TakeMedicineRequest;
 import com.mediwise.entity.*;
@@ -35,6 +36,7 @@ public class ReminderServiceImpl implements ReminderService {
     private final PointsService pointsService;
     private final UserMapper userMapper;
     private final RedisUtil redisUtil;
+    private final ReminderProperties reminderProperties;
 
     @Override
     @Transactional
@@ -47,10 +49,7 @@ public class ReminderServiceImpl implements ReminderService {
             throw new BizException("无权操作此药品");
         }
 
-        reminderMapper.delete(
-                new LambdaQueryWrapper<Reminder>()
-                        .eq(Reminder::getUserMedicineId, request.getUserMedicineId()));
-
+        // 先取旧提醒 id 清日志，再删提醒本身（顺序反了会导致旧 id 查不到）
         List<Reminder> oldReminders = reminderMapper.selectList(
                 new LambdaQueryWrapper<Reminder>()
                         .eq(Reminder::getUserMedicineId, request.getUserMedicineId()));
@@ -59,6 +58,9 @@ public class ReminderServiceImpl implements ReminderService {
                     new LambdaQueryWrapper<ReminderLog>()
                             .eq(ReminderLog::getReminderId, old.getId()));
         }
+        reminderMapper.delete(
+                new LambdaQueryWrapper<Reminder>()
+                        .eq(Reminder::getUserMedicineId, request.getUserMedicineId()));
 
         String planId = "plan_" + request.getUserMedicineId() + "_" + System.currentTimeMillis();
         String today = ChinaTimeUtil.todayString();
@@ -151,10 +153,16 @@ public class ReminderServiceImpl implements ReminderService {
             throw new BizException("无权操作此提醒");
         }
 
+        String today = ChinaTimeUtil.todayString();
+        String date = request.getDate() == null ? today : request.getDate().trim();
+        if (!today.equals(date)) {
+            throw new BizException("只能打卡当天的提醒");
+        }
+
         ReminderLog existing = reminderLogMapper.selectOne(
                 new LambdaQueryWrapper<ReminderLog>()
                         .eq(ReminderLog::getReminderId, request.getReminderId())
-                        .eq(ReminderLog::getDate, request.getDate())
+                        .eq(ReminderLog::getDate, date)
                         .eq(ReminderLog::getOwnerUserId, userId));
         if (existing != null) {
             Map<String, Object> result = new HashMap<>();
@@ -165,9 +173,12 @@ public class ReminderServiceImpl implements ReminderService {
             return result;
         }
 
+        // 打卡窗口：计划时刻前后各 N 分钟；闹钟仍准点，与窗口独立
+        assertWithinCheckInWindow(reminder.getTime());
+
         ReminderLog reminderLog = new ReminderLog();
         reminderLog.setReminderId(request.getReminderId());
-        reminderLog.setDate(request.getDate());
+        reminderLog.setDate(date);
         reminderLog.setOwnerUserId(userId);
         reminderLog.setActorUserId(userId);
         reminderLog.setTakenAt(LocalDateTime.now());
@@ -233,6 +244,26 @@ public class ReminderServiceImpl implements ReminderService {
             sb.append("，").append(MEAL_BEFORE.equals(request.getMealTiming()) ? "餐前" : "餐后");
         }
         return sb.toString();
+    }
+
+    /**
+     * 校验是否在可打卡窗口内：计划时刻前后各 N 分钟。
+     * delta = 当前相对计划时刻的分钟差（负=未到点，正=已过点）。
+     */
+    private void assertWithinCheckInWindow(String reminderTime) {
+        if (reminderTime == null || reminderTime.isBlank()) {
+            throw new BizException("提醒时间无效");
+        }
+        String nowTime = ChinaTimeUtil.currentTimeString();
+        long delta = ChinaTimeUtil.minutesBetween(reminderTime.trim(), nowTime);
+        int ahead = Math.max(0, reminderProperties.getDueAheadMinutes());
+        int grace = Math.max(0, reminderProperties.getOverdueAfterMinutes());
+        if (delta < -ahead) {
+            throw new BizException("还未到服药时间，请于 " + reminderTime.trim() + " 前后" + ahead + "分钟内打卡");
+        }
+        if (delta > grace) {
+            throw new BizException("已超过打卡窗口，本次提醒已逾期");
+        }
     }
 
     private double parseTotalAmount(String totalText) {

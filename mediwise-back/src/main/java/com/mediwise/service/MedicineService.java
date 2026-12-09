@@ -1,5 +1,6 @@
 package com.mediwise.service;
 
+import com.mediwise.dto.response.WebVerifyResponse;
 import com.mediwise.entity.Medicine;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -33,4 +34,19 @@ public interface MedicineService {
      * @param medicine 必须带 id，其余为待写入字段
      */
     void update(Medicine medicine);
+
+    /**
+     * 联网复查：DeepSeek 网页搜索 + 可选结构化建议，供用户参考采用。
+     *
+     * @param medicineId 扫药落库后的 medicines.id
+     */
+    WebVerifyResponse webVerify(Long medicineId);
+
+    /**
+     * 作废扫药结果：删除尚未入箱引用的 medicines 档案。
+     * 若已被药箱引用则拒绝删除，避免悬空外键。
+     *
+     * @param medicineId 扫药落库后的 medicines.id
+     */
+    void discard(Long medicineId);
 }

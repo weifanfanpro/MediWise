@@ -48,7 +48,9 @@ data class ReminderItem(
     @SerializedName("time") val time: String? = null,
     @SerializedName("doseText") val doseText: String? = null,
     @SerializedName("status") val status: String? = null,
-    @SerializedName("mealTiming") val mealTiming: String? = null
+    @SerializedName("mealTiming") val mealTiming: String? = null,
+    @SerializedName("repeatMode") val repeatMode: String? = null,
+    @SerializedName("customWeekdays") val customWeekdays: String? = null
 )
 
 data class LogItem(

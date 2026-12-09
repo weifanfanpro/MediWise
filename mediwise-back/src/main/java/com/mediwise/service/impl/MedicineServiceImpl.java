@@ -10,8 +10,13 @@ import com.mediwise.common.exception.BizException;
 import com.mediwise.common.util.MinioUtil;
 import com.mediwise.common.util.RedisUtil;
 import com.mediwise.config.AiProperties;
+import com.mediwise.dto.response.MedicineSuggestionVO;
+import com.mediwise.dto.response.WebSearchHitVO;
+import com.mediwise.dto.response.WebVerifyResponse;
 import com.mediwise.entity.Medicine;
+import com.mediwise.entity.UserMedicine;
 import com.mediwise.mapper.MedicineMapper;
+import com.mediwise.mapper.UserMedicineMapper;
 import com.mediwise.service.MedicineService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +37,7 @@ import static com.mediwise.common.constant.AppConstants.REDIS_RATE_RECOGNIZE;
 public class MedicineServiceImpl implements MedicineService {
 
     private final MedicineMapper medicineMapper;
+    private final UserMedicineMapper userMedicineMapper;
     private final MinioUtil minioUtil;
     private final RedisUtil redisUtil;
     private final AiProperties aiProperties;
@@ -176,6 +182,175 @@ public class MedicineServiceImpl implements MedicineService {
         existing.setContraindications(medicine.getContraindications());
         existing.setUpdatedAt(LocalDateTime.now());
         medicineMapper.updateById(existing);
+    }
+
+    @Override
+    public void discard(Long medicineId) {
+        if (medicineId == null) {
+            throw new BizException("药品 ID 不能为空");
+        }
+        Medicine existing = medicineMapper.selectById(medicineId);
+        if (existing == null) {
+            // 已不存在视为作废成功，便于客户端幂等返回
+            return;
+        }
+        Long refs = userMedicineMapper.selectCount(
+                new LambdaQueryWrapper<UserMedicine>().eq(UserMedicine::getMedicineId, medicineId));
+        if (refs != null && refs > 0) {
+            throw new BizException("该药品已加入药箱，无法作废扫描结果");
+        }
+        medicineMapper.deleteById(medicineId);
+    }
+
+    @Override
+    public WebVerifyResponse webVerify(Long medicineId) {
+        ensureApiKey();
+        Medicine medicine = getById(medicineId);
+        String name = blankToNull(medicine.getName());
+        if (name == null) {
+            throw new BizException("药品名称缺失，无法联网复查");
+        }
+
+        // 搜索词控制在 128 字符内（DeepSeek 限制）
+        String query = truncate("药品 " + name + " 说明书 用法用量 适应症 注意事项", 128);
+        List<WebSearchHitVO> hits = callDeepSeekSearch(query, name);
+        MedicineSuggestionVO suggestion = null;
+        if (!hits.isEmpty()) {
+            suggestion = structureFromSearch(name, hits);
+        }
+
+        return WebVerifyResponse.builder()
+                .query(query)
+                .results(hits)
+                .suggestion(suggestion)
+                .build();
+    }
+
+    /**
+     * DeepSeek 网页搜索 POST /v1/tools/search
+     */
+    private List<WebSearchHitVO> callDeepSeekSearch(String query, String oriQuestion) {
+        JSONObject body = JSONUtil.createObj();
+        body.set("query", query);
+        body.set("count", Math.min(50, Math.max(1, aiProperties.getSearchCount())));
+        body.set("need_content", false);
+        body.set("ori_question", truncate(oriQuestion, 128));
+
+        String url = aiProperties.searchUrl();
+        log.info("调用 DeepSeek 网页搜索，url={}, query={}", url, query);
+
+        String result;
+        try {
+            result = HttpUtil.createPost(url)
+                    .header("Authorization", "Bearer " + aiProperties.getDeepseekApiKey())
+                    .header("Content-Type", "application/json")
+                    .body(body.toString())
+                    .timeout(Math.max(15_000, aiProperties.getSearchTimeoutMs()))
+                    .execute()
+                    .body();
+        } catch (Exception e) {
+            log.error("DeepSeek 网页搜索网络异常", e);
+            throw new BizException("联网搜索失败，请稍后重试");
+        }
+
+        JSONObject json = JSONUtil.parseObj(result);
+        if (json.containsKey("error")) {
+            String errMsg = json.getJSONObject("error").getStr("message");
+            throw new BizException("联网搜索失败：" + (errMsg != null ? errMsg : "未知错误"));
+        }
+
+        JSONArray results = json.getJSONArray("results");
+        List<WebSearchHitVO> hits = new ArrayList<>();
+        if (results == null) {
+            return hits;
+        }
+        for (int i = 0; i < results.size(); i++) {
+            JSONObject item = results.getJSONObject(i);
+            hits.add(WebSearchHitVO.builder()
+                    .rerankScore(item.getDouble("rerank_score"))
+                    .title(item.getStr("title"))
+                    .url(item.getStr("url"))
+                    .snippet(item.getStr("snippet"))
+                    .summary(item.getStr("summary"))
+                    .siteName(item.getStr("site_name"))
+                    .siteIcon(item.getStr("site_icon"))
+                    .date(item.getStr("date"))
+                    .authority(item.getInt("authority"))
+                    .build());
+        }
+        return hits;
+    }
+
+    /** 用搜索摘要调用 Chat Completions 整理建议字段。 */
+    private MedicineSuggestionVO structureFromSearch(String medicineName, List<WebSearchHitVO> hits) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("药名：").append(medicineName).append("\n\n搜索摘要：\n");
+        int limit = Math.min(hits.size(), 5);
+        for (int i = 0; i < limit; i++) {
+            WebSearchHitVO hit = hits.get(i);
+            sb.append("[").append(i + 1).append("] ")
+                    .append(hit.getTitle() == null ? "" : hit.getTitle())
+                    .append(" | ")
+                    .append(hit.getSiteName() == null ? "" : hit.getSiteName())
+                    .append("\n");
+            String text = hit.getSummary();
+            if (text == null || text.isBlank()) {
+                text = hit.getSnippet();
+            }
+            if (text != null) {
+                sb.append(text).append("\n\n");
+            }
+        }
+
+        try {
+            JSONObject body = JSONUtil.createObj();
+            body.set("model", aiProperties.getDeepseekModel());
+            body.set("messages", JSONUtil.createArray()
+                    .put(JSONUtil.createObj()
+                            .set("role", "user")
+                            .set("content", aiProperties.getWebVerifyPrompt() + "\n\n" + sb)));
+            body.set("temperature", aiProperties.getStructureTemperature());
+            body.set("stream", false);
+
+            String result = HttpUtil.createPost(aiProperties.chatCompletionsUrl())
+                    .header("Authorization", "Bearer " + aiProperties.getDeepseekApiKey())
+                    .header("Content-Type", "application/json")
+                    .body(body.toString())
+                    .timeout(Math.max(30_000, aiProperties.getStructureTimeoutMs()))
+                    .execute()
+                    .body();
+
+            JSONObject json = JSONUtil.parseObj(result);
+            if (json.containsKey("error")) {
+                log.warn("联网复查结构化失败: {}", json.getJSONObject("error").getStr("message"));
+                return null;
+            }
+            JSONArray choices = json.getJSONArray("choices");
+            if (choices == null || choices.isEmpty()) {
+                return null;
+            }
+            String content = choices.getJSONObject(0).getJSONObject("message").getStr("content");
+            if (content == null || content.isBlank()) {
+                return null;
+            }
+            JSONObject obj = JSONUtil.parseObj(stripMarkdownFence(content));
+            return MedicineSuggestionVO.builder()
+                    .name(blankToNull(obj.getStr("name")))
+                    .indication(blankToNull(obj.getStr("indication")))
+                    .dosageSummary(blankToNull(obj.getStr("dosageSummary")))
+                    .isQuantifiable(obj.getBool("isQuantifiable"))
+                    .doseText(blankToNull(obj.getStr("doseText")))
+                    .totalAmountText(blankToNull(obj.getStr("totalAmountText")))
+                    .usageMethod(blankToNull(obj.getStr("usageMethod")))
+                    .dailyFrequency(obj.getInt("dailyFrequency"))
+                    .mealTiming(blankToNull(obj.getStr("mealTiming")))
+                    .warnings(readTextOrJoinArray(obj, "warnings"))
+                    .contraindications(readTextOrJoinArray(obj, "contraindications"))
+                    .build();
+        } catch (Exception e) {
+            log.warn("联网复查结构化异常，仍返回搜索列表", e);
+            return null;
+        }
     }
 
     /**
@@ -391,5 +566,16 @@ public class MedicineServiceImpl implements MedicineService {
     private static String blankToDefault(String value, String fallback) {
         String normalized = blankToNull(value);
         return normalized == null ? fallback : normalized;
+    }
+
+    private static String truncate(String value, int maxChars) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        if (trimmed.length() <= maxChars) {
+            return trimmed;
+        }
+        return trimmed.substring(0, maxChars);
     }
 }

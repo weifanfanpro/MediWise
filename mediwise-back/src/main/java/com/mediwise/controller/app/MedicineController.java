@@ -2,6 +2,7 @@ package com.mediwise.controller.app;
 
 import com.mediwise.common.exception.BizException;
 import com.mediwise.common.result.R;
+import com.mediwise.dto.response.WebVerifyResponse;
 import com.mediwise.entity.Medicine;
 import com.mediwise.service.MedicineService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -51,6 +52,34 @@ public class MedicineController {
     @GetMapping("/{id}")
     public R<Medicine> getById(@PathVariable Long id) {
         return R.ok(medicineService.getById(id));
+    }
+
+    /**
+     * 联网复查：按药名调用 DeepSeek 网页搜索，并给出可选用的字段建议。
+     */
+    @PostMapping("/{id}/web-verify")
+    public R<WebVerifyResponse> webVerify(@PathVariable Long id) {
+        return R.ok(medicineService.webVerify(id));
+    }
+
+    /**
+     * 用户采用联网建议后，回写 medicines 档案（不入公共药品库）。
+     */
+    @PutMapping("/{id}")
+    public R<Medicine> update(@PathVariable Long id, @RequestBody Medicine body) {
+        body.setId(id);
+        medicineService.update(body);
+        return R.ok(medicineService.getById(id));
+    }
+
+    /**
+     * 作废扫药结果：删除尚未入箱的 medicines 档案。
+     * 使用 POST 避免部分环境对 DELETE 路由未热更新时落到「系统繁忙」。
+     */
+    @PostMapping("/{id}/discard")
+    public R<Void> discard(@PathVariable Long id) {
+        medicineService.discard(id);
+        return R.ok();
     }
 
     @GetMapping("/by-name")

@@ -30,6 +30,7 @@ import com.mediwise.data.model.UpdateUserMedicineRequest
 import com.mediwise.data.model.UserInfo
 import com.mediwise.data.model.UserMedicine
 import com.mediwise.data.model.UserMedicineDetail
+import com.mediwise.data.model.WebVerifyResult
 import okhttp3.MultipartBody
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -271,4 +272,22 @@ interface ApiService {
     @Multipart
     @POST("api/app/medicine/recognize")
     suspend fun recognizeMedicine(@Part files: List<MultipartBody.Part>): ApiResponse<MedicineInfo>
+
+    @GET("api/app/medicine/{id}")
+    suspend fun getMedicineArchive(@Path("id") id: Long): ApiResponse<MedicineInfo>
+
+    /** 联网复查：DeepSeek 网页搜索 + 字段建议。 */
+    @POST("api/app/medicine/{id}/web-verify")
+    suspend fun webVerifyMedicine(@Path("id") id: Long): ApiResponse<WebVerifyResult>
+
+    /** 采用联网建议后回写药档。 */
+    @PUT("api/app/medicine/{id}")
+    suspend fun updateMedicineArchive(
+        @Path("id") id: Long,
+        @Body body: MedicineInfo
+    ): ApiResponse<MedicineInfo>
+
+    /** 作废扫药结果（未入箱的 medicines 档案）。 */
+    @POST("api/app/medicine/{id}/discard")
+    suspend fun discardMedicineArchive(@Path("id") id: Long): ApiResponse<Unit>
 }

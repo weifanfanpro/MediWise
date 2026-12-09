@@ -50,6 +50,8 @@ import com.mediwise.ui.screen.profile.ProfileEditScreen
 import com.mediwise.ui.screen.profile.ProfileEditViewModel
 import com.mediwise.ui.screen.reminder.ReminderSettingScreen
 import com.mediwise.ui.screen.reminder.ReminderSettingViewModel
+import com.mediwise.ui.screen.scan.ScanResultScreen
+import com.mediwise.ui.screen.scan.ScanResultViewModel
 import com.mediwise.ui.screen.scan.ScanViewModel
 import com.mediwise.ui.screen.stock.StockScreen
 import com.mediwise.ui.screen.stock.StockViewModel
@@ -74,12 +76,14 @@ object Routes {
     const val FAMILY = "family"
     const val PHARMACY = "pharmacy"
     const val CAMERA = "camera"
+    const val SCAN_RESULT = "scan/result/{medicineId}"
     const val STOCK = "stock"
     const val FEEDBACK = "feedback"
 
     fun medicineDetail(id: Long) = "medicine/detail/$id"
     fun reminderSetting(id: Long) = "reminder/$id"
     fun libraryDetail(id: Long) = "library/detail/$id"
+    fun scanResult(id: Long) = "scan/result/$id"
 }
 
 /**
@@ -127,7 +131,7 @@ fun MediWiseNavHost() {
         key = "scan-shared",
         factory = viewModelFactory {
             initializer {
-                ScanViewModel(container.recognizeRepository, container.medicineHub.medicines)
+                ScanViewModel(container.recognizeRepository)
             }
         }
     )
@@ -174,12 +178,48 @@ fun MediWiseNavHost() {
                 onOpenLibrary = { navController.navigate(Routes.LIBRARY) },
                 onOpenCamera = { navController.navigate(Routes.CAMERA) },
                 onOpenManualAdd = { navController.navigate(Routes.MEDICINE_ADD) },
-                onOpenReminder = { id -> navController.navigate(Routes.reminderSetting(id)) },
+                onOpenScanResult = { id -> navController.navigate(Routes.scanResult(id)) },
                 scanViewModel = scanViewModel,
                 onOpenFamily = { navController.navigate(Routes.FAMILY) },
                 onOpenPharmacy = { navController.navigate(Routes.PHARMACY) },
                 onOpenStock = { navController.navigate(Routes.STOCK) },
                 onOpenFeedback = { navController.navigate(Routes.FEEDBACK) }
+            )
+        }
+
+        // ===== 扫药识别结果（独立页：核对 + 联网复查）=====
+        composable(
+            route = Routes.SCAN_RESULT,
+            arguments = listOf(navArgument("medicineId") { type = NavType.LongType })
+        ) { entry ->
+            val id = entry.arguments?.getLong("medicineId") ?: return@composable
+            val vm: ScanResultViewModel = viewModel(
+                key = "scan-result-$id",
+                factory = viewModelFactory {
+                    initializer {
+                        ScanResultViewModel(
+                            id,
+                            container.recognizeRepository,
+                            container.medicineHub.medicines
+                        )
+                    }
+                }
+            )
+            ScanResultScreen(
+                viewModel = vm,
+                onBack = { navController.popBackStack() },
+                onOpenReminder = { userMedicineId ->
+                    navController.navigate(Routes.reminderSetting(userMedicineId)) {
+                        // 入箱设提醒后不必再回到结果页
+                        popUpTo(Routes.SCAN_RESULT) { inclusive = true }
+                    }
+                },
+                onLoggedOut = {
+                    navController.navigate(Routes.LOGIN) {
+                        popUpTo(0) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
             )
         }
 
@@ -263,7 +303,8 @@ fun MediWiseNavHost() {
             )
             ReminderSettingScreen(
                 viewModel = vm,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onSaved = { navController.popBackStack() }
             )
         }
 

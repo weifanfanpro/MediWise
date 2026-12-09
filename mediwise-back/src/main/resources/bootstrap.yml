@@ -1,6 +1,12 @@
 spring:
   application:
     name: mediwise
+  # 依尼 Agent 专属配置：与 mediwise.yaml 分离，本地 classpath 兜底。
+  # 正式环境可将同内容发布到 Nacos（见下方 extension-configs 注释），再打开远程拉取。
+  config:
+    import:
+      - optional:classpath:agent/mediwise-agent.yaml
+      - optional:classpath:agent/mediwise-agent-prompts.yaml
   cloud:
     nacos:
       # Nacos 地址（含端口）
@@ -9,11 +15,19 @@ spring:
       # 注意：若配了 username/password，客户端会先调登录接口，
       # 而 Nacos 2.2.3 在关闭鉴权时该接口可能返回 500，导致启动失败。
       config:
-        # 拉取 Data ID = mediwise.yaml
+        # 拉取 Data ID = mediwise.yaml（主业务配置，勿往里塞 Agent 项）
         file-extension: yaml
         group: DEFAULT_GROUP
         namespace: ${NACOS_NAMESPACE:0618dcd5-ef7f-4c88-be18-119d626ef6ca}
         refresh-enabled: true
+        # 待 Nacos 发布 mediwise-agent.yaml / mediwise-agent-prompts.yaml 后取消注释：
+        # extension-configs:
+        #   - data-id: mediwise-agent.yaml
+        #     group: DEFAULT_GROUP
+        #     refresh: true
+        #   - data-id: mediwise-agent-prompts.yaml
+        #     group: DEFAULT_GROUP
+        #     refresh: true
       discovery:
         enabled: false
 

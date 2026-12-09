@@ -66,21 +66,16 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.mediwise.common.ImageUtil
-import com.mediwise.data.model.MedicineInfo
 import com.mediwise.data.remote.UnauthorizedException
-import com.mediwise.data.repository.MedicineRepository
 import com.mediwise.data.repository.RecognizeRepository
 import com.mediwise.ui.components.AppCard
 import com.mediwise.ui.components.AppHeader
-import com.mediwise.ui.components.PillTag
-import com.mediwise.ui.components.SectionTitle
 import com.mediwise.ui.theme.AppBackground
 import com.mediwise.ui.theme.Brand
 import com.mediwise.ui.theme.BrandLight
 import com.mediwise.ui.theme.BrandLighter
 import com.mediwise.ui.theme.BrandTint
 import com.mediwise.ui.theme.Danger
-import com.mediwise.ui.theme.Success
 import com.mediwise.ui.theme.TextPrimary
 import com.mediwise.ui.theme.TextSecondary
 import com.mediwise.ui.theme.TextTertiary
@@ -102,13 +97,11 @@ data class ScanUiState(
     val recognizing: Boolean = false,
     /** 待提交的多图队列 */
     val pendingImages: List<PendingScanImage> = emptyList(),
-    val result: MedicineInfo? = null,
-    /** 已加入药箱后的 user_medicine.id，用于继续设置提醒 */
-    val addedUserMedicineId: Long? = null,
+    /** 识别成功后一次性导航到结果页的 medicines.id */
+    val navigateToResultId: Long? = null,
     val error: String? = null,
     val unauthorized: Boolean = false,
-    val toast: String? = null,
-    val adding: Boolean = false
+    val toast: String? = null
 ) {
     val canRecognize: Boolean get() = pendingImages.isNotEmpty() && !recognizing
 }
@@ -117,8 +110,7 @@ data class ScanUiState(
 const val MAX_SCAN_IMAGES = 6
 
 class ScanViewModel(
-    private val recognizeRepository: RecognizeRepository,
-    private val medicineRepository: MedicineRepository
+    private val recognizeRepository: RecognizeRepository
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ScanUiState())
@@ -130,11 +122,10 @@ class ScanViewModel(
         _state.update { s ->
             val room = (MAX_SCAN_IMAGES - s.pendingImages.size).coerceAtLeast(0)
             if (room == 0) {
-                s.copy(toast = "最多选择 $MAX_SCAN_IMAGES 张图片", result = null, error = null)
+                s.copy(toast = "最多选择 $MAX_SCAN_IMAGES 张图片", error = null)
             } else {
                 s.copy(
                     pendingImages = s.pendingImages + images.take(room),
-                    result = null,
                     error = null,
                     toast = if (images.size > room) "已达上限，仅加入前 $room 张" else null
                 )
@@ -149,24 +140,31 @@ class ScanViewModel(
         }
     }
 
-    /** 将队列中全部图片一并交给后端识别。 */
+    /** 将队列中全部图片一并交给后端识别；成功后跳转结果页。 */
     fun recognizePending() {
         val images = _state.value.pendingImages
         if (images.isEmpty() || _state.value.recognizing) return
-        _state.update { it.copy(recognizing = true, result = null, error = null) }
+        _state.update { it.copy(recognizing = true, error = null, navigateToResultId = null) }
         viewModelScope.launch {
             try {
                 val compressed = withContext(Dispatchers.Default) {
                     images.map { img -> ImageUtil.compress(img.bytes) }
                 }
                 val info = recognizeRepository.recognize(compressed)
-                // 识别成功后留在本页列出信息，不清导航；清待识队列避免重复提交
+                if (info.id <= 0L) {
+                    _state.update {
+                        it.copy(
+                            recognizing = false,
+                            error = "识别成功但未生成档案，请重试"
+                        )
+                    }
+                    return@launch
+                }
                 _state.update {
                     it.copy(
                         recognizing = false,
-                        result = info,
-                        addedUserMedicineId = null,
                         pendingImages = emptyList(),
+                        navigateToResultId = info.id,
                         error = null
                     )
                 }
@@ -183,75 +181,16 @@ class ScanViewModel(
         }
     }
 
-    /**
-     * 相机回调兼容：直接追加多拍结果（不立即识别，由用户点「开始识别」）。
-     */
+    /** 相机回调兼容：直接追加多拍结果。 */
     fun addCapturedShots(shots: List<ByteArray>) {
         addImages(shots.map { PendingScanImage(preview = it, bytes = it) })
     }
 
-    /** 仅加入药箱，仍留在扫药结果列表。 */
-    fun addToMyMedicines() {
-        ensureInBox { /* 留在本页 */ }
-    }
-
-    /**
-     * 确保已入箱后回调药箱条目 id（可继续设置提醒）。
-     * 已入箱则直接复用 [ScanUiState.addedUserMedicineId]。
-     */
-    fun ensureInBox(onReady: (Long) -> Unit) {
-        val existingId = _state.value.addedUserMedicineId
-        if (existingId != null && existingId > 0L) {
-            onReady(existingId)
-            return
-        }
-        val info = _state.value.result ?: return
-        if (_state.value.adding) return
-        val name = info.name.trim()
-        if (name.isEmpty()) {
-            _state.update { it.copy(toast = "药品名称缺失，请重新识别") }
-            return
-        }
-        _state.update { it.copy(adding = true) }
-        viewModelScope.launch {
-            try {
-                val archiveId = info.id.takeIf { it > 0L }
-                val created = medicineRepository.add(
-                    name = name,
-                    medicineId = archiveId,
-                    isQuantifiable = info.isQuantifiable,
-                    doseText = info.doseText ?: info.dosageSummary,
-                    totalAmountText = info.totalAmountText,
-                    indication = info.indication,
-                    dosageSummary = info.dosageSummary,
-                    usageMethod = info.usageMethod,
-                    dailyFrequency = info.dailyFrequency,
-                    mealTiming = info.mealTiming,
-                    suggestedSlots = info.suggestedSlots,
-                    warnings = info.warnings,
-                    contraindications = info.contraindications,
-                    rule = info.dosageSummary
-                )
-                _state.update {
-                    it.copy(
-                        adding = false,
-                        addedUserMedicineId = created.id,
-                        toast = "已加入我的药箱"
-                    )
-                }
-                onReady(created.id)
-            } catch (e: UnauthorizedException) {
-                _state.update { it.copy(adding = false, unauthorized = true) }
-            } catch (e: Exception) {
-                _state.update { it.copy(adding = false, toast = e.message ?: "添加失败") }
-            }
-        }
-    }
+    fun consumeNavigateToResult() = _state.update { it.copy(navigateToResultId = null) }
 
     fun reset() = _state.update {
         it.copy(
-            result = null,
-            addedUserMedicineId = null,
+            navigateToResultId = null,
             error = null,
             pendingImages = emptyList()
         )
@@ -261,7 +200,7 @@ class ScanViewModel(
 }
 
 /**
- * 扫药页：支持多图拍摄 / 多选相册，一并提交识别。
+ * 扫药页：多图拍摄 / 多选相册 → 识别成功后跳转独立结果页。
  */
 @Composable
 fun ScanScreen(
@@ -269,8 +208,8 @@ fun ScanScreen(
     onOpenLibrary: () -> Unit,
     onOpenCamera: () -> Unit,
     onOpenManualAdd: () -> Unit,
-    /** 入箱后进入提醒设置（参数为 user_medicine.id） */
-    onOpenReminder: (Long) -> Unit = {},
+    /** 识别成功 → 结果页（medicines.id） */
+    onOpenResult: (Long) -> Unit,
     onLoggedOut: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -292,12 +231,11 @@ fun ScanScreen(
         if (state.unauthorized) onLoggedOut()
     }
 
-    // 识别出结果后滚到信息列表，避免用户还停在拍照区
-    LaunchedEffect(state.result?.id, state.result?.name) {
-        if (state.result != null) {
-            kotlinx.coroutines.delay(120)
-            scrollState.animateScrollTo(scrollState.maxValue)
-        }
+    // 识别成功后跳转结果页，本页只保留取景与入口
+    LaunchedEffect(state.navigateToResultId) {
+        val id = state.navigateToResultId ?: return@LaunchedEffect
+        onOpenResult(id)
+        viewModel.consumeNavigateToResult()
     }
 
     state.toast?.let { msg ->
@@ -318,7 +256,7 @@ fun ScanScreen(
                 .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
         ) {
-            AppHeader(title = "扫药", subtitle = "识别后先看信息，再加入药箱或设置提醒")
+            AppHeader(title = "扫药", subtitle = "识别完成后将进入结果页核对与联网复查")
 
             ScanPreviewArea(
                 state = state,
@@ -331,7 +269,6 @@ fun ScanScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // 有待识别图时展示「开始识别」
             if (state.pendingImages.isNotEmpty()) {
                 Button(
                     onClick = viewModel::recognizePending,
@@ -435,24 +372,6 @@ fun ScanScreen(
                         Text("重新选择", color = Brand, style = MaterialTheme.typography.labelMedium)
                     }
                 }
-            }
-
-            state.result?.let { info ->
-                Spacer(Modifier.height(18.dp))
-                SectionTitle(text = "识别到的药品信息")
-                Spacer(Modifier.height(8.dp))
-                RecognizeResultCard(
-                    info = info,
-                    adding = state.adding,
-                    alreadyInBox = state.addedUserMedicineId != null,
-                    onAdd = viewModel::addToMyMedicines,
-                    onSetReminder = {
-                        viewModel.ensureInBox { userMedicineId ->
-                            onOpenReminder(userMedicineId)
-                        }
-                    },
-                    onReset = viewModel::reset
-                )
             }
 
             Spacer(Modifier.height(16.dp))
@@ -724,116 +643,6 @@ private fun ManualEntryBanner(enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RecognizeResultCard(
-    info: MedicineInfo,
-    adding: Boolean,
-    alreadyInBox: Boolean,
-    onAdd: () -> Unit,
-    onSetReminder: () -> Unit,
-    onReset: () -> Unit
-) {
-    AppCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = info.name.ifBlank { "未识别到药名" },
-                style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
-            )
-            PillTag(
-                text = if (alreadyInBox) "已入箱" else "已识别",
-                color = Success
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        // 固定字段逐条列出：未识别显示「未识别」，方便用户核对后再设提醒
-        InfoLine("药品名称", displayOrUnknown(info.name))
-        InfoLine("适应症", displayOrUnknown(info.indication))
-        InfoLine("用量概要", displayOrUnknown(info.dosageSummary))
-        InfoLine("每次用量", displayOrUnknown(info.doseText))
-        InfoLine("总量", displayOrUnknown(info.totalAmountText))
-        InfoLine("用法", usageMethodLabel(info.usageMethod))
-        InfoLine(
-            "每日次数",
-            info.dailyFrequency?.takeIf { it > 0 }?.let { "${it}次" } ?: "未识别"
-        )
-        InfoLine("服药时机", mealTimingLabel(info.mealTiming))
-        InfoLine(
-            "可计量",
-            when (info.isQuantifiable) {
-                true -> "是"
-                false -> "否"
-                null -> "未识别"
-            }
-        )
-        InfoLine("注意事项", displayOrUnknown(info.warnings), Danger)
-        InfoLine("禁忌", displayOrUnknown(info.contraindications), Danger)
-
-        Spacer(Modifier.height(14.dp))
-        Button(
-            onClick = onSetReminder,
-            enabled = !adding,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Brand)
-        ) {
-            if (adding) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-            } else {
-                Text("设置用药提醒", style = MaterialTheme.typography.labelLarge)
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = onAdd,
-            enabled = !adding && !alreadyInBox,
-            modifier = Modifier.fillMaxWidth().height(44.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = BrandLight)
-        ) {
-            Text(
-                if (alreadyInBox) "已加入药箱" else "仅加入药箱",
-                style = MaterialTheme.typography.labelLarge
-            )
-        }
-        TextButton(onClick = onReset, modifier = Modifier.align(Alignment.End).height(40.dp)) {
-            Text("重新识别", color = TextTertiary, style = MaterialTheme.typography.labelMedium)
-        }
-    }
-}
-
-private fun displayOrUnknown(value: String?): String =
-    value?.trim()?.takeIf { it.isNotEmpty() } ?: "未识别"
-
-private fun usageMethodLabel(value: String?): String {
-    val raw = value?.trim().orEmpty()
-    return when (raw.lowercase()) {
-        "oral" -> "口服"
-        "topical" -> "外用"
-        "eye" -> "滴眼"
-        "nose" -> "滴鼻"
-        "inhalation" -> "吸入"
-        "injection" -> "注射"
-        "other" -> "其他"
-        "" -> "未识别"
-        else -> raw
-    }
-}
-
-private fun mealTimingLabel(value: String?): String {
-    val raw = value?.trim().orEmpty()
-    return when (raw.lowercase()) {
-        "before" -> "餐前"
-        "after" -> "餐后"
-        "empty" -> "空腹"
-        "none" -> "无要求"
-        "" -> "未识别"
-        else -> raw
-    }
-}
-
-@Composable
 private fun TipsCard() {
     Row(
         modifier = Modifier
@@ -846,18 +655,10 @@ private fun TipsCard() {
         Icon(Icons.Filled.TipsAndUpdates, null, tint = Brand, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "建议拍药盒正面、侧面与说明书关键信息；多图会一并交给 AI 综合识别，结果仅供参考。",
+            text = "建议拍药盒正面、侧面与说明书关键信息；识别后可在结果页联网复查，结果仅供参考。",
             style = MaterialTheme.typography.labelSmall,
             color = TextTertiary,
             textAlign = TextAlign.Start
         )
-    }
-}
-
-@Composable
-private fun InfoLine(label: String, value: String, color: Color = TextSecondary) {
-    Row(modifier = Modifier.padding(vertical = 4.dp)) {
-        Text("$label：", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
-        Text(value, style = MaterialTheme.typography.bodySmall, color = color, modifier = Modifier.weight(1f))
     }
 }

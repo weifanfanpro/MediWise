@@ -23,6 +23,9 @@ public class DashboardResponse {
         private String doseText;
         private String status;
         private String mealTiming;
+        /** everyday / weekday / custom，供打卡后重排下一次闹钟 */
+        private String repeatMode;
+        private String customWeekdays;
     }
 
     @Data

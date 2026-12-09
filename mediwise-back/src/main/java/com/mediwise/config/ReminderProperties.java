@@ -10,9 +10,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *
  * <pre>
  * 状态窗口示意（到点时刻 = 0）：
- *   &lt; -dueAheadMinutes          → notYet（未到）
- *   [-dueAheadMinutes, overdueAfterMinutes] → due（待服）
- *   &gt; overdueAfterMinutes       → overdue（逾期）
+ *   &lt; -dueAheadMinutes          → notYet（未到，不可打卡）
+ *   [-dueAheadMinutes, overdueAfterMinutes] → due（待服，可打卡加分）
+ *   &gt; overdueAfterMinutes       → overdue（逾期，不可打卡）
+ * 系统闹钟仍在计划时刻准点响；若窗口内已打卡则取消当日闹钟。
  * </pre>
  *
  * @author mediwise
@@ -23,13 +24,14 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class ReminderProperties {
 
     /**
-     * 到点前多少分钟进入「待服」窗口。
-     * 0 表示正点之后才算待服（兼容旧逻辑）。
+     * 到点前多少分钟进入「待服 / 可打卡」窗口。
+     * 默认 30：例如 12:00 的提醒，11:30 起可打卡。
      */
-    private int dueAheadMinutes = 0;
+    private int dueAheadMinutes = 30;
 
     /**
-     * 到点后多少分钟内仍算「待服」；超过则判定为「逾期」。
+     * 到点后多少分钟内仍算「待服 / 可打卡」；超过则「逾期」且不可再打。
+     * 默认 30：例如 12:00 的提醒，12:30 前可打，之后逾期。
      */
     private int overdueAfterMinutes = 30;
 

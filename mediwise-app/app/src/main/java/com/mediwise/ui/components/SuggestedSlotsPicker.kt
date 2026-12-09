@@ -3,19 +3,14 @@ package com.mediwise.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -27,33 +22,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.mediwise.ui.theme.AppBorder
 import com.mediwise.ui.theme.Brand
 import com.mediwise.ui.theme.BrandTint
 import com.mediwise.ui.theme.TextPrimary
 import com.mediwise.ui.theme.TextSecondary
 import com.mediwise.ui.theme.TextTertiary
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 
 /**
  * 建议服药时段区间：HH:mm-HH:mm。
@@ -202,9 +188,10 @@ private fun TimeRangeWheelDialog(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("开始", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                         Spacer(Modifier.height(6.dp))
-                        TimeWheel(
+                        TimeHmWheel(
                             hour = startHour,
                             minute = startMinute,
+                            minuteStep = 5,
                             onHourChange = { startHour = it },
                             onMinuteChange = { startMinute = it }
                         )
@@ -219,9 +206,10 @@ private fun TimeRangeWheelDialog(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("结束", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                         Spacer(Modifier.height(6.dp))
-                        TimeWheel(
+                        TimeHmWheel(
                             hour = endHour,
                             minute = endMinute,
+                            minuteStep = 5,
                             onHourChange = { endHour = it },
                             onMinuteChange = { endMinute = it }
                         )
@@ -253,143 +241,13 @@ private fun TimeRangeWheelDialog(
     )
 }
 
-/** 时 / 分双列滚动选择（分钟步进 5）。 */
-@Composable
-private fun TimeWheel(
-    hour: Int,
-    minute: Int,
-    onHourChange: (Int) -> Unit,
-    onMinuteChange: (Int) -> Unit
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        WheelColumn(
-            values = (0..23).map { "%02d".format(it) },
-            selectedIndex = hour.coerceIn(0, 23),
-            onSelected = { onHourChange(it) }
-        )
-        Text(
-            ":",
-            style = MaterialTheme.typography.titleLarge,
-            color = TextPrimary,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 2.dp)
-        )
-        WheelColumn(
-            values = (0..11).map { "%02d".format(it * 5) },
-            selectedIndex = (minute / 5).coerceIn(0, 11),
-            onSelected = { onMinuteChange(it * 5) }
-        )
-    }
-}
-
-@Composable
-private fun WheelColumn(
-    values: List<String>,
-    selectedIndex: Int,
-    onSelected: (Int) -> Unit
-) {
-    val itemHeight = 36.dp
-    val visibleCount = 3
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex)
-    val fling = rememberSnapFlingBehavior(lazyListState = listState)
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val itemPx = with(density) { itemHeight.toPx() }
-
-    LaunchedEffect(selectedIndex) {
-        if (listState.firstVisibleItemIndex != selectedIndex) {
-            listState.scrollToItem(selectedIndex)
-        }
-    }
-
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            val offset = listState.firstVisibleItemScrollOffset
-            val idx = listState.firstVisibleItemIndex + if (offset > itemPx / 2) 1 else 0
-            idx.coerceIn(0, values.lastIndex)
-        }
-            .distinctUntilChanged()
-            .collect { onSelected(it) }
-    }
-
-    Box(
-        modifier = Modifier
-            .width(56.dp)
-            .height(itemHeight * visibleCount)
-            .clip(RoundedCornerShape(12.dp))
-            .background(BrandTint)
-            .border(1.dp, AppBorder, RoundedCornerShape(12.dp))
-    ) {
-        // 中间高亮条
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth()
-                .height(itemHeight)
-                .background(Brand.copy(alpha = 0.12f))
-                .border(1.dp, Brand.copy(alpha = 0.25f))
-        )
-        LazyColumn(
-            state = listState,
-            flingBehavior = fling,
-            contentPadding = PaddingValues(vertical = itemHeight),
-            modifier = Modifier.fillMaxWidth().height(itemHeight * visibleCount),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            items(values.size) { index ->
-                val selected = index == selectedIndex
-                Text(
-                    text = values[index],
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(itemHeight)
-                        .clickable {
-                            scope.launch { listState.animateScrollToItem(index) }
-                            onSelected(index)
-                        }
-                        .padding(vertical = 6.dp),
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (selected) Brand else TextTertiary,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                )
-            }
-        }
-        // 上下渐隐
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(itemHeight)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.85f), Color.Transparent))
-                )
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(itemHeight)
-                .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.85f)))
-                )
-        )
-    }
-}
-
 private fun normalizeTime(raw: String): String {
-    val parts = raw.split(":")
-    val h = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 0
-    val m = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+    val (h, m) = parseHm(raw)
     return formatHm(h, m)
 }
 
-private fun formatHm(h: Int, m: Int): String = "%02d:%02d".format(h, m)
-
 private fun toMinutes(time: String): Int {
-    val parts = time.split(":")
-    val h = parts.getOrNull(0)?.toIntOrNull() ?: 0
-    val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+    val (h, m) = parseHm(time)
     return h * 60 + m
 }
 

@@ -26,10 +26,13 @@ data class ReminderSettingUiState(
     val doseUnit: String = "片",
     val mealTiming: String = "none",
     val repeatMode: String = "everyday",
+    /** 自定义重复：ISO 星期 1=周一 … 7=周日 */
+    val customWeekdays: Set<Int> = emptySet(),
     val saving: Boolean = false,
     val error: String? = null,
     val toast: String? = null,
     val unauthorized: Boolean = false,
+    /** 保存成功，页面应返回上一页 */
     val saved: Boolean = false
 )
 
@@ -44,23 +47,29 @@ class ReminderSettingViewModel(
     val state: StateFlow<ReminderSettingUiState> = _state.asStateFlow()
 
     fun load() {
-        _state.update { it.copy(loading = true, error = null) }
+        _state.update { it.copy(loading = true, error = null, saved = false) }
         viewModelScope.launch {
             try {
                 val medicineDeferred = async { medicineRepository.get(medicineId) }
                 val remindersDeferred = async { reminderRepository.list() }
                 val medicine = medicineDeferred.await()
                 val existing = remindersDeferred.await().filter { it.userMedicineId == medicineId }
+                val first = existing.firstOrNull()
                 _state.update {
                     it.copy(
                         loading = false,
                         medicine = medicine,
                         reminders = existing,
-                        times = if (existing.isNotEmpty()) existing.mapNotNull { r -> r.time } else it.times,
-                        doseValue = existing.firstOrNull()?.doseValue ?: it.doseValue,
-                        doseUnit = existing.firstOrNull()?.doseUnit ?: it.doseUnit,
-                        mealTiming = existing.firstOrNull()?.mealTiming ?: it.mealTiming,
-                        repeatMode = existing.firstOrNull()?.repeatMode ?: it.repeatMode
+                        times = if (existing.isNotEmpty()) {
+                            existing.mapNotNull { r -> r.time }.ifEmpty { it.times }
+                        } else {
+                            it.times
+                        },
+                        doseValue = first?.doseValue ?: it.doseValue,
+                        doseUnit = first?.doseUnit ?: it.doseUnit,
+                        mealTiming = first?.mealTiming ?: it.mealTiming,
+                        repeatMode = first?.repeatMode ?: it.repeatMode,
+                        customWeekdays = parseWeekdays(first?.customWeekdays)
                     )
                 }
             } catch (e: UnauthorizedException) {
@@ -99,32 +108,76 @@ class ReminderSettingViewModel(
     }
 
     fun setMealTiming(v: String) = _state.update { it.copy(mealTiming = v) }
-    fun setRepeatMode(v: String) = _state.update { it.copy(repeatMode = v) }
+
+    fun setRepeatMode(v: String) = _state.update { s ->
+        // 切到自定义且尚未选日时，默认全选工作日，避免空规则导致闹钟永不触发
+        val days = if (v == "custom" && s.customWeekdays.isEmpty()) {
+            setOf(1, 2, 3, 4, 5)
+        } else {
+            s.customWeekdays
+        }
+        s.copy(repeatMode = v, customWeekdays = days)
+    }
+
+    fun toggleWeekday(day: Int) {
+        if (day !in 1..7) return
+        _state.update { s ->
+            val next = s.customWeekdays.toMutableSet()
+            if (!next.add(day)) next.remove(day)
+            // 至少保留一天
+            s.copy(customWeekdays = if (next.isEmpty()) setOf(day) else next)
+        }
+    }
+
     fun setDoseValue(v: String) = _state.update { it.copy(doseValue = v) }
     fun setDoseUnit(v: String) = _state.update { it.copy(doseUnit = v) }
 
     fun save() {
         val s = _state.value
         if (s.saving) return
+        if (s.times.any { !TIME_REGEX.matches(it.trim()) }) {
+            _state.update { it.copy(error = "请选择合法的提醒时间") }
+            return
+        }
+        if (s.repeatMode == "custom" && s.customWeekdays.isEmpty()) {
+            _state.update { it.copy(error = "自定义重复请至少选择一天") }
+            return
+        }
         _state.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             try {
                 val previousIds = s.reminders.map { it.id }
+                val weekdaysPayload = if (s.repeatMode == "custom") {
+                    s.customWeekdays.sorted().map { it.toString() }
+                } else {
+                    null
+                }
                 val created = reminderRepository.savePlan(
                     userMedicineId = medicineId,
                     frequency = s.times.size,
-                    times = s.times,
+                    times = s.times.map { it.trim() },
                     doseValue = s.doseValue,
                     doseUnit = s.doseUnit,
                     doseText = "${s.doseValue}${s.doseUnit}",
                     repeatMode = s.repeatMode,
-                    mealTiming = s.mealTiming
+                    mealTiming = s.mealTiming,
+                    customWeekdays = weekdaysPayload
                 )
-                // 同步本地闹钟：清掉旧提醒，按新计划重建
-                notifier?.onPlanSaved(previousIds, created)
+                // 补药名后写入系统闹钟，保证通知标题可读
+                val medicineName = s.medicine?.name ?: "用药提醒"
+                val forAlarm = created.map { r ->
+                    if (r.medicineName.isNullOrBlank()) r.copy(medicineName = medicineName) else r
+                }
+                notifier?.onPlanSaved(previousIds, forAlarm)
 
-                _state.update { it.copy(saving = false, toast = "提醒已保存", saved = true) }
-                load()
+                _state.update {
+                    it.copy(
+                        saving = false,
+                        toast = "提醒已保存，将按系统闹钟通知",
+                        saved = true,
+                        reminders = forAlarm
+                    )
+                }
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(saving = false, unauthorized = true) }
             } catch (e: ApiException) {
@@ -138,4 +191,17 @@ class ReminderSettingViewModel(
     }
 
     fun consumeToast() = _state.update { it.copy(toast = null) }
+
+    companion object {
+        private val TIME_REGEX = Regex("""^([01]?\d|2[0-3]):[0-5]\d$""")
+
+        /** 解析后端 JSON 数组或纯数字串，如 ["1","3","5"] / 135。 */
+        fun parseWeekdays(raw: String?): Set<Int> {
+            if (raw.isNullOrBlank()) return emptySet()
+            return raw.filter { it.isDigit() }
+                .map { it.digitToInt() }
+                .filter { it in 1..7 }
+                .toSet()
+        }
+    }
 }

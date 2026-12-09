@@ -8,7 +8,9 @@ import com.mediwise.data.model.ReminderItem
 import com.mediwise.data.remote.ApiException
 import com.mediwise.data.remote.NetworkException
 import com.mediwise.data.remote.UnauthorizedException
+import com.mediwise.data.repository.AuthRepository
 import com.mediwise.data.repository.HomeRepository
+import com.mediwise.notification.ReminderNotifier
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +22,8 @@ data class HomeUiState(
     val refreshing: Boolean = false,
     val dashboard: Dashboard? = null,
     val wallet: PointsWallet? = null,
+    /** 问候用语中的称呼：昵称优先，否则账号 */
+    val displayName: String = "智药用户",
     val error: String? = null,
     val unauthorized: Boolean = false,
     /** 打卡成功后的一次性提示 */
@@ -32,16 +36,22 @@ data class HomeUiState(
     val overdueCount: Int get() = dashboard?.overdueCount ?: 0
 }
 
-class HomeViewModel(private val homeRepository: HomeRepository) : ViewModel() {
+class HomeViewModel(
+    private val homeRepository: HomeRepository,
+    private val authRepository: AuthRepository,
+    private val reminderNotifier: ReminderNotifier? = null
+) : ViewModel() {
 
-    private val _state = MutableStateFlow(HomeUiState())
+    private val _state = MutableStateFlow(
+        HomeUiState(displayName = resolveDisplayName())
+    )
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
     fun load(isRefresh: Boolean = false) {
         if (isRefresh) {
-            _state.update { it.copy(refreshing = true, error = null) }
+            _state.update { it.copy(refreshing = true, error = null, displayName = resolveDisplayName()) }
         } else {
-            _state.update { it.copy(loading = true, error = null) }
+            _state.update { it.copy(loading = true, error = null, displayName = resolveDisplayName()) }
         }
         viewModelScope.launch {
             try {
@@ -53,6 +63,7 @@ class HomeViewModel(private val homeRepository: HomeRepository) : ViewModel() {
                         refreshing = false,
                         dashboard = dashboard,
                         wallet = wallet,
+                        displayName = resolveDisplayName(),
                         error = null
                     )
                 }
@@ -70,15 +81,36 @@ class HomeViewModel(private val homeRepository: HomeRepository) : ViewModel() {
         }
     }
 
-    /** 服药打卡：成功后刷新看板，让状态与积分同步。 */
+    /**
+     * 服药打卡：仅「待服」窗口可打；成功后取消当日准点闹钟并刷新看板。
+     */
     fun takeMedicine(reminderId: Long) {
         if (_state.value.takingId != null) return
+        val item = _state.value.reminders.firstOrNull { it.id == reminderId }
+        if (item != null && item.status != "due") {
+            val tip = when (item.status) {
+                "notYet" -> "还未到服药时间，请于 ${item.time ?: ""} 前后30分钟内打卡"
+                "overdue" -> "已超过打卡窗口，本次提醒已逾期"
+                "taken" -> "今日已打卡"
+                else -> "当前不可打卡"
+            }
+            _state.update { it.copy(toast = tip) }
+            return
+        }
         _state.update { it.copy(takingId = reminderId) }
         viewModelScope.launch {
             try {
                 val result = homeRepository.takeMedicine(reminderId)
                 val delta = (result["pointsDelta"] as? Number)?.toInt() ?: 0
                 val balance = (result["pointsBalance"] as? Number)?.toInt()
+                // 打卡成功：取消当日闹钟，避免到点再响
+                if (item != null) {
+                    reminderNotifier?.onCheckedIn(item)
+                } else {
+                    reminderNotifier?.onCheckedIn(
+                        ReminderItem(id = reminderId, status = "taken")
+                    )
+                }
                 _state.update {
                     it.copy(
                         takingId = null,
@@ -100,4 +132,9 @@ class HomeViewModel(private val homeRepository: HomeRepository) : ViewModel() {
     fun consumeToast() {
         _state.update { it.copy(toast = null) }
     }
+
+    private fun resolveDisplayName(): String =
+        authRepository.nickName?.takeIf { it.isNotBlank() }
+            ?: authRepository.account?.takeIf { it.isNotBlank() }
+            ?: "智药用户"
 }

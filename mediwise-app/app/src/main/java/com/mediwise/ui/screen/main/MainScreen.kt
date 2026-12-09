@@ -85,8 +85,8 @@ fun MainScreen(
     onOpenCamera: () -> Unit,
     /** 扫药页 → 手动录入药品 */
     onOpenManualAdd: () -> Unit,
-    /** 扫药识别入箱后 → 设置提醒（user_medicine.id） */
-    onOpenReminder: (Long) -> Unit = {},
+    /** 扫药识别成功 → 结果页（medicines.id） */
+    onOpenScanResult: (Long) -> Unit,
     scanViewModel: ScanViewModel
 ) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
@@ -95,7 +95,13 @@ fun MainScreen(
     val homeViewModel: HomeViewModel = viewModel(
         key = "home",
         factory = viewModelFactory {
-            initializer { HomeViewModel(container.homeRepository) }
+            initializer {
+                HomeViewModel(
+                    container.homeRepository,
+                    container.authRepository,
+                    container.reminderNotifier
+                )
+            }
         }
     )
     val mineViewModel: MineViewModel = viewModel(
@@ -169,14 +175,15 @@ fun MainScreen(
                 0 -> HomeScreen(
                     viewModel = homeViewModel,
                     onLoggedOut = onLoggedOut,
-                    onOpenPharmacy = onOpenPharmacy
+                    onOpenPharmacy = onOpenPharmacy,
+                    onOpenScan = { selected = 1 }
                 )
                 1 -> ScanScreen(
                     viewModel = scanViewModel,
                     onOpenLibrary = onOpenLibrary,
                     onOpenCamera = onOpenCamera,
                     onOpenManualAdd = onOpenManualAdd,
-                    onOpenReminder = onOpenReminder,
+                    onOpenResult = onOpenScanResult,
                     onLoggedOut = onLoggedOut
                 )
                 2 -> ChatScreen(

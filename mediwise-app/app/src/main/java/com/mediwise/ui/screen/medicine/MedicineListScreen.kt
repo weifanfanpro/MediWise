@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediwise.data.model.UserMedicine
@@ -35,7 +37,6 @@ import com.mediwise.ui.components.AppHeader
 import com.mediwise.ui.components.EmptyState
 import com.mediwise.ui.components.ErrorBox
 import com.mediwise.ui.components.LoadingBox
-import com.mediwise.ui.components.PillTag
 import com.mediwise.ui.theme.AccentGradient
 import com.mediwise.ui.theme.AppBackground
 import com.mediwise.ui.theme.Brand
@@ -148,8 +149,17 @@ private fun MedicineCard(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
+    // 余量文案可能很长：禁止塞进同行标签，否则会把标题列挤成竖排
+    val subtitle = medicine.rule?.takeIf { it.isNotBlank() }
+        ?: medicine.doseText?.takeIf { it.isNotBlank() }
+        ?: "未设置用法"
+    val stockText = medicine.totalAmountText?.takeIf { it.isNotBlank() }
+
     AppCard(modifier = Modifier.clickable(onClick = onClick)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Box(
                 modifier = Modifier
                     .size(46.dp)
@@ -163,60 +173,51 @@ private fun MedicineCard(
                     fontWeight = FontWeight.Bold
                 )
             }
-            Spacer(Modifier.size(12.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = medicine.name,
                     style = MaterialTheme.typography.titleSmall,
                     color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (!medicine.rule.isNullOrEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextTertiary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (medicine.isQuantifiable == true) {
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        text = medicine.rule,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextTertiary
-                    )
-                } else {
-                    Text(
-                        text = medicine.doseText ?: "未设置用法",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextTertiary
+                        text = "余量 ${stockText ?: "未知"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Brand,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-            if (medicine.isQuantifiable == true && !medicine.totalAmountText.isNullOrEmpty()) {
-                PillTag(text = "余 ${medicine.totalAmountText}", color = Brand)
             }
         }
 
-        if (medicine.isQuantifiable == true) {
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            TextButton(
+                onClick = onDelete,
+                enabled = !deleting
+            ) {
                 Text(
-                    text = medicine.totalAmountText ?: "余量未知",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    modifier = Modifier.weight(1f)
+                    text = if (deleting) "删除中…" else "删除",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Danger
                 )
-                TextButton(onClick = onDelete, enabled = !deleting) {
-                    Text(
-                        text = if (deleting) "删除中…" else "删除",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Danger
-                    )
-                }
-            }
-        } else {
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = onDelete, enabled = !deleting) {
-                    Text(
-                        text = if (deleting) "删除中…" else "删除",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Danger
-                    )
-                }
             }
         }
     }

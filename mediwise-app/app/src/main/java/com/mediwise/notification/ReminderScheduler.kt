@@ -9,6 +9,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -27,43 +29,35 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 用药提醒的本地通知调度。
- *
- * 微信小程序的订阅消息在 Android 没有对应物，这里改用 AlarmManager + 通知栏：
- * 每条提醒每天在指定时间弹一次通知，点击进入 App。
- *
- * 使用 setExactAndAllowWhileIdle 保证在 Doze 模式下仍能准时触发；
- * Android 12+ 需用户授予 SCHEDULE_EXACT_ALARM。
+ * 用药提醒：用系统 [AlarmManager.setAlarmClock] 挂闹钟，
+ * 到点播放系统闹钟铃声 + 弹出通知。
  */
 object ReminderScheduler {
 
-    const val CHANNEL_ID = "mediwise_reminder"
-    private const val CHANNEL_NAME = "用药提醒"
-    private const val CHANNEL_DESC = "按时提醒服药"
+    /** 旧渠道改不了声音，换新 ID */
+    const val CHANNEL_ID = "mediwise_med_alarm_v1"
+    private const val LEGACY_CHANNEL_ID = "mediwise_reminder"
 
-    /** 通知渠道需在应用启动时创建一次（Android 8+）。 */
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
 
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            CHANNEL_NAME,
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = CHANNEL_DESC
-            enableVibration(true)
-        }
-        manager.createNotificationChannel(channel)
+        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "用药闹钟", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "到点用系统闹钟铃声提醒服药"
+                enableVibration(true)
+                setSound(alarmUri, attrs)
+            }
+        )
     }
 
-    /**
-     * 安排某条提醒下一次触发。
-     *
-     * @param repeatMode everyday / weekday / custom
-     * @param customWeekdays 自定义星期，JSON 数组字符串如 ["1","3","5"]，1=周一
-     */
     fun schedule(
         context: Context,
         reminderId: Long,
@@ -74,32 +68,32 @@ object ReminderScheduler {
         customWeekdays: String?
     ) {
         val (hour, minute) = parseTime(time) ?: return
-        val triggerAt = nextTriggerMillis(hour, minute, repeatMode, customWeekdays) ?: return
+        val skipToday = ReminderTakenStore.isTaken(context, reminderId)
+        val triggerAt = nextTriggerMillis(hour, minute, repeatMode, customWeekdays, skipToday) ?: return
 
         val pi = pendingIntent(
+            context, reminderId, medicineName, time, doseText, repeatMode, customWeekdays
+        )
+        // 点状态栏闹钟图标时打开 App
+        val showPi = PendingIntent.getActivity(
             context,
-            reminderId,
-            medicineName,
-            time,
-            doseText,
-            repeatMode,
-            customWeekdays
+            requestCode(reminderId) + 50_000,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
         try {
-            if (canScheduleExact(context)) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-            } else {
-                // 未授予精确闹钟权限时退化为非精确，仍会提醒但时间可能有偏差
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-            }
-        } catch (e: SecurityException) {
+            // 系统闹钟：状态栏有闹钟图标，到点更可靠
+            alarmManager.setAlarmClock(
+                AlarmManager.AlarmClockInfo(triggerAt, showPi),
+                pi
+            )
+        } catch (_: SecurityException) {
             runCatching { alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, pi) }
         }
     }
 
-    /** 取消某条提醒的通知。 */
     fun cancel(context: Context, reminderId: Long) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
         val pi = PendingIntent.getBroadcast(
@@ -114,21 +108,14 @@ object ReminderScheduler {
         }
     }
 
-    /** 清空本 App 的全部提醒。 */
     fun cancelAll(context: Context, reminderIds: Collection<Long>) {
         reminderIds.forEach { cancel(context, it) }
     }
 
-    /**
-     * 从服务端同步全部提醒到本地闹钟。
-     * 登录后、修改提醒后、开机后调用。
-     */
     fun syncFromServer(context: Context, repository: ReminderRepository) {
         val tokenStore = TokenStore(context)
         if (!tokenStore.isLoggedIn) return
-
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        scope.launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching { repository.list() }.getOrNull()?.forEach { reminder ->
                 schedule(
                     context = context,
@@ -157,8 +144,6 @@ object ReminderScheduler {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    // ==================== 内部实现 ====================
-
     private fun pendingIntent(
         context: Context,
         reminderId: Long,
@@ -184,22 +169,19 @@ object ReminderScheduler {
         )
     }
 
-    /** 每条提醒用固定 requestCode，保证可重复覆盖与取消。 */
     private fun requestCode(reminderId: Long): Int = (reminderId % Int.MAX_VALUE).toInt()
 
-    private fun parseTime(time: String): Pair<Int, Int>? {
-        return runCatching {
-            val parts = time.trim().split(":")
-            parts[0].toInt() to parts[1].toInt()
-        }.getOrNull()
-    }
+    private fun parseTime(time: String): Pair<Int, Int>? = runCatching {
+        val parts = time.trim().split(":")
+        parts[0].toInt() to parts[1].toInt()
+    }.getOrNull()
 
-    /** 计算下一次触发时间（毫秒）。 */
     private fun nextTriggerMillis(
         hour: Int,
         minute: Int,
         repeatMode: String?,
-        customWeekdays: String?
+        customWeekdays: String?,
+        skipToday: Boolean = false
     ): Long? {
         val now = Calendar.getInstance()
         val candidate = Calendar.getInstance().apply {
@@ -208,11 +190,11 @@ object ReminderScheduler {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        if (candidate.timeInMillis <= now.timeInMillis) {
+        val sameDay = candidate.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
+            candidate.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
+        if (candidate.timeInMillis <= now.timeInMillis || (skipToday && sameDay)) {
             candidate.add(Calendar.DAY_OF_YEAR, 1)
         }
-
-        // 最多向后找 8 天，确认存在符合重复规则的日子
         repeat(8) {
             if (matchesDay(candidate, repeatMode, customWeekdays)) {
                 return candidate.timeInMillis
@@ -228,7 +210,6 @@ object ReminderScheduler {
         customWeekdays: String?
     ): Boolean = when (repeatMode) {
         "weekday" -> {
-            // Calendar: 1=周日 ... 7=周六
             val dow = cal.get(Calendar.DAY_OF_WEEK)
             dow != Calendar.SUNDAY && dow != Calendar.SATURDAY
         }
@@ -237,28 +218,16 @@ object ReminderScheduler {
                 if (it == Calendar.SUNDAY) 7 else it - 1
             }
             val days = customWeekdays.orEmpty().filter { it.isDigit() }.map { it.digitToInt() }
-            days.isEmpty() || days.contains(isoDow)
+            days.isNotEmpty() && days.contains(isoDow)
         }
         else -> true
-    }
-
-    /** 供接收器计算“下一次”时使用。 */
-    fun nextTriggerFor(
-        time: String,
-        repeatMode: String?,
-        customWeekdays: String?
-    ): Long? {
-        val (h, m) = parseTime(time) ?: return null
-        return nextTriggerMillis(h, m, repeatMode, customWeekdays)
     }
 
     fun todayString(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
 }
 
-/**
- * 闹钟触发后：弹出通知，并安排下一次。
- */
+/** 系统闹钟到点：响铃 + 通知，并排下次。 */
 class ReminderAlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -271,9 +240,11 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val mode = intent.getStringExtra(EXTRA_MODE) ?: "everyday"
         val weekdays = intent.getStringExtra(EXTRA_WEEKDAYS) ?: ""
 
-        showNotification(context, reminderId, name, time, dose)
+        if (!ReminderTakenStore.isTaken(context, reminderId)) {
+            AlarmTonePlayer.start(context)
+            showNotification(context, reminderId, name, time, dose)
+        }
 
-        // 立刻安排下一天（按重复规则跳过不适用的日子）
         ReminderScheduler.schedule(
             context = context,
             reminderId = reminderId,
@@ -293,33 +264,37 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         doseText: String
     ) {
         ReminderScheduler.ensureChannel(context)
-
         if (!ReminderScheduler.hasNotificationPermission(context)) return
 
-        val contentIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPi = PendingIntent.getActivity(
+        val openApp = PendingIntent.getActivity(
             context,
             reminderId.toInt(),
-            contentIntent,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
+        // 点通知或划掉时停铃
+        val stopPi = PendingIntent.getBroadcast(
+            context,
+            reminderId.toInt() + 20_000,
+            Intent(context, ReminderAlarmStopReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val body = buildString {
             append(if (time.isNotEmpty()) "$time " else "")
             append(if (doseText.isNotEmpty()) doseText else "请按时服药")
         }
-
         val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("该吃药了：$medicineName")
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(true)
-            .setContentIntent(contentPi)
+            .setContentIntent(openApp)
+            .setDeleteIntent(stopPi)
+            .addAction(0, "关掉铃声", stopPi)
             .build()
 
         runCatching {
@@ -337,11 +312,14 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
     }
 }
 
-/**
- * 开机广播：系统重启后所有闹钟会丢失，需要重建。
- */
-class BootReceiver : BroadcastReceiver() {
+/** 通知操作：停止铃声。 */
+class ReminderAlarmStopReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        AlarmTonePlayer.stop()
+    }
+}
 
+class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
             intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
