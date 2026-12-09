@@ -4,6 +4,7 @@ import com.mediwise.data.local.TokenStore
 import com.mediwise.data.model.AppLoginRequest
 import com.mediwise.data.model.AppRegisterRequest
 import com.mediwise.data.model.LoginResult
+import com.mediwise.data.model.UserInfo
 import com.mediwise.data.remote.ApiService
 import com.mediwise.data.remote.apiCall
 import kotlinx.coroutines.CancellationException
@@ -32,18 +33,30 @@ class AuthRepository(
     val accountId: String? get() = tokenStore.accountId
     val nickName: String? get() = tokenStore.nickName
     val avatarUrl: String? get() = tokenStore.avatarUrl
+    val account: String? get() = tokenStore.account
+    val phone: String? get() = tokenStore.phone
+    val email: String? get() = tokenStore.email
+    val rememberLogin: Boolean get() = tokenStore.rememberLogin
+    val rememberedAccount: String? get() = tokenStore.rememberedAccount
+    val rememberedPassword: String? get() = tokenStore.rememberedPassword
 
-    /** 账号密码登录。 */
-    suspend fun login(account: String, password: String): LoginResult {
+    /** 账号密码登录；[rememberLogin] 为 true 时本地记住凭据并保持 7 天会话。 */
+    suspend fun login(account: String, password: String, rememberLogin: Boolean = true): LoginResult {
         val result = apiCall(tokenStore) {
             api.appLogin(AppLoginRequest(account = account.trim(), password = password))
         }
         persist(result)
+        tokenStore.saveRememberedCredentials(account, password, rememberLogin)
         return result
     }
 
     /** 注册成功后直接拿到 token，无需再登录一次。 */
-    suspend fun register(account: String, password: String, nickName: String?): LoginResult {
+    suspend fun register(
+        account: String,
+        password: String,
+        nickName: String?,
+        rememberLogin: Boolean = true
+    ): LoginResult {
         val result = apiCall(tokenStore) {
             api.appRegister(
                 AppRegisterRequest(
@@ -54,15 +67,14 @@ class AuthRepository(
             )
         }
         persist(result)
+        tokenStore.saveRememberedCredentials(account, password, rememberLogin)
         return result
     }
 
     /** 用已保存的 token 校验会话并刷新资料。 */
     suspend fun refreshProfile() {
         val user = apiCall(tokenStore) { api.me() }
-        tokenStore.accountId = user.id
-        tokenStore.nickName = user.nickName
-        tokenStore.avatarUrl = user.avatarUrl
+        persistProfile(user)
     }
 
     /**
@@ -89,8 +101,16 @@ class AuthRepository(
 
     private fun persist(result: LoginResult) {
         tokenStore.token = result.token
-        tokenStore.accountId = result.user.id
-        tokenStore.nickName = result.user.nickName
-        tokenStore.avatarUrl = result.user.avatarUrl
+        persistProfile(result.user)
+    }
+
+    /** 把用户资料写入本地缓存。 */
+    private fun persistProfile(user: UserInfo) {
+        tokenStore.accountId = user.id
+        tokenStore.nickName = user.nickName
+        tokenStore.avatarUrl = user.avatarUrl
+        tokenStore.account = user.account
+        tokenStore.phone = user.phone
+        tokenStore.email = user.email
     }
 }

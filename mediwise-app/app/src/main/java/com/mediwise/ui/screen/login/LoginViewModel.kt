@@ -23,6 +23,8 @@ data class LoginUiState(
     val password: String = "",
     val confirmPassword: String = "",
     val nickName: String = "",
+    /** 7 天免登录：勾选后保持会话并记住账号密码 */
+    val rememberLogin: Boolean = true,
     val loading: Boolean = false,
     val error: String? = null
 ) {
@@ -52,7 +54,14 @@ data class LoginUiState(
 
 class LoginViewModel(private val authRepository: AuthRepository) : ViewModel() {
 
-    private val _state = MutableStateFlow(LoginUiState())
+    private val _state = MutableStateFlow(
+        LoginUiState(
+            // 进入页即回填「免登录」记住的账号密码
+            account = authRepository.rememberedAccount.orEmpty(),
+            password = authRepository.rememberedPassword.orEmpty(),
+            rememberLogin = authRepository.rememberLogin
+        )
+    )
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
 
     /**
@@ -85,6 +94,7 @@ class LoginViewModel(private val authRepository: AuthRepository) : ViewModel() {
     fun onConfirmPasswordChange(v: String) =
         _state.update { it.copy(confirmPassword = v, error = null) }
     fun onNickNameChange(v: String) = _state.update { it.copy(nickName = v) }
+    fun onRememberLoginChange(v: Boolean) = _state.update { it.copy(rememberLogin = v) }
 
     fun submit() {
         val s = _state.value
@@ -94,9 +104,9 @@ class LoginViewModel(private val authRepository: AuthRepository) : ViewModel() {
         viewModelScope.launch {
             try {
                 if (s.mode == AuthMode.LOGIN) {
-                    authRepository.login(s.account, s.password)
+                    authRepository.login(s.account, s.password, s.rememberLogin)
                 } else {
-                    authRepository.register(s.account, s.password, s.nickName)
+                    authRepository.register(s.account, s.password, s.nickName, s.rememberLogin)
                 }
                 _state.update { it.copy(loading = false) }
                 // 仅在此处发送一次跳转事件

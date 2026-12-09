@@ -19,6 +19,7 @@ import com.mediwise.ui.screen.address.AddressEditViewModel
 import com.mediwise.ui.screen.address.AddressListScreen
 import com.mediwise.ui.screen.address.AddressListViewModel
 import com.mediwise.ui.screen.camera.CameraCaptureScreen
+import com.mediwise.ui.screen.scan.MAX_SCAN_IMAGES
 import com.mediwise.ui.screen.family.FamilyScreen
 import com.mediwise.ui.screen.family.FamilyViewModel
 import com.mediwise.ui.screen.feedback.FeedbackScreen
@@ -26,6 +27,8 @@ import com.mediwise.ui.screen.feedback.FeedbackViewModel
 import com.mediwise.ui.screen.history.HistoryScreen
 import com.mediwise.ui.screen.history.HistoryViewModel
 import com.mediwise.ui.screen.help.HelpScreen
+import com.mediwise.ui.screen.library.LibraryDetailScreen
+import com.mediwise.ui.screen.library.LibraryDetailViewModel
 import com.mediwise.ui.screen.library.LibraryScreen
 import com.mediwise.ui.screen.library.LibraryViewModel
 import com.mediwise.ui.screen.login.LoginScreen
@@ -67,6 +70,7 @@ object Routes {
     const val HELP = "help"
     const val PROFILE_EDIT = "profile/edit"
     const val LIBRARY = "library"
+    const val LIBRARY_DETAIL = "library/detail/{libraryId}"
     const val FAMILY = "family"
     const val PHARMACY = "pharmacy"
     const val CAMERA = "camera"
@@ -75,6 +79,7 @@ object Routes {
 
     fun medicineDetail(id: Long) = "medicine/detail/$id"
     fun reminderSetting(id: Long) = "reminder/$id"
+    fun libraryDetail(id: Long) = "library/detail/$id"
 }
 
 /**
@@ -168,6 +173,8 @@ fun MediWiseNavHost() {
                 onOpenProfile = { navController.navigate(Routes.PROFILE_EDIT) },
                 onOpenLibrary = { navController.navigate(Routes.LIBRARY) },
                 onOpenCamera = { navController.navigate(Routes.CAMERA) },
+                onOpenManualAdd = { navController.navigate(Routes.MEDICINE_ADD) },
+                onOpenReminder = { id -> navController.navigate(Routes.reminderSetting(id)) },
                 scanViewModel = scanViewModel,
                 onOpenFamily = { navController.navigate(Routes.FAMILY) },
                 onOpenPharmacy = { navController.navigate(Routes.PHARMACY) },
@@ -359,7 +366,34 @@ fun MediWiseNavHost() {
                     }
                 }
             )
-            LibraryScreen(viewModel = vm, onBack = { navController.popBackStack() })
+            LibraryScreen(
+                viewModel = vm,
+                onBack = { navController.popBackStack() },
+                onOpenDetail = { id -> navController.navigate(Routes.libraryDetail(id)) }
+            )
+        }
+
+        composable(
+            route = Routes.LIBRARY_DETAIL,
+            arguments = listOf(navArgument("libraryId") { type = NavType.LongType })
+        ) { entry ->
+            val id = entry.arguments?.getLong("libraryId") ?: return@composable
+            val vm: LibraryDetailViewModel = viewModel(
+                key = "library-detail-$id",
+                factory = viewModelFactory {
+                    initializer {
+                        LibraryDetailViewModel(
+                            id,
+                            container.libraryRepository,
+                            container.medicineHub.medicines
+                        )
+                    }
+                }
+            )
+            LibraryDetailScreen(
+                viewModel = vm,
+                onBack = { navController.popBackStack() }
+            )
         }
 
         // ===== 家庭关怀 =====
@@ -390,9 +424,13 @@ fun MediWiseNavHost() {
         // 使用 NavHost 外层创建、Activity 作用域的 ScanViewModel，
         // 保证拍照结果能直接回显到主框架的「扫药」Tab。
         composable(Routes.CAMERA) {
+            val scanState by scanViewModel.state.collectAsStateWithLifecycle()
+            val remaining = (MAX_SCAN_IMAGES - scanState.pendingImages.size).coerceAtLeast(1)
             CameraCaptureScreen(
-                onCaptured = { bytes ->
-                    scanViewModel.recognize(bytes, "")
+                maxShots = remaining,
+                onCaptured = { shots ->
+                    // 多拍结果加入扫药待识别队列，由用户点「开始识别」一并提交
+                    scanViewModel.addCapturedShots(shots)
                     navController.popBackStack()
                 },
                 onCancel = { navController.popBackStack() }

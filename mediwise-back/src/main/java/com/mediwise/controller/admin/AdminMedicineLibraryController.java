@@ -11,6 +11,10 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 管理端药品资料库维护：增删改、上下架。
+ * <p>此为公共药品库唯一写入入口；App 用户不可写入。</p>
+ */
 @RestController
 @RequestMapping("/api/admin/medicine-library")
 @RequiredArgsConstructor

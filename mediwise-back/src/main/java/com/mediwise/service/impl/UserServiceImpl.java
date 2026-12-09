@@ -62,6 +62,13 @@ public class UserServiceImpl implements UserService {
         if (request.getGender() != null) {
             user.setGender(request.getGender());
         }
+        // 电话 / 邮箱：允许传空串清空；未传则保持原值
+        if (request.getPhone() != null) {
+            user.setPhone(request.getPhone().trim());
+        }
+        if (request.getEmail() != null) {
+            user.setEmail(request.getEmail().trim());
+        }
         user.setUpdatedAt(LocalDateTime.now());
         // 只写回资料字段：getUserById 已把 passwordHash 置空，
         // 若整实体更新会把库中的密码哈希一并覆盖为空，导致该用户再也无法用密码登录
@@ -70,6 +77,8 @@ public class UserServiceImpl implements UserService {
                 .set(User::getNickName, user.getNickName())
                 .set(User::getAvatarUrl, user.getAvatarUrl())
                 .set(User::getGender, user.getGender())
+                .set(User::getPhone, user.getPhone())
+                .set(User::getEmail, user.getEmail())
                 .set(User::getUpdatedAt, user.getUpdatedAt()));
         redisUtil.delete(REDIS_USER_PROFILE + userId);
     }

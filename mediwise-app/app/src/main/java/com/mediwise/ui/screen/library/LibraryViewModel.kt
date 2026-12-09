@@ -98,10 +98,18 @@ class LibraryViewModel(
         _state.update { it.copy(addingId = item.id) }
         viewModelScope.launch {
             try {
+                // 药品库条目无 medicines.id；带齐字段由后端新建档案并入箱
                 medicineRepository.add(
                     name = item.name,
                     isQuantifiable = false,
                     doseText = item.dosageSummary ?: item.ruleHint,
+                    indication = item.indication,
+                    dosageSummary = item.dosageSummary,
+                    usageMethod = item.usageMethod,
+                    dailyFrequency = item.dailyFrequency,
+                    mealTiming = item.mealTiming,
+                    warnings = item.warnings,
+                    contraindications = item.contraindications,
                     rule = item.ruleHint
                 )
                 _state.update { it.copy(addingId = null, toast = "已加入我的药箱") }

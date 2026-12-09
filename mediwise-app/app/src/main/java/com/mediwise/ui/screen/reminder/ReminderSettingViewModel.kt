@@ -3,7 +3,7 @@ package com.mediwise.ui.screen.reminder
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mediwise.data.model.Reminder
-import com.mediwise.data.model.UserMedicine
+import com.mediwise.data.model.UserMedicineDetail
 import com.mediwise.data.remote.ApiException
 import com.mediwise.data.remote.NetworkException
 import com.mediwise.data.remote.UnauthorizedException
@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 
 data class ReminderSettingUiState(
     val loading: Boolean = true,
-    val medicine: UserMedicine? = null,
+    val medicine: UserMedicineDetail? = null,
     val reminders: List<Reminder> = emptyList(),
     val times: List<String> = listOf("08:00"),
     val doseValue: String = "1",

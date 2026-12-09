@@ -7,6 +7,7 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.common.exception.BizException;
 import com.mediwise.common.util.RedisUtil;
+import com.mediwise.config.AiProperties;
 import com.mediwise.dto.request.AiChatSendRequest;
 import com.mediwise.dto.request.CheckReminderPlanRequest;
 import com.mediwise.dto.response.AiChatResponse;
@@ -19,7 +20,6 @@ import com.mediwise.mapper.ReminderMapper;
 import com.mediwise.service.AiChatService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -41,17 +41,7 @@ public class AiChatServiceImpl implements AiChatService {
     private final MedicineMapper medicineMapper;
     private final ReminderMapper reminderMapper;
     private final RedisUtil redisUtil;
-
-    @Value("${mediwise.ai.deepseek-api-key}")
-    private String apiKey;
-
-    @Value("${mediwise.ai.deepseek-model}")
-    private String model;
-
-    @Value("${mediwise.ai.deepseek-base-url}")
-    private String baseUrl;
-
-    private static final String SYSTEM_PROMPT = "你是智药助理的AI健康咨询助手。你的职责是提供专业的用药指导、药物相互作用查询和健康科普。请注意：1) 你不替代医嘱，对于严重症状建议用户及时就医；2) 基于提供的药品信息给出针对性建议；3) 回答要简洁明了，适合手机阅读。";
+    private final AiProperties aiProperties;
 
     @Override
     public List<AiChatSession> getSessions(String userId) {
@@ -85,7 +75,8 @@ public class AiChatServiceImpl implements AiChatService {
     public AiChatResponse send(String userId, AiChatSendRequest request) {
         String rateKey = REDIS_RATE_AI_CHAT + userId;
         String count = redisUtil.get(rateKey);
-        if (count != null && Integer.parseInt(count) >= 30) {
+        int dailyRateLimit = Math.max(1, aiProperties.getDailyRateLimit());
+        if (count != null && Integer.parseInt(count) >= dailyRateLimit) {
             throw new BizException("请求过于频繁，请稍后再试");
         }
 
@@ -106,7 +97,9 @@ public class AiChatServiceImpl implements AiChatService {
         }
 
         List<JSONObject> messages = new ArrayList<>();
-        JSONObject systemMsg = JSONUtil.createObj().set("role", "system").set("content", SYSTEM_PROMPT);
+        JSONObject systemMsg = JSONUtil.createObj()
+                .set("role", "system")
+                .set("content", aiProperties.getChatSystemPrompt());
         messages.add(systemMsg);
 
         if (session.getMessages() != null) {
@@ -129,22 +122,29 @@ public class AiChatServiceImpl implements AiChatService {
         JSONObject userMsg = JSONUtil.createObj().set("role", "user").set("content", request.getMessage());
         messages.add(userMsg);
 
+        // OpenAI 兼容 chat.completions
         JSONObject body = JSONUtil.createObj();
-        body.set("model", model);
+        body.set("model", aiProperties.getDeepseekModel());
         body.set("messages", messages);
-        body.set("temperature", 0.7);
+        body.set("temperature", aiProperties.getChatTemperature());
+        body.set("stream", false);
 
-        if (Boolean.TRUE.equals(request.getWebSearch())) {
+        // enable_search 仅百炼兼容态支持；官方 api.deepseek.com 无此参数
+        String baseUrl = aiProperties.getDeepseekBaseUrl();
+        if (Boolean.TRUE.equals(request.getWebSearch())
+                && baseUrl != null
+                && !baseUrl.contains("api.deepseek.com")) {
             body.set("enable_search", true);
         }
 
+        String chatUrl = aiProperties.chatCompletionsUrl();
         String result;
         try {
-            result = HttpUtil.createPost(baseUrl + "/chat/completions")
-                    .header("Authorization", "Bearer " + apiKey)
+            result = HttpUtil.createPost(chatUrl)
+                    .header("Authorization", "Bearer " + aiProperties.getDeepseekApiKey())
                     .header("Content-Type", "application/json")
                     .body(body.toString())
-                    .timeout(300000)
+                    .timeout(Math.max(30_000, aiProperties.getChatTimeoutMs()))
                     .execute()
                     .body();
         } catch (Exception e) {

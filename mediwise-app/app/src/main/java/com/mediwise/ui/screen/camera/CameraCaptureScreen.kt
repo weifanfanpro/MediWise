@@ -13,6 +13,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,9 +24,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,32 +40,45 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
+import com.mediwise.ui.theme.Brand
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
+/** 多拍上限，与后端识别上限一致。 */
+private const val MAX_SHOTS = 6
+
 /**
- * 相机拍照页：拍摄药盒或说明书，拍完回调图片字节供后端 OCR 识别。
+ * 相机多拍页：可连续拍摄多张药盒/说明书，点「完成」一次性交回。
  *
- * 使用 CameraX；未授予相机权限时提示，可退回「从相册选择」。
+ * @param onCaptured 已拍摄图片字节列表（至少 1 张）
+ * @param onCancel 取消并返回
+ * @param maxShots 最多拍摄张数
  */
 @Composable
 fun CameraCaptureScreen(
-    onCaptured: (ByteArray) -> Unit,
-    onCancel: () -> Unit
+    onCaptured: (List<ByteArray>) -> Unit,
+    onCancel: () -> Unit,
+    maxShots: Int = MAX_SHOTS
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -71,6 +91,7 @@ fun CameraCaptureScreen(
     }
     var capturing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val shots = remember { mutableStateListOf<ByteArray>() }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -84,11 +105,14 @@ fun CameraCaptureScreen(
     }
 
     val executor: ExecutorService = remember { Executors.newSingleThreadExecutor() }
-    val imageCapture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
+    val imageCapture = remember {
+        ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
+    }
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-    val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    val previewView = remember {
+        PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
+    }
 
-    // 绑定相机
     DisposableEffect(hasPermission) {
         if (!hasPermission) return@DisposableEffect onDispose { }
 
@@ -120,35 +144,48 @@ fun CameraCaptureScreen(
     }
 
     fun takePhoto() {
-        if (capturing) return
+        if (capturing || shots.size >= maxShots) return
         capturing = true
         error = null
         val file = File.createTempFile("mediwise_capture_", ".jpg", context.cacheDir)
         val options = ImageCapture.OutputFileOptions.Builder(file).build()
 
+        // 落盘在后台线程；改 Compose 状态必须切回主线程，否则可能丢帧/闪退
+        val mainExecutor = ContextCompat.getMainExecutor(context)
         imageCapture.takePicture(
             options,
             executor,
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    runCatching { file.readBytes() }
-                        .onSuccess { bytes ->
-                            capturing = false
-                            file.delete()
-                            onCaptured(bytes)
-                        }
-                        .onFailure {
-                            capturing = false
+                    val bytes = runCatching { file.readBytes() }.getOrNull()
+                    file.delete()
+                    mainExecutor.execute {
+                        capturing = false
+                        if (bytes != null) {
+                            shots.add(bytes)
+                        } else {
                             error = "读取照片失败"
                         }
+                    }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
-                    capturing = false
-                    error = "拍照失败：${exception.message}"
+                    file.delete()
+                    mainExecutor.execute {
+                        capturing = false
+                        error = "拍照失败：${exception.message}"
+                    }
                 }
             }
         )
+    }
+
+    fun finish() {
+        if (shots.isEmpty()) {
+            error = "请至少拍摄一张"
+            return
+        }
+        onCaptured(shots.toList())
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -157,7 +194,6 @@ fun CameraCaptureScreen(
                 factory = { previewView },
                 modifier = Modifier.fillMaxSize()
             )
-            // 取景框
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -181,9 +217,8 @@ fun CameraCaptureScreen(
             }
         }
 
-        // 顶部提示
         Text(
-            text = "将药盒或说明书放入框内，保持清晰",
+            text = "可连拍多张（正面 / 侧面 / 说明书），最多 $maxShots 张",
             color = Color.White,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
@@ -192,28 +227,77 @@ fun CameraCaptureScreen(
                 .padding(top = 48.dp, start = 24.dp, end = 24.dp)
         )
 
-        // 底部操作区
+        // 已拍缩略图条
+        if (shots.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = 140.dp, start = 16.dp, end = 16.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                shots.forEachIndexed { index, bytes ->
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    ) {
+                        AsyncImage(
+                            model = bytes,
+                            contentDescription = "第${index + 1}张",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .clickable { shots.removeAt(index) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "删除",
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 底部操作：取消 / 快门 / 完成
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(bottom = 40.dp),
-            horizontalArrangement = Arrangement.Center,
+                .padding(bottom = 40.dp, start = 16.dp, end = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onCancel) {
+            TextButton(onClick = onCancel, modifier = Modifier.width(72.dp)) {
                 Text("取消", color = Color.White)
             }
-            Spacer(Modifier.size(48.dp))
-            // 快门
+
             Box(
                 modifier = Modifier
                     .size(72.dp)
                     .background(Color.White.copy(alpha = 0.25f), CircleShape)
                     .border(3.dp, Color.White, CircleShape)
                     .padding(6.dp)
-                    .background(if (capturing) Color.Gray else Color.White, CircleShape)
-                    .clickable(enabled = hasPermission && !capturing) { takePhoto() },
+                    .background(
+                        if (capturing || shots.size >= maxShots) Color.Gray else Color.White,
+                        CircleShape
+                    )
+                    .clickable(enabled = hasPermission && !capturing && shots.size < maxShots) {
+                        takePhoto()
+                    }
+                    .semantics { contentDescription = "拍照" },
                 contentAlignment = Alignment.Center
             ) {
                 if (capturing) {
@@ -224,8 +308,28 @@ fun CameraCaptureScreen(
                     )
                 }
             }
-            Spacer(Modifier.size(48.dp))
-            Spacer(Modifier.size(36.dp))
+
+            TextButton(
+                onClick = ::finish,
+                enabled = shots.isNotEmpty(),
+                modifier = Modifier
+                    .width(72.dp)
+                    .semantics { contentDescription = "完成拍摄" }
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = if (shots.isNotEmpty()) Brand else Color.Gray
+                    )
+                    Text(
+                        text = if (shots.isEmpty()) "完成" else "完成(${shots.size})",
+                        color = if (shots.isNotEmpty()) Color.White else Color.Gray,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
 
         error?.let { msg ->

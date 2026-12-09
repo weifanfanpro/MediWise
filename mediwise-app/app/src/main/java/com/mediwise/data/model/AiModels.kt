@@ -40,9 +40,11 @@ data class AiChatResponse(
     )
 }
 
-/** 更新资料请求。 */
+/** 更新资料请求：未传字段保持不变，空串可清空电话/邮箱。 */
 data class UpdateProfileRequest(
     @SerializedName("nickName") val nickName: String? = null,
     @SerializedName("avatarUrl") val avatarUrl: String? = null,
-    @SerializedName("gender") val gender: Int? = null
+    @SerializedName("gender") val gender: Int? = null,
+    @SerializedName("phone") val phone: String? = null,
+    @SerializedName("email") val email: String? = null
 )

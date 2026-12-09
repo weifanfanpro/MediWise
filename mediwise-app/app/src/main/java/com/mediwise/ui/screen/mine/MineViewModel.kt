@@ -48,6 +48,9 @@ class MineViewModel(
 
     fun load() {
         viewModelScope.launch {
+            // 从服务端刷新资料，确保头像/昵称与个人信息页修改同步
+            runCatching { authRepository.refreshProfile() }
+
             runCatching { homeRepository.loadWallet() }
                 .onSuccess { wallet ->
                     _state.update { it.copy(points = wallet.pointsBalance) }

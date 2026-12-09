@@ -26,6 +26,24 @@
         android:name="android.hardware.camera.any"
         android:required="false" />
 
+    <!-- Android 11+ 包可见性：检测 / 调起百度、高德地图 -->
+    <queries>
+        <package android:name="com.baidu.BaiduMap" />
+        <package android:name="com.autonavi.minimap" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="baidumap" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="androidamap" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="market" />
+        </intent>
+    </queries>
+
     <application
         android:name=".MediWiseApplication"
         android:allowBackup="true"

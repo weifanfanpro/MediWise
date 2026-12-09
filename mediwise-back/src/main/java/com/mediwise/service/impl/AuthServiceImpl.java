@@ -231,6 +231,9 @@ public class AuthServiceImpl implements AuthService {
                         .nickName(user.getNickName())
                         .avatarUrl(user.getAvatarUrl())
                         .gender(user.getGender())
+                        .phone(user.getPhone())
+                        .email(user.getEmail())
+                        .account(user.getAccount())
                         .build())
                 .build();
     }

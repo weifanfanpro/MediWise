@@ -2,6 +2,7 @@ package com.mediwise.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.common.exception.BizException;
+import com.mediwise.config.ReminderProperties;
 import com.mediwise.dto.response.DashboardResponse;
 import com.mediwise.dto.response.MissedStatsResponse;
 import com.mediwise.entity.*;
@@ -11,8 +12,6 @@ import com.mediwise.service.FamilyService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -27,6 +26,8 @@ public class DashboardServiceImpl implements DashboardService {
     private final UserMedicineMapper userMedicineMapper;
     private final WeeklyMissedStatMapper weeklyMissedStatMapper;
     private final FamilyService familyService;
+    /** 提醒窗口 / 低库存等可配置规则，见 mediwise.reminder.* */
+    private final ReminderProperties reminderProperties;
 
     @Override
     public DashboardResponse getDashboard(String userId, String targetUserId) {
@@ -60,16 +61,11 @@ public class DashboardServiceImpl implements DashboardService {
             String status;
             if (takenReminderIds.contains(reminder.getId())) {
                 status = STATUS_TAKEN;
-            } else if (com.mediwise.common.util.ChinaTimeUtil.isAfter(nowTime, reminder.getTime())) {
-                long minutes = com.mediwise.common.util.ChinaTimeUtil.minutesBetween(reminder.getTime(), nowTime);
-                if (minutes > 30) {
-                    status = STATUS_OVERDUE;
-                    overdueCount++;
-                } else {
-                    status = STATUS_DUE;
-                }
             } else {
-                status = STATUS_NOT_YET;
+                status = resolveReminderStatus(reminder.getTime(), nowTime);
+                if (STATUS_OVERDUE.equals(status)) {
+                    overdueCount++;
+                }
             }
 
             reminderItems.add(DashboardResponse.ReminderItem.builder()
@@ -170,7 +166,7 @@ public class DashboardServiceImpl implements DashboardService {
     public Map<String, Object> getLowStockSummary(String userId, String targetUserId) {
         List<Map<String, Object>> lowStock = getLowStock(userId, targetUserId);
         Map<String, Object> summary = new HashMap<>();
-        summary.put("thresholdDays", 3);
+        summary.put("thresholdDays", reminderProperties.getLowStockDaysThreshold());
         summary.put("count", lowStock.size());
         summary.put("top", lowStock.stream().limit(5).collect(Collectors.toList()));
         return summary;
@@ -207,7 +203,7 @@ public class DashboardServiceImpl implements DashboardService {
 
             if (dailyUse > 0) {
                 int daysLeft = (int) (total / dailyUse);
-                if (daysLeft <= 3) {
+                if (daysLeft <= reminderProperties.getLowStockDaysThreshold()) {
                     Map<String, Object> item = new HashMap<>();
                     item.put("id", medicine.getId());
                     item.put("name", medicine.getName());
@@ -227,7 +223,7 @@ public class DashboardServiceImpl implements DashboardService {
             familyService.ensureAccepted(userId, targetUserId);
         }
 
-        int d = days != null ? days : 7;
+        int d = days != null ? days : reminderProperties.getHistoryDefaultDays();
         String fromDate = com.mediwise.common.util.ChinaTimeUtil.todayPlusDays(-d);
         String today = com.mediwise.common.util.ChinaTimeUtil.todayString();
 
@@ -276,6 +272,27 @@ public class DashboardServiceImpl implements DashboardService {
             throw new BizException("无权查看该统计数据");
         }
         return stat;
+    }
+
+    /**
+     * 按配置窗口判定提醒状态。
+     * <p>{@code delta} = 当前时刻相对计划服药时间的分钟差（正数表示已过点）。</p>
+     *
+     * @param reminderTime 计划时间 HH:mm
+     * @param nowTime      当前时间 HH:mm
+     * @return notYet / due / overdue
+     */
+    private String resolveReminderStatus(String reminderTime, String nowTime) {
+        long delta = com.mediwise.common.util.ChinaTimeUtil.minutesBetween(reminderTime, nowTime);
+        int ahead = Math.max(0, reminderProperties.getDueAheadMinutes());
+        int grace = Math.max(0, reminderProperties.getOverdueAfterMinutes());
+        if (delta < -ahead) {
+            return STATUS_NOT_YET;
+        }
+        if (delta <= grace) {
+            return STATUS_DUE;
+        }
+        return STATUS_OVERDUE;
     }
 
     private boolean shouldRemindOnDate(Reminder reminder, String date) {

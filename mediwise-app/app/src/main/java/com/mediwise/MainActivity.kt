@@ -14,7 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -32,11 +32,13 @@ class MainActivity : ComponentActivity() {
                 // 启动即申请通知权限，并同步一次服务端提醒到本地闹钟
                 ReminderPermissionEffect()
 
+                // 只避让状态栏；底部交给各页 Scaffold / NavigationBar 延伸铺色，
+                // 避免 systemBarsPadding 把底栏整块顶起、露出背景缝隙。
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(AppBackground)
-                        .systemBarsPadding()
+                        .statusBarsPadding()
                 ) {
                     MediWiseNavHost()
                 }

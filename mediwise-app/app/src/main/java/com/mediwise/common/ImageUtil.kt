@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
 /**
@@ -29,7 +30,10 @@ object ImageUtil {
         return compress(raw, maxSide, quality, rotation)
     }
 
-    /** 压缩图片字节流。 */
+    /**
+     * 压缩图片字节流。
+     * [rotationDegrees] 为 0 时自动读 EXIF，避免相机竖拍喂给 AI 时方向颠倒。
+     */
     fun compress(
         bytes: ByteArray,
         maxSide: Int = 1600,
@@ -37,6 +41,7 @@ object ImageUtil {
         rotationDegrees: Int = 0
     ): ByteArray {
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return bytes
+        val degrees = if (rotationDegrees != 0) rotationDegrees else readRotationFromBytes(bytes)
 
         val scaled = run {
             val scale = minOf(1f, maxSide.toFloat() / maxOf(bitmap.width, bitmap.height))
@@ -52,8 +57,8 @@ object ImageUtil {
             }
         }
 
-        val rotated = if (rotationDegrees != 0) {
-            val m = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+        val rotated = if (degrees != 0) {
+            val m = Matrix().apply { postRotate(degrees.toFloat()) }
             Bitmap.createBitmap(scaled, 0, 0, scaled.width, scaled.height, m, true)
         } else {
             scaled
@@ -61,6 +66,9 @@ object ImageUtil {
 
         val out = ByteArrayOutputStream()
         rotated.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        if (scaled !== bitmap) scaled.recycle()
+        if (rotated !== scaled && rotated !== bitmap) rotated.recycle()
+        bitmap.recycle()
         return out.toByteArray()
     }
 
@@ -68,18 +76,31 @@ object ImageUtil {
     private fun readRotation(context: Context, uri: Uri): Int {
         return runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                when (
+                orientationToDegrees(
                     ExifInterface(stream).getAttributeInt(
                         ExifInterface.TAG_ORIENTATION,
                         ExifInterface.ORIENTATION_NORMAL
                     )
-                ) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                    else -> 0
-                }
+                )
             } ?: 0
         }.getOrDefault(0)
+    }
+
+    private fun readRotationFromBytes(bytes: ByteArray): Int {
+        return runCatching {
+            orientationToDegrees(
+                ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            )
+        }.getOrDefault(0)
+    }
+
+    private fun orientationToDegrees(orientation: Int): Int = when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270
+        else -> 0
     }
 }

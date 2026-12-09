@@ -43,5 +43,14 @@ public class LoginResponse {
 
         /** 性别：0 未知 1 男 2 女 */
         private Integer gender;
+
+        /** 手机号，可为空 */
+        private String phone;
+
+        /** 邮箱，可为空 */
+        private String email;
+
+        /** 登录账号（不含 app_ 前缀） */
+        private String account;
     }
 }

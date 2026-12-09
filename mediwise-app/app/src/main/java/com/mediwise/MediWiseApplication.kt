@@ -20,6 +20,7 @@ import com.mediwise.data.repository.RecognizeRepository
 import com.mediwise.data.repository.ReminderRepository
 import com.mediwise.data.repository.StockRepository
 import com.mediwise.data.repository.UserRepository
+import com.mediwise.data.remote.DevNetworkBinder
 import com.mediwise.notification.ReminderNotifier
 import com.mediwise.notification.ReminderScheduler
 
@@ -81,6 +82,8 @@ class MediWiseApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Debug 联调：强制走 WiFi，避免智能双通道导致访问电脑局域网 IP 超时
+        DevNetworkBinder.bindToWifiIfNeeded(this)
         container = AppContainer(this)
         instance = this
 

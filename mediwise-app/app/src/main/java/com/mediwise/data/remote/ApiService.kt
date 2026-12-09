@@ -26,8 +26,10 @@ import com.mediwise.data.model.SaveAddressRequest
 import com.mediwise.data.model.ShippingAddress
 import com.mediwise.data.model.TakeMedicineRequest
 import com.mediwise.data.model.UpdateProfileRequest
+import com.mediwise.data.model.UpdateUserMedicineRequest
 import com.mediwise.data.model.UserInfo
 import com.mediwise.data.model.UserMedicine
+import com.mediwise.data.model.UserMedicineDetail
 import okhttp3.MultipartBody
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -89,13 +91,13 @@ interface ApiService {
     suspend fun listMedicines(): ApiResponse<List<UserMedicine>>
 
     @GET("api/app/user-medicine/{id}")
-    suspend fun getMedicine(@Path("id") id: Long): ApiResponse<UserMedicine>
+    suspend fun getMedicine(@Path("id") id: Long): ApiResponse<UserMedicineDetail>
 
     @PUT("api/app/user-medicine/{id}")
     suspend fun updateMedicine(
         @Path("id") id: Long,
-        @Body fields: Map<String, Any?>
-    ): ApiResponse<Unit>
+        @Body body: UpdateUserMedicineRequest
+    ): ApiResponse<UserMedicineDetail>
 
     @DELETE("api/app/user-medicine/{id}")
     suspend fun deleteMedicine(@Path("id") id: Long): ApiResponse<Unit>
@@ -265,7 +267,8 @@ interface ApiService {
 
     // ========== 拍照识别 ==========
 
+    /** 多图一并识别；参数名 files，可传 1～6 张。 */
     @Multipart
     @POST("api/app/medicine/recognize")
-    suspend fun recognizeMedicine(@Part file: MultipartBody.Part): ApiResponse<MedicineInfo>
+    suspend fun recognizeMedicine(@Part files: List<MultipartBody.Part>): ApiResponse<MedicineInfo>
 }

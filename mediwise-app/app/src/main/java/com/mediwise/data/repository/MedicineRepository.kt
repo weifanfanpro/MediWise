@@ -6,7 +6,9 @@ import com.mediwise.data.model.CreateReminderPlanRequest
 import com.mediwise.data.model.PointsLog
 import com.mediwise.data.model.PointsWallet
 import com.mediwise.data.model.Reminder
+import com.mediwise.data.model.UpdateUserMedicineRequest
 import com.mediwise.data.model.UserMedicine
+import com.mediwise.data.model.UserMedicineDetail
 import com.mediwise.data.remote.ApiService
 import com.mediwise.data.remote.apiCall
 
@@ -24,31 +26,51 @@ class MedicineRepository(private val api: ApiService, private val tokenStore: To
 
     suspend fun list(): List<UserMedicine> = apiCall(tokenStore) { api.listMedicines() }
 
-    suspend fun get(id: Long): UserMedicine = apiCall(tokenStore) { api.getMedicine(id) }
+    suspend fun get(id: Long): UserMedicineDetail = apiCall(tokenStore) { api.getMedicine(id) }
 
+    /**
+     * 加入药箱。手动录入时请尽量传齐 medicines 业务字段；
+     * medicineId 为空时由后端新建药品档案。
+     */
     suspend fun add(
         name: String,
         isQuantifiable: Boolean? = null,
         doseText: String? = null,
         totalAmountText: String? = null,
         rule: String? = null,
-        medicineId: Long? = null
+        medicineId: Long? = null,
+        indication: String? = null,
+        dosageSummary: String? = null,
+        usageMethod: String? = null,
+        dailyFrequency: Int? = null,
+        mealTiming: String? = null,
+        suggestedSlots: String? = null,
+        warnings: String? = null,
+        contraindications: String? = null
     ): UserMedicine = apiCall(tokenStore) {
         api.addMedicine(
             AddMedicineRequest(
                 name = name,
                 medicineId = medicineId,
+                indication = indication,
+                dosageSummary = dosageSummary,
                 isQuantifiable = isQuantifiable,
                 doseText = doseText,
                 totalAmountText = totalAmountText,
+                usageMethod = usageMethod,
+                dailyFrequency = dailyFrequency,
+                mealTiming = mealTiming,
+                suggestedSlots = suggestedSlots,
+                warnings = warnings,
+                contraindications = contraindications,
                 rule = rule
             )
         )
     }
 
-    suspend fun update(id: Long, fields: Map<String, Any?>) {
-        apiCall(tokenStore) { api.updateMedicine(id, fields) }
-    }
+    /** 更新药箱条目及关联 medicines 药档。 */
+    suspend fun update(id: Long, body: UpdateUserMedicineRequest): UserMedicineDetail =
+        apiCall(tokenStore) { api.updateMedicine(id, body) }
 
     suspend fun delete(id: Long) {
         apiCall(tokenStore) { api.deleteMedicine(id) }

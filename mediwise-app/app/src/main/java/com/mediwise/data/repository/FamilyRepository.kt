@@ -61,20 +61,27 @@ class PharmacyRepository(private val api: ApiService, private val tokenStore: To
     }
 }
 
-/** 药品拍照识别（后端 OCR）。 */
+/** 药品拍照识别（后端 DeepSeek 识图）。 */
 class RecognizeRepository(private val api: ApiService, private val tokenStore: TokenStore) {
 
     /**
-     * 上传图片并识别药品。
-     * @param bytes 图片字节
-     * @param fileName 文件名（含扩展名）
+     * 上传多张图片一并识别药品。
+     * @param images 图片字节列表（建议 1～6 张）
      */
-    suspend fun recognize(bytes: ByteArray, fileName: String = "medicine.jpg"): MedicineInfo {
-        val part = MultipartBody.Part.createFormData(
-            "file",
-            fileName,
-            bytes.toRequestBody("image/*".toMediaTypeOrNull())
-        )
-        return apiCall(tokenStore) { api.recognizeMedicine(part) }
+    suspend fun recognize(images: List<ByteArray>): MedicineInfo {
+        require(images.isNotEmpty()) { "请至少选择一张图片" }
+        // 压缩结果固定为 JPEG；勿用 image/*，否则后端拼 data URL 会被模型拒识
+        val jpeg = "image/jpeg".toMediaTypeOrNull()
+        val parts = images.mapIndexed { index, bytes ->
+            MultipartBody.Part.createFormData(
+                "files",
+                "medicine_$index.jpg",
+                bytes.toRequestBody(jpeg)
+            )
+        }
+        return apiCall(tokenStore) { api.recognizeMedicine(parts) }
     }
+
+    /** 单图识别（内部转多图接口）。 */
+    suspend fun recognize(bytes: ByteArray): MedicineInfo = recognize(listOf(bytes))
 }

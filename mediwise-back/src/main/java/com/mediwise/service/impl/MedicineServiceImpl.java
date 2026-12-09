@@ -1,25 +1,28 @@
 package com.mediwise.service.impl;
 
+import cn.hutool.http.HttpRequest;
 import cn.hutool.http.HttpUtil;
+import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.common.exception.BizException;
 import com.mediwise.common.util.MinioUtil;
 import com.mediwise.common.util.RedisUtil;
+import com.mediwise.config.AiProperties;
 import com.mediwise.entity.Medicine;
-import com.mediwise.entity.MedicineLibrary;
 import com.mediwise.mapper.MedicineMapper;
-import com.mediwise.mapper.MedicineLibraryMapper;
 import com.mediwise.service.MedicineService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import static com.mediwise.common.constant.AppConstants.REDIS_RATE_RECOGNIZE;
 
@@ -29,58 +32,94 @@ import static com.mediwise.common.constant.AppConstants.REDIS_RATE_RECOGNIZE;
 public class MedicineServiceImpl implements MedicineService {
 
     private final MedicineMapper medicineMapper;
-    private final MedicineLibraryMapper medicineLibraryMapper;
     private final MinioUtil minioUtil;
     private final RedisUtil redisUtil;
+    private final AiProperties aiProperties;
 
-    @Value("${mediwise.ocr.host}")
-    private String ocrHost;
-
-    @Value("${mediwise.ocr.path}")
-    private String ocrPath;
-
-    @Value("${mediwise.ocr.appcode}")
-    private String ocrAppcode;
-
-    @Value("${mediwise.ai.deepseek-api-key}")
-    private String deepseekApiKey;
-
-    @Value("${mediwise.ai.deepseek-model}")
-    private String deepseekModel;
-
-    @Value("${mediwise.ai.deepseek-base-url}")
-    private String deepseekBaseUrl;
+    /** OCR 结果里的布局定位标记，整理前去掉，只留可读文字。 */
+    private static final Pattern OCR_BOX_MARK = Pattern.compile(
+            "<[^\\n>]{0,40}box[^\\n>]{0,40}>\\[\\[[^\\]]+\\]\\]<[^\\n>]{0,40}/box[^\\n>]{0,40}>",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern OCR_REF_MARK = Pattern.compile(
+            "<[^\\n>]{0,40}/?ref[^\\n>]{0,40}>",
+            Pattern.CASE_INSENSITIVE);
 
     @Override
     public Medicine recognize(String userId, MultipartFile file) {
+        return recognize(userId, new MultipartFile[]{file});
+    }
+
+    @Override
+    public Medicine recognize(String userId, MultipartFile[] files) {
+        if (files == null || files.length == 0) {
+            throw new BizException("请至少上传一张药品图片");
+        }
+        int maxImages = Math.max(1, aiProperties.getRecognizeMaxImages());
+        if (files.length > maxImages) {
+            throw new BizException("一次最多上传 " + maxImages + " 张图片");
+        }
+
         String countKey = REDIS_RATE_RECOGNIZE + userId;
         String count = redisUtil.get(countKey);
-        if (count != null && Integer.parseInt(count) >= 10) {
-            throw new BizException("今日识别次数已达上限");
+        int limit = Math.max(1, aiProperties.getRecognizeDailyLimit());
+        if (count != null && Integer.parseInt(count) >= limit) {
+            throw new BizException("识别次数已达上限，请稍后再试");
         }
 
-        String imageUrl = minioUtil.uploadScan(file, userId);
-        // 获取预签名URL供OCR使用
-        String objectName = minioUtil.extractObjectNameFromUrl(imageUrl);
-        String presignedUrl = minioUtil.getPresignedScanUrl(objectName);
-        log.info("图片上传成功，预签名URL: {}", presignedUrl);
+        ensureApiKey();
 
-        String ocrText = callOcr(presignedUrl);
-        if (ocrText == null || ocrText.isBlank()) {
-            throw new BizException("OCR识别失败，请重新拍照");
+        // 1) 存档 + 2) DeepSeek OCR 抽字 + 合并
+        StringBuilder ocrMerged = new StringBuilder();
+        int okCount = 0;
+        for (int i = 0; i < files.length; i++) {
+            MultipartFile file = files[i];
+            if (file == null || file.isEmpty()) {
+                continue;
+            }
+            try {
+                String imageUrl = minioUtil.uploadScan(file, userId);
+                log.info("扫药图上传成功 [{}/{}]: {}", i + 1, files.length, imageUrl);
+
+                byte[] bytes = file.getBytes();
+                if (bytes.length == 0) {
+                    continue;
+                }
+                String pageText = callDeepSeekOcr(bytes, resolveFileName(file, i));
+                if (pageText == null || pageText.isBlank()) {
+                    log.warn("第 {} 张图 OCR 为空，跳过", i + 1);
+                    continue;
+                }
+                okCount++;
+                if (ocrMerged.length() > 0) {
+                    ocrMerged.append("\n\n----- 第").append(okCount).append("张图片 -----\n");
+                } else {
+                    ocrMerged.append("----- 第1张图片 -----\n");
+                }
+                ocrMerged.append(pageText.trim());
+            } catch (BizException e) {
+                throw e;
+            } catch (Exception e) {
+                log.error("第 {} 张图处理失败", i + 1, e);
+                throw new BizException("图片识别失败，请重试");
+            }
         }
 
-        Medicine medicine = callLlmParse(ocrText);
+        if (ocrMerged.length() == 0) {
+            throw new BizException("未能识别出文字，请换更清晰的药盒/说明书照片");
+        }
+
+        // 3) 文本模型按固定字段整理成 JSON 并落库
+        Medicine medicine = callStructureParse(ocrMerged.toString());
         medicine.setLastScanAt(LocalDateTime.now());
         medicine.setCreatedAt(LocalDateTime.now());
         medicine.setUpdatedAt(LocalDateTime.now());
+        // 仅写入用户扫药档案 medicines；药品库 medicine_library 改由管理端维护，用户侧只读
         medicineMapper.insert(medicine);
-
-        syncToLibrary(medicine);
 
         redisUtil.increment(countKey);
         if (count == null) {
-            redisUtil.expire(countKey, 1, TimeUnit.HOURS);
+            long ttlHours = Math.max(1, aiProperties.getRecognizeRateTtlHours());
+            redisUtil.expire(countKey, ttlHours, TimeUnit.HOURS);
         }
 
         return medicine;
@@ -108,108 +147,249 @@ public class MedicineServiceImpl implements MedicineService {
                         .last("LIMIT 1"));
     }
 
-    private String callOcr(String imageUrl) {
-        try {
-            JSONObject body = JSONUtil.createObj();
-            body.set("url", imageUrl);
-            String result = HttpUtil.createPost(ocrHost + ocrPath)
-                    .header("Authorization", "APPCODE " + ocrAppcode)
-                    .header("Content-Type", "application/json")
-                    .body(body.toString())
-                    .execute()
-                    .body();
-            JSONObject json = JSONUtil.parseObj(result);
-            if (json.containsKey("data")) {
-                return json.getStr("data");
-            }
-            return result;
-        } catch (Exception e) {
-            log.error("OCR调用失败", e);
-            return null;
-        }
+    @Override
+    public Medicine create(Medicine medicine) {
+        LocalDateTime now = LocalDateTime.now();
+        medicine.setCreatedAt(now);
+        medicine.setUpdatedAt(now);
+        medicineMapper.insert(medicine);
+        return medicine;
     }
 
-    private Medicine callLlmParse(String ocrText) {
+    @Override
+    public void update(Medicine medicine) {
+        if (medicine.getId() == null) {
+            throw new BizException("药品 ID 不能为空");
+        }
+        Medicine existing = getById(medicine.getId());
+        existing.setName(medicine.getName());
+        existing.setIndication(medicine.getIndication());
+        existing.setDosageSummary(medicine.getDosageSummary());
+        existing.setIsQuantifiable(medicine.getIsQuantifiable());
+        existing.setDoseText(medicine.getDoseText());
+        existing.setTotalAmountText(medicine.getTotalAmountText());
+        existing.setUsageMethod(medicine.getUsageMethod());
+        existing.setDailyFrequency(medicine.getDailyFrequency());
+        existing.setMealTiming(medicine.getMealTiming());
+        existing.setSuggestedSlots(medicine.getSuggestedSlots());
+        existing.setWarnings(medicine.getWarnings());
+        existing.setContraindications(medicine.getContraindications());
+        existing.setUpdatedAt(LocalDateTime.now());
+        medicineMapper.updateById(existing);
+    }
+
+    /**
+     * DeepSeek OCR：multipart purpose + file → 合并 pages[].text。
+     */
+    private String callDeepSeekOcr(byte[] fileBytes, String fileName) {
+        String purpose = blankToDefault(aiProperties.getOcrPurpose(), "text_recognition");
+        String url = aiProperties.ocrUrl();
+        log.info("调用 DeepSeek OCR，url={}, purpose={}, file={}, bytes={}",
+                url, purpose, fileName, fileBytes.length);
+
+        String result;
         try {
-            String prompt = "请根据以下药品说明书文字，提取结构化信息。只返回JSON格式，不要包含任何其他文字或markdown标记。\nJSON字段：name(药品名称), indication(适应症), dosageSummary(用量概要), isQuantifiable(是否可计量，布尔值), doseText(每次用量), totalAmountText(总量), usageMethod(用法：oral/topical/eye/nose/inhalation/injection/other), dailyFrequency(建议每日频次，整数), mealTiming(餐前/餐后/空腹/无：before/after/empty/none), warnings(注意事项数组), contraindications(禁忌)。\n\n药品文字：" + ocrText;
+            result = HttpRequest.post(url)
+                    .header("Authorization", "Bearer " + aiProperties.getDeepseekApiKey())
+                    .form("purpose", purpose)
+                    .form("file", fileBytes, fileName)
+                    .timeout(Math.max(30_000, aiProperties.getOcrTimeoutMs()))
+                    .execute()
+                    .body();
+        } catch (Exception e) {
+            log.error("DeepSeek OCR 网络异常", e);
+            throw new BizException("OCR 服务网络异常，请稍后重试");
+        }
+
+        if (result == null || result.isBlank()) {
+            throw new BizException("OCR 返回为空，请重试");
+        }
+
+        // 文档说明：识别过程可能先推送换行保活，整段仍可按 JSON 解析
+        JSONObject json = JSONUtil.parseObj(result.trim());
+        if (json.containsKey("error")) {
+            String errMsg = json.getJSONObject("error").getStr("message");
+            log.error("DeepSeek OCR 错误: {}", errMsg);
+            throw new BizException("OCR 识别失败：" + (errMsg != null ? errMsg : "未知错误"));
+        }
+
+        JSONArray pages = json.getJSONArray("pages");
+        if (pages == null || pages.isEmpty()) {
+            return "";
+        }
+
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < pages.size(); i++) {
+            JSONObject page = pages.getJSONObject(i);
+            String text = cleanOcrText(page.getStr("text"));
+            if (text.isBlank()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(text);
+            String finish = page.getStr("finish_reason");
+            if ("length".equalsIgnoreCase(finish)) {
+                log.warn("OCR 第 {} 页输出被截断(finish_reason=length)", page.getInt("index", i));
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * OpenAI 兼容 Chat Completions：仅文本，把 OCR 结果整理为固定字段 JSON。
+     */
+    private Medicine callStructureParse(String ocrText) {
+        try {
+            String userContent = aiProperties.getStructurePrompt()
+                    + "\n\nOCR文字：\n"
+                    + ocrText;
 
             JSONObject body = JSONUtil.createObj();
-            body.set("model", deepseekModel);
+            body.set("model", aiProperties.getDeepseekModel());
             body.set("messages", JSONUtil.createArray()
-                    .put(JSONUtil.createObj().set("role", "user").set("content", prompt)));
-            body.set("temperature", 0.1);
+                    .put(JSONUtil.createObj()
+                            .set("role", "user")
+                            .set("content", userContent)));
+            body.set("temperature", aiProperties.getStructureTemperature());
+            body.set("stream", false);
 
-            log.info("调用LLM解析，OCR文本长度: {}", ocrText.length());
+            String url = aiProperties.chatCompletionsUrl();
+            log.info("调用 DeepSeek 结构化，model={}, ocrChars={}, url={}",
+                    aiProperties.getDeepseekModel(), ocrText.length(), url);
 
-            String result = HttpUtil.createPost(deepseekBaseUrl + "/chat/completions")
-                    .header("Authorization", "Bearer " + deepseekApiKey)
+            String result = HttpUtil.createPost(url)
+                    .header("Authorization", "Bearer " + aiProperties.getDeepseekApiKey())
                     .header("Content-Type", "application/json")
                     .body(body.toString())
-                    .timeout(30000)
+                    .timeout(Math.max(30_000, aiProperties.getStructureTimeoutMs()))
                     .execute()
                     .body();
 
-            log.info("LLM返回结果: {}", result);
-
             JSONObject json = JSONUtil.parseObj(result);
-            String content = json.getJSONArray("choices")
-                    .getJSONObject(0)
+            if (json.containsKey("error")) {
+                String errMsg = json.getJSONObject("error").getStr("message");
+                log.error("DeepSeek 结构化错误: {}", errMsg);
+                throw new BizException("AI整理失败：" + (errMsg != null ? errMsg : "未知错误"));
+            }
+
+            JSONArray choices = json.getJSONArray("choices");
+            if (choices == null || choices.isEmpty()) {
+                throw new BizException("AI整理返回为空，请重试");
+            }
+
+            String rawContent = choices.getJSONObject(0)
                     .getJSONObject("message")
                     .getStr("content");
-
-            log.info("LLM原始内容: {}", content);
-
-            // 清理内容：移除markdown代码块标记
-            String cleanedContent = content.trim();
-            if (cleanedContent.startsWith("```json")) {
-                cleanedContent = cleanedContent.substring(7);
-            } else if (cleanedContent.startsWith("```")) {
-                cleanedContent = cleanedContent.substring(3);
+            if (rawContent == null || rawContent.isBlank()) {
+                throw new BizException("AI未能整理出药品信息，请换更清晰的图片");
             }
-            if (cleanedContent.endsWith("```")) {
-                cleanedContent = cleanedContent.substring(0, cleanedContent.length() - 3);
-            }
-            cleanedContent = cleanedContent.trim();
 
-            log.info("清理后的JSON内容: {}", cleanedContent);
-
-            JSONObject medicineJson = JSONUtil.parseObj(cleanedContent);
-            Medicine medicine = new Medicine();
-            medicine.setName(medicineJson.getStr("name"));
-            medicine.setIndication(medicineJson.getStr("indication"));
-            medicine.setDosageSummary(medicineJson.getStr("dosageSummary"));
-            medicine.setIsQuantifiable(medicineJson.getBool("isQuantifiable"));
-            medicine.setDoseText(medicineJson.getStr("doseText"));
-            medicine.setTotalAmountText(medicineJson.getStr("totalAmountText"));
-            medicine.setUsageMethod(medicineJson.getStr("usageMethod"));
-            medicine.setDailyFrequency(medicineJson.getInt("dailyFrequency"));
-            medicine.setMealTiming(medicineJson.getStr("mealTiming"));
-            medicine.setWarnings(medicineJson.getStr("warnings"));
-            medicine.setContraindications(medicineJson.getStr("contraindications"));
-            return medicine;
+            return mapMedicine(JSONUtil.parseObj(stripMarkdownFence(rawContent)));
+        } catch (BizException e) {
+            throw e;
         } catch (Exception e) {
-            log.error("LLM解析失败", e);
-            throw new BizException("AI解析失败，请重试");
+            log.error("DeepSeek 结构化失败", e);
+            throw new BizException("AI整理失败，请重试");
         }
     }
 
-    private void syncToLibrary(Medicine medicine) {
-        MedicineLibrary existing = medicineLibraryMapper.selectOne(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MedicineLibrary>()
-                        .eq(MedicineLibrary::getName, medicine.getName()));
-        if (existing == null) {
-            MedicineLibrary library = new MedicineLibrary();
-            library.setName(medicine.getName());
-            library.setIndication(medicine.getIndication());
-            library.setDosageSummary(medicine.getDosageSummary());
-            library.setUsageMethod(medicine.getUsageMethod());
-            library.setMealTiming(medicine.getMealTiming());
-            library.setDailyFrequency(medicine.getDailyFrequency());
-            library.setWarnings(medicine.getWarnings());
-            library.setContraindications(medicine.getContraindications());
-            library.setCreatedAt(LocalDateTime.now());
-            library.setUpdatedAt(LocalDateTime.now());
-            medicineLibraryMapper.insert(library);
+    private Medicine mapMedicine(JSONObject medicineJson) {
+        Medicine medicine = new Medicine();
+        medicine.setName(blankToNull(medicineJson.getStr("name")));
+        if (medicine.getName() == null) {
+            throw new BizException("未能识别药品名称，请换更清晰的图片");
         }
+        medicine.setIndication(blankToNull(medicineJson.getStr("indication")));
+        medicine.setDosageSummary(blankToNull(medicineJson.getStr("dosageSummary")));
+        medicine.setIsQuantifiable(medicineJson.getBool("isQuantifiable"));
+        medicine.setDoseText(blankToNull(medicineJson.getStr("doseText")));
+        medicine.setTotalAmountText(blankToNull(medicineJson.getStr("totalAmountText")));
+        medicine.setUsageMethod(blankToNull(medicineJson.getStr("usageMethod")));
+        Integer freq = medicineJson.getInt("dailyFrequency");
+        medicine.setDailyFrequency(freq != null && freq > 0 ? freq : null);
+        medicine.setMealTiming(blankToNull(medicineJson.getStr("mealTiming")));
+        medicine.setWarnings(readTextOrJoinArray(medicineJson, "warnings"));
+        medicine.setContraindications(readTextOrJoinArray(medicineJson, "contraindications"));
+        return medicine;
+    }
+
+    private String readTextOrJoinArray(JSONObject json, String key) {
+        Object raw = json.get(key);
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof JSONArray array) {
+            if (array.isEmpty()) {
+                return null;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < array.size(); i++) {
+                if (i > 0) {
+                    sb.append('；');
+                }
+                sb.append(String.valueOf(array.get(i)));
+            }
+            return sb.toString();
+        }
+        String text = String.valueOf(raw).trim();
+        return text.isEmpty() || "null".equalsIgnoreCase(text) ? null : text;
+    }
+
+    private void ensureApiKey() {
+        if (aiProperties.getDeepseekApiKey() == null || aiProperties.getDeepseekApiKey().isBlank()) {
+            throw new BizException("AI 未配置 API Key，请检查 Nacos mediwise.ai.deepseek-api-key");
+        }
+    }
+
+    private static String cleanOcrText(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String text = OCR_BOX_MARK.matcher(raw).replaceAll("");
+        text = OCR_REF_MARK.matcher(text).replaceAll("");
+        return text.trim();
+    }
+
+    private static String stripMarkdownFence(String content) {
+        String cleaned = content.trim();
+        if (cleaned.startsWith("```json")) {
+            cleaned = cleaned.substring(7);
+        } else if (cleaned.startsWith("```")) {
+            cleaned = cleaned.substring(3);
+        }
+        if (cleaned.endsWith("```")) {
+            cleaned = cleaned.substring(0, cleaned.length() - 3);
+        }
+        return cleaned.trim();
+    }
+
+    private static String resolveFileName(MultipartFile file, int index) {
+        String name = file.getOriginalFilename();
+        if (name != null && !name.isBlank()) {
+            return name;
+        }
+        String mime = file.getContentType();
+        if (mime != null && mime.contains("png")) {
+            return "medicine_" + index + ".png";
+        }
+        if (mime != null && mime.contains("webp")) {
+            return "medicine_" + index + ".webp";
+        }
+        return "medicine_" + index + ".jpg";
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String blankToDefault(String value, String fallback) {
+        String normalized = blankToNull(value);
+        return normalized == null ? fallback : normalized;
     }
 }

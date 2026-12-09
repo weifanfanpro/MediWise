@@ -3,6 +3,8 @@ package com.mediwise.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.common.exception.BizException;
 import com.mediwise.dto.request.AddMedicineRequest;
+import com.mediwise.dto.request.UpdateUserMedicineRequest;
+import com.mediwise.entity.Medicine;
 import com.mediwise.entity.Reminder;
 import com.mediwise.entity.ReminderLog;
 import com.mediwise.entity.UserMedicine;
@@ -10,14 +12,16 @@ import com.mediwise.mapper.ReminderLogMapper;
 import com.mediwise.mapper.ReminderMapper;
 import com.mediwise.mapper.UserMedicineMapper;
 import com.mediwise.service.FamilyService;
+import com.mediwise.service.MedicineService;
 import com.mediwise.service.UserMedicineService;
+import com.mediwise.vo.UserMedicineDetailVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -27,8 +31,10 @@ public class UserMedicineServiceImpl implements UserMedicineService {
     private final ReminderMapper reminderMapper;
     private final ReminderLogMapper reminderLogMapper;
     private final FamilyService familyService;
+    private final MedicineService medicineService;
 
     @Override
+    @Transactional
     public UserMedicine add(String userId, AddMedicineRequest request) {
         // 去重：同 owner + 同 medicineId 不重复创建
         if (request.getMedicineId() != null) {
@@ -36,7 +42,9 @@ public class UserMedicineServiceImpl implements UserMedicineService {
                     new LambdaQueryWrapper<UserMedicine>()
                             .eq(UserMedicine::getOwnerUserId, userId)
                             .eq(UserMedicine::getMedicineId, request.getMedicineId()));
-            if (existing != null) return existing;
+            if (existing != null) {
+                return existing;
+            }
         }
         // medicineId 为空时按 name 去重
         if (request.getMedicineId() == null && request.getName() != null) {
@@ -44,22 +52,65 @@ public class UserMedicineServiceImpl implements UserMedicineService {
                     new LambdaQueryWrapper<UserMedicine>()
                             .eq(UserMedicine::getOwnerUserId, userId)
                             .eq(UserMedicine::getName, request.getName()));
-            if (existing != null) return existing;
+            if (existing != null) {
+                return existing;
+            }
+        }
+
+        // 手动录入：先写入 medicines 全量档案，再挂到药箱
+        Long medicineId = request.getMedicineId();
+        if (medicineId == null) {
+            Medicine archive = buildMedicineArchive(request);
+            Medicine created = medicineService.create(archive);
+            medicineId = created.getId();
         }
 
         UserMedicine medicine = new UserMedicine();
         medicine.setOwnerUserId(userId);
         medicine.setActorUserId(userId);
-        medicine.setMedicineId(request.getMedicineId());
+        medicine.setMedicineId(medicineId);
         medicine.setName(request.getName());
-        medicine.setIsQuantifiable(request.getIsQuantifiable() != null ? request.getIsQuantifiable() : false);
-        medicine.setDoseText(request.getDoseText() != null ? request.getDoseText() : "");
-        medicine.setTotalAmountText(request.getTotalAmountText());
-        medicine.setRule(request.getRule() != null ? request.getRule() : "请根据医生建议设置详细用药规则");
+        medicine.setIsQuantifiable(request.getIsQuantifiable() != null && request.getIsQuantifiable());
+        medicine.setDoseText(blankToEmpty(request.getDoseText()));
+        medicine.setTotalAmountText(blankToNull(request.getTotalAmountText()));
+        // 规则优先用户备注，否则回落到用量摘要
+        String rule = blankToNull(request.getRule());
+        if (rule == null) {
+            rule = blankToNull(request.getDosageSummary());
+        }
+        medicine.setRule(rule != null ? rule : "请根据医生建议设置详细用药规则");
         medicine.setCreatedAt(LocalDateTime.now());
         medicine.setUpdatedAt(LocalDateTime.now());
         userMedicineMapper.insert(medicine);
         return medicine;
+    }
+
+    /**
+     * 将手动录入请求映射为 medicines 表实体（空串视为未填）。
+     */
+    private Medicine buildMedicineArchive(AddMedicineRequest request) {
+        Medicine medicine = new Medicine();
+        medicine.setName(request.getName());
+        medicine.setIndication(blankToNull(request.getIndication()));
+        medicine.setDosageSummary(blankToNull(request.getDosageSummary()));
+        medicine.setIsQuantifiable(request.getIsQuantifiable() != null && request.getIsQuantifiable());
+        medicine.setDoseText(blankToNull(request.getDoseText()));
+        medicine.setTotalAmountText(blankToNull(request.getTotalAmountText()));
+        medicine.setUsageMethod(blankToNull(request.getUsageMethod()));
+        medicine.setDailyFrequency(request.getDailyFrequency());
+        medicine.setMealTiming(blankToNull(request.getMealTiming()));
+        medicine.setSuggestedSlots(blankToNull(request.getSuggestedSlots()));
+        medicine.setWarnings(blankToNull(request.getWarnings()));
+        medicine.setContraindications(blankToNull(request.getContraindications()));
+        return medicine;
+    }
+
+    private static String blankToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    private static String blankToEmpty(String value) {
+        return StringUtils.hasText(value) ? value.trim() : "";
     }
 
     @Override
@@ -95,25 +146,112 @@ public class UserMedicineServiceImpl implements UserMedicineService {
     }
 
     @Override
-    public void update(String userId, Long id, Map<String, Object> fields) {
-        UserMedicine medicine = getById(id);
-        if (!medicine.getOwnerUserId().equals(userId)) {
+    public UserMedicineDetailVO getDetail(String userId, Long id) {
+        UserMedicine um = getById(userId, id);
+        Medicine archive = null;
+        if (um.getMedicineId() != null) {
+            try {
+                archive = medicineService.getById(um.getMedicineId());
+            } catch (BizException ignored) {
+                // 药档缺失时仍返回药箱基础信息
+            }
+        }
+        return toDetailVO(um, archive);
+    }
+
+    @Override
+    @Transactional
+    public UserMedicineDetailVO update(String userId, Long id, UpdateUserMedicineRequest request) {
+        UserMedicine um = getById(id);
+        if (!um.getOwnerUserId().equals(userId)) {
             throw new BizException("无权修改此药品");
         }
-        if (fields.containsKey("isQuantifiable")) {
-            medicine.setIsQuantifiable((Boolean) fields.get("isQuantifiable"));
+
+        String name = request.getName().trim();
+        boolean quantifiable = request.getIsQuantifiable() != null && request.getIsQuantifiable();
+        String doseText = blankToEmpty(request.getDoseText());
+        String totalAmount = quantifiable ? blankToNull(request.getTotalAmountText()) : null;
+        String rule = blankToNull(request.getRule());
+        if (rule == null) {
+            rule = blankToNull(request.getDosageSummary());
         }
-        if (fields.containsKey("doseText")) {
-            medicine.setDoseText((String) fields.get("doseText"));
+        if (rule == null) {
+            rule = "请根据医生建议设置详细用药规则";
         }
-        if (fields.containsKey("totalAmountText")) {
-            medicine.setTotalAmountText((String) fields.get("totalAmountText"));
+
+        // 同步 / 补建 medicines 药档
+        Medicine archivePayload = new Medicine();
+        archivePayload.setName(name);
+        archivePayload.setIndication(blankToNull(request.getIndication()));
+        archivePayload.setDosageSummary(blankToNull(request.getDosageSummary()));
+        archivePayload.setIsQuantifiable(quantifiable);
+        archivePayload.setDoseText(blankToNull(request.getDoseText()));
+        archivePayload.setTotalAmountText(totalAmount);
+        archivePayload.setUsageMethod(blankToNull(request.getUsageMethod()));
+        archivePayload.setDailyFrequency(request.getDailyFrequency());
+        archivePayload.setMealTiming(blankToNull(request.getMealTiming()));
+        archivePayload.setSuggestedSlots(blankToNull(request.getSuggestedSlots()));
+        archivePayload.setWarnings(blankToNull(request.getWarnings()));
+        archivePayload.setContraindications(blankToNull(request.getContraindications()));
+
+        Long medicineId = um.getMedicineId();
+        Medicine archive;
+        if (medicineId == null) {
+            archive = medicineService.create(archivePayload);
+            medicineId = archive.getId();
+            um.setMedicineId(medicineId);
+        } else {
+            archivePayload.setId(medicineId);
+            medicineService.update(archivePayload);
+            archive = medicineService.getById(medicineId);
         }
-        if (fields.containsKey("rule")) {
-            medicine.setRule((String) fields.get("rule"));
+
+        um.setName(name);
+        um.setIsQuantifiable(quantifiable);
+        um.setDoseText(doseText);
+        um.setTotalAmountText(totalAmount);
+        um.setRule(rule);
+        um.setUpdatedAt(LocalDateTime.now());
+        userMedicineMapper.updateById(um);
+
+        return toDetailVO(um, archive);
+    }
+
+    /** 聚合药箱条目与药档。药档字段优先，空则回落药箱字段。 */
+    private UserMedicineDetailVO toDetailVO(UserMedicine um, Medicine archive) {
+        return UserMedicineDetailVO.builder()
+                .id(um.getId())
+                .ownerUserId(um.getOwnerUserId())
+                .medicineId(um.getMedicineId())
+                .name(um.getName())
+                .rule(um.getRule())
+                .isQuantifiable(um.getIsQuantifiable())
+                .doseText(firstNonBlank(archive != null ? archive.getDoseText() : null, um.getDoseText()))
+                .totalAmountText(firstNonBlank(
+                        archive != null ? archive.getTotalAmountText() : null,
+                        um.getTotalAmountText()))
+                .createdAt(um.getCreatedAt())
+                .indication(archive != null ? archive.getIndication() : null)
+                .dosageSummary(firstNonBlank(
+                        archive != null ? archive.getDosageSummary() : null,
+                        um.getRule()))
+                .usageMethod(archive != null ? archive.getUsageMethod() : null)
+                .dailyFrequency(archive != null ? archive.getDailyFrequency() : null)
+                .mealTiming(archive != null ? archive.getMealTiming() : null)
+                .suggestedSlots(archive != null ? archive.getSuggestedSlots() : null)
+                .warnings(archive != null ? archive.getWarnings() : null)
+                .contraindications(archive != null ? archive.getContraindications() : null)
+                .build();
+    }
+
+    private static String firstNonBlank(String primary, String fallback) {
+        if (StringUtils.hasText(primary)) {
+            return primary.trim();
         }
-        medicine.setUpdatedAt(LocalDateTime.now());
-        userMedicineMapper.updateById(medicine);
+        if (StringUtils.hasText(fallback)) {
+            return fallback.trim();
+        }
+        return null;
     }
 
     @Override

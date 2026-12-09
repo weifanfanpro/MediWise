@@ -77,7 +77,7 @@ data class PageResult<T>(
 
 /** 识别后的药品信息，对应后端 Medicine。 */
 data class MedicineInfo(
-    @SerializedName("id") val id: Long,
+    @SerializedName("id") val id: Long = 0L,
     @SerializedName("name") val name: String = "",
     @SerializedName("indication") val indication: String? = null,
     @SerializedName("dosageSummary") val dosageSummary: String? = null,
@@ -87,6 +87,7 @@ data class MedicineInfo(
     @SerializedName("usageMethod") val usageMethod: String? = null,
     @SerializedName("dailyFrequency") val dailyFrequency: Int? = null,
     @SerializedName("mealTiming") val mealTiming: String? = null,
+    @SerializedName("suggestedSlots") val suggestedSlots: String? = null,
     @SerializedName("warnings") val warnings: String? = null,
     @SerializedName("contraindications") val contraindications: String? = null
 )

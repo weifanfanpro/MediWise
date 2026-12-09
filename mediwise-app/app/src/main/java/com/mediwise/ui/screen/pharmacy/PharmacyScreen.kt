@@ -7,6 +7,7 @@ import android.location.LocationManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,24 +15,30 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -44,6 +51,7 @@ import com.mediwise.ui.components.AppCard
 import com.mediwise.ui.components.AppHeader
 import com.mediwise.ui.components.EmptyState
 import com.mediwise.ui.components.LoadingBox
+import com.mediwise.ui.components.MapChooserDialog
 import com.mediwise.ui.components.PillTag
 import com.mediwise.ui.components.SectionTitle
 import com.mediwise.ui.theme.Brand
@@ -63,7 +71,6 @@ data class PharmacyUiState(
     val loading: Boolean = false,
     val pharmacies: List<Pharmacy> = emptyList(),
     val error: String? = null,
-    /** 是否已成功定位 */
     val located: Boolean = false,
     val unauthorized: Boolean = false
 )
@@ -99,9 +106,7 @@ class PharmacyViewModel(private val repository: PharmacyRepository) : ViewModel(
 }
 
 /**
- * 附近药店。对应小程序 pages/nearby-pharmacy。
- *
- * 小程序用 wx.getLocation；Android 端读取系统末次定位（无需引入 Google Play 服务依赖）。
+ * 附近药店：点击条目弹出地图选择（百度 / 高德），未安装则引导下载。
  */
 @Composable
 fun PharmacyScreen(
@@ -110,6 +115,7 @@ fun PharmacyScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var chooserPharmacy by remember { mutableStateOf<Pharmacy?>(null) }
 
     fun fetchLocation() {
         val granted = ContextCompat.checkSelfPermission(
@@ -124,7 +130,7 @@ fun PharmacyScreen(
             if (last != null) {
                 viewModel.load(last.latitude, last.longitude)
             } else {
-                viewModel.load(39.9042, 116.4074) // 定位不可用时回落到默认坐标
+                viewModel.load(39.9042, 116.4074)
             }
         } catch (e: SecurityException) {
             viewModel.onPermissionDenied()
@@ -171,7 +177,7 @@ fun PharmacyScreen(
                 item {
                     AppHeader(
                         title = "附近药店",
-                        subtitle = "按距离排序",
+                        subtitle = "点击药店选择百度 / 高德打开",
                         trailing = { TextButton(onClick = onBack) { Text("返回", color = TextTertiary) } }
                     )
                 }
@@ -211,18 +217,37 @@ fun PharmacyScreen(
                     item { AppCard { EmptyState(text = "附近暂无药店数据", hint = "请稍后重试或扩大搜索范围") } }
                 } else {
                     items(state.pharmacies) { pharmacy ->
-                        PharmacyCard(pharmacy)
+                        PharmacyCard(
+                            pharmacy = pharmacy,
+                            onClick = { chooserPharmacy = pharmacy }
+                        )
                     }
                 }
             }
+        }
+
+        chooserPharmacy?.let { pharmacy ->
+            MapChooserDialog(
+                pharmacy = pharmacy,
+                onDismiss = { chooserPharmacy = null }
+            )
         }
     }
 }
 
 @Composable
-private fun PharmacyCard(pharmacy: Pharmacy) {
+private fun PharmacyCard(
+    pharmacy: Pharmacy,
+    onClick: () -> Unit
+) {
     AppCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = "打开地图选择：${pharmacy.name ?: "药店"}" },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(
                 modifier = Modifier
                     .size(42.dp)
@@ -262,7 +287,14 @@ private fun PharmacyCard(pharmacy: Pharmacy) {
                     },
                     color = Brand
                 )
+                Spacer(Modifier.size(4.dp))
             }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = Brand,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

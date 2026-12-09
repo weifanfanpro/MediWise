@@ -26,7 +26,11 @@ data class UserInfo(
     @SerializedName("id") val id: String,
     @SerializedName("nickName") val nickName: String? = null,
     @SerializedName("avatarUrl") val avatarUrl: String? = null,
-    @SerializedName("gender") val gender: Int = 0
+    @SerializedName("gender") val gender: Int = 0,
+    @SerializedName("phone") val phone: String? = null,
+    @SerializedName("email") val email: String? = null,
+    /** 登录账号；/me 返回 User 实体时带此字段 */
+    @SerializedName("account") val account: String? = null
 )
 
 /** 首页看板，对应后端 DashboardResponse。 */

@@ -12,6 +12,49 @@ spring:
       max-file-size: 10MB
       max-request-size: 20MB
 
+# MyBatis SQL 控制台输出（Nacos 未覆盖时本地生效）
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+# 提醒规则本地兜底（正式以 Nacos mediwise.yaml 为准）
+mediwise:
+  reminder:
+    due-ahead-minutes: 0
+    overdue-after-minutes: 30
+    low-stock-days-threshold: 3
+    history-default-days: 7
+    missed-stats-cron: "0 5 0 * * ?"
+  # AI 本地兜底（正式以 Nacos 为准；Key/模型请在 Nacos 配置）
+  ai:
+    deepseek-model: deepseek-flash
+    deepseek-base-url: https://api.deepseek.com
+    chat-completions-path: /chat/completions
+    ocr-path: /v1/tools/ocr
+    ocr-purpose: text_recognition
+    ocr-timeout-ms: 180000
+    structure-timeout-ms: 90000
+    structure-temperature: 0.1
+    chat-timeout-ms: 300000
+    chat-temperature: 0.7
+    daily-rate-limit: 30
+    recognize-daily-limit: 10
+    recognize-rate-ttl-hours: 1
+    recognize-max-images: 6
+  # 百度地图本地兜底（正式以 Nacos mediwise.yaml 为准；AK 请在 Nacos 配置）
+  map:
+    place-query: 药店
+    place-scope: 2
+    default-radius-meters: 3000
+    cache-minutes: 15
+    place-search-url: "https://api.map.baidu.com/place/v2/search?query={query}&location={lat},{lng}&radius={radius}&scope={scope}&output=json&ak={ak}"
+
+# 本地开发日志：业务 debug + 请求映射
+# （Nacos 里若有同名 logging 配置会覆盖本段，请同步改 nacos/mediwise.yaml）
 logging:
   level:
-    com.mediwise: info
+    root: info
+    com.mediwise: debug
+    com.mediwise.mapper: debug
+    org.springframework.web: info
+    org.springframework.web.servlet.DispatcherServlet: debug
