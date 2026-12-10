@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -193,7 +194,7 @@ fun ErrorBox(
     }
 }
 
-/** 顶部页面标题栏。 */
+/** 顶部页面标题栏：自带状态栏避让，背景由外层页面延伸进状态栏区域。 */
 @Composable
 fun AppHeader(
     title: String,
@@ -204,6 +205,7 @@ fun AppHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .statusBarsPadding()
             .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

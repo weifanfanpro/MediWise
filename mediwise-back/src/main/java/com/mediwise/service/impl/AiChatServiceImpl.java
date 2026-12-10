@@ -5,6 +5,7 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.mediwise.agent.config.AgentPromptProperties;
 import com.mediwise.agent.service.AgentRagChatService;
 import com.mediwise.common.exception.BizException;
 import com.mediwise.common.util.RedisUtil;
@@ -51,6 +52,7 @@ public class AiChatServiceImpl implements AiChatService {
     private final ReminderMapper reminderMapper;
     private final RedisUtil redisUtil;
     private final AiProperties aiProperties;
+    private final AgentPromptProperties promptProperties;
     private final AgentRagChatService agentRagChatService;
 
     @Override
@@ -122,7 +124,11 @@ public class AiChatServiceImpl implements AiChatService {
                 : AgentRagChatService.AugmentResult.inactive();
 
         List<JSONObject> messages = new ArrayList<>();
-        String systemContent = rag.used() ? rag.systemPrompt() : aiProperties.getChatSystemPrompt();
+        // RAG 未启用时用 prompts.chat-system；若未配置则回退 persona
+        String fallbackSystem = StringUtils.hasText(promptProperties.getChatSystem())
+                ? promptProperties.getChatSystem()
+                : promptProperties.getPersona();
+        String systemContent = rag.used() ? rag.systemPrompt() : fallbackSystem;
         messages.add(JSONUtil.createObj().set("role", "system").set("content", systemContent));
 
         if (session.getMessages() != null) {

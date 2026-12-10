@@ -68,6 +68,9 @@ class AddressListViewModel(private val repository: AddressRepository) : ViewMode
     fun consumeToast() = _state.update { it.copy(toast = null) }
 }
 
+/** 地址标签可选值 */
+val ADDRESS_TAG_OPTIONS = listOf("家", "公司", "学校", "其他")
+
 data class AddressEditUiState(
     val addressId: String? = null,
     val receiver: String = "",
@@ -76,35 +79,68 @@ data class AddressEditUiState(
     val detail: String = "",
     val tag: String = "家",
     val isDefault: Boolean = false,
+    val loading: Boolean = false,
     val saving: Boolean = false,
     val error: String? = null,
     val unauthorized: Boolean = false,
     val saved: Boolean = false
 ) {
     val canSave: Boolean
-        get() = receiver.isNotBlank() && phone.isNotBlank() &&
+        get() = !loading && receiver.isNotBlank() && phone.isNotBlank() &&
             region.isNotBlank() && detail.isNotBlank() && !saving
 }
 
 class AddressEditViewModel(
     private val repository: AddressRepository,
-    existing: ShippingAddress? = null
+    private val editAddressId: String? = null
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
-        existing?.let {
-            AddressEditUiState(
-                addressId = it.addressId,
-                receiver = it.receiver.orEmpty(),
-                phone = it.phone.orEmpty(),
-                region = it.region.orEmpty(),
-                detail = it.detail.orEmpty(),
-                tag = it.tag ?: "家",
-                isDefault = it.isDefault == true
-            )
-        } ?: AddressEditUiState()
+        AddressEditUiState(
+            addressId = editAddressId,
+            loading = !editAddressId.isNullOrBlank()
+        )
     )
     val state: StateFlow<AddressEditUiState> = _state.asStateFlow()
+
+    init {
+        if (!editAddressId.isNullOrBlank()) {
+            loadExisting(editAddressId)
+        }
+    }
+
+    private fun loadExisting(addressId: String) {
+        viewModelScope.launch {
+            try {
+                val existing = repository.list().firstOrNull { it.addressId == addressId }
+                if (existing == null) {
+                    _state.update {
+                        it.copy(loading = false, error = "地址不存在或已删除")
+                    }
+                    return@launch
+                }
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        addressId = existing.addressId,
+                        receiver = existing.receiver.orEmpty(),
+                        phone = existing.phone.orEmpty(),
+                        region = existing.region.orEmpty(),
+                        detail = existing.detail.orEmpty(),
+                        tag = existing.tag?.takeIf { t -> t.isNotBlank() } ?: "家",
+                        isDefault = existing.isDefault == true,
+                        error = null
+                    )
+                }
+            } catch (e: UnauthorizedException) {
+                _state.update { it.copy(loading = false, unauthorized = true) }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(loading = false, error = e.message ?: "加载地址失败")
+                }
+            }
+        }
+    }
 
     fun setReceiver(v: String) = _state.update { it.copy(receiver = v) }
     fun setPhone(v: String) = _state.update { it.copy(phone = v) }

@@ -68,6 +68,9 @@ object Routes {
     const val MALL = "mall"
     const val ADDRESS_LIST = "address/list"
     const val ADDRESS_EDIT = "address/edit"
+    const val ADDRESS_EDIT_ID = "address/edit/{addressId}"
+    fun addressEdit(addressId: String? = null): String =
+        if (addressId.isNullOrBlank()) ADDRESS_EDIT else "address/edit/$addressId"
     const val ABOUT = "about"
     const val HELP = "help"
     const val PROFILE_EDIT = "profile/edit"
@@ -360,15 +363,32 @@ fun MediWiseNavHost() {
             AddressListScreen(
                 viewModel = vm,
                 onBack = { navController.popBackStack() },
-                onAdd = { navController.navigate(Routes.ADDRESS_EDIT) }
+                onAdd = { navController.navigate(Routes.addressEdit()) },
+                onEdit = { addr -> navController.navigate(Routes.addressEdit(addr.addressId)) }
             )
         }
 
         composable(Routes.ADDRESS_EDIT) {
             val vm: AddressEditViewModel = viewModel(
-                key = "address-edit",
+                key = "address-edit-new",
                 factory = viewModelFactory {
                     initializer { AddressEditViewModel(container.addressRepository) }
+                }
+            )
+            AddressEditScreen(viewModel = vm, onBack = { navController.popBackStack() })
+        }
+
+        composable(
+            route = Routes.ADDRESS_EDIT_ID,
+            arguments = listOf(navArgument("addressId") { type = NavType.StringType })
+        ) { entry ->
+            val addressId = entry.arguments?.getString("addressId")
+            val vm: AddressEditViewModel = viewModel(
+                key = "address-edit-$addressId",
+                factory = viewModelFactory {
+                    initializer {
+                        AddressEditViewModel(container.addressRepository, addressId)
+                    }
                 }
             )
             AddressEditScreen(viewModel = vm, onBack = { navController.popBackStack() })

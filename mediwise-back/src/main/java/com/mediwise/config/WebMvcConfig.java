@@ -30,7 +30,9 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/api/app/auth/register",
                         "/api/app/auth/login",
                         // 药店查询为公开接口
-                        "/api/app/pharmacy/nearby"
+                        "/api/app/pharmacy/nearby",
+                        // 媒体代理：Coil 等图片库不会带 Authorization
+                        "/api/app/media/**"
                 );
     }
 }

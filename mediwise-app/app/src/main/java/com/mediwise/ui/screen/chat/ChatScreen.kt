@@ -1,5 +1,6 @@
 package com.mediwise.ui.screen.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -12,15 +13,20 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,14 +38,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -49,23 +58,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -74,7 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mediwise.ui.theme.AppBackground
+import com.mediwise.data.model.AiChatSession
 import com.mediwise.ui.theme.AppBorder
 import com.mediwise.ui.theme.Brand
 import com.mediwise.ui.theme.BrandLight
@@ -87,19 +97,46 @@ import com.mediwise.ui.theme.TextSecondary
 import com.mediwise.ui.theme.TextTertiary
 import com.mediwise.ui.theme.Warning
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** 咨询页氛围色：顶到底一条柔和蓝，避免「白顶栏 + 蓝底」断层。 */
+private val ChatSkyTop = Color(0xFFD7EBFF)
+private val ChatSkyMid = Color(0xFFEAF4FF)
+private val ChatSkyBottom = Color(0xFFF3F8FF)
+private val ChatComposerBg = Color(0xF2F7FBFF)
 
 /**
- * 依尼用药咨询页：品牌头图、气泡对话、快捷问法、深度思考/联网开关、历史会话。
+ * 依尼用药咨询：全屏沉浸 + 侧栏历史。
+ * 边缘返回优先关侧栏，再退回进入咨询前的 Tab（不直接出桌面）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     viewModel: ChatViewModel,
-    onLoggedOut: () -> Unit
+    onLoggedOut: () -> Unit,
+    onClose: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    // 用 current 避免抽屉动画中 isOpen 抖动导致 BackHandler 误伤
+    val drawerOpen = drawerState.currentValue == DrawerValue.Open
+
+    fun openDrawer() {
+        viewModel.openHistory()
+        scope.launch { drawerState.open() }
+    }
+
+    fun closeDrawer() {
+        scope.launch { drawerState.close() }
+        viewModel.closeHistory()
+    }
+
+    // 只拦截「关侧栏」；离开咨询页交给 MainScreen，避免双 BackHandler 把事件漏给系统 finish
+    BackHandler(enabled = drawerOpen) {
+        closeDrawer()
+    }
 
     LaunchedEffect(state.unauthorized) {
         if (state.unauthorized) onLoggedOut()
@@ -119,95 +156,126 @@ fun ChatScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppBackground)
-            .imePadding()
+    // 仅侧栏已打开时允许手势关闭，避免左缘滑开侧栏抢走系统返回手势
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = drawerOpen,
+        drawerContent = {
+            ModalDrawerSheet(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(320.dp),
+                drawerContainerColor = CardBackground,
+                drawerTonalElevation = 0.dp
+            ) {
+                SessionHistoryDrawer(
+                    sessions = state.sessions,
+                    loading = state.sessionsLoading,
+                    currentSessionId = state.sessionId,
+                    onOpen = { id ->
+                        viewModel.openSession(id)
+                        closeDrawer()
+                    },
+                    onDelete = viewModel::deleteSession,
+                    onNewChat = {
+                        viewModel.newChat()
+                        closeDrawer()
+                    },
+                    onClose = { closeDrawer() }
+                )
+            }
+        }
     ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        IniChatHeader(
-            sessionTitle = state.sessionTitle,
-            onHistory = viewModel::openHistory,
-            onNewChat = viewModel::newChat
-        )
-
-        LazyColumn(
-            state = listState,
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(ChatSkyTop, ChatSkyMid, ChatSkyBottom)
+                    )
+                )
+                .navigationBarsPadding()
+                .imePadding()
         ) {
-            if (state.showQuickPrompts) {
-                item {
-                    WelcomeCard(
-                        onPick = viewModel::sendQuickPrompt
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                BrandLighter.copy(alpha = 0.55f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+
+            Column(modifier = Modifier.fillMaxSize()) {
+                IniChatHeader(
+                    sessionTitle = state.sessionTitle,
+                    onOpenDrawer = { openDrawer() },
+                    onClose = onClose,
+                    onNewChat = viewModel::newChat
+                )
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    if (state.showQuickPrompts) {
+                        item {
+                            WelcomeCard(onPick = viewModel::sendQuickPrompt)
+                        }
+                    }
+
+                    items(state.messages, key = { it.id }) { message ->
+                        MessageBubble(message)
+                    }
+
+                    if (state.sending) {
+                        item { TypingIndicator() }
+                    }
+                }
+
+                ChatComposer(
+                    input = state.input,
+                    canSend = state.canSend,
+                    deepThinking = state.deepThinking,
+                    webSearch = state.webSearch,
+                    onInputChange = viewModel::onInputChange,
+                    onToggleDeepThinking = viewModel::toggleDeepThinking,
+                    onToggleWebSearch = viewModel::toggleWebSearch,
+                    onSend = viewModel::send
+                )
+            }
+
+            AnimatedVisibility(
+                visible = state.toast != null,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 120.dp),
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = TextPrimary.copy(alpha = 0.92f),
+                    shadowElevation = 4.dp
+                ) {
+                    Text(
+                        text = state.toast.orEmpty(),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                     )
                 }
             }
-
-            items(state.messages, key = { it.id }) { message ->
-                MessageBubble(message)
-            }
-
-            if (state.sending) {
-                item { TypingIndicator() }
-            }
-        }
-
-        ChatComposer(
-            input = state.input,
-            canSend = state.canSend,
-            deepThinking = state.deepThinking,
-            webSearch = state.webSearch,
-            onInputChange = viewModel::onInputChange,
-            onToggleDeepThinking = viewModel::toggleDeepThinking,
-            onToggleWebSearch = viewModel::toggleWebSearch,
-            onSend = viewModel::send
-        )
-    }
-
-    AnimatedVisibility(
-        visible = state.toast != null,
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(bottom = 96.dp),
-        enter = fadeIn(),
-        exit = fadeOut()
-    ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = TextPrimary.copy(alpha = 0.92f),
-            shadowElevation = 4.dp
-        ) {
-            Text(
-                text = state.toast.orEmpty(),
-                color = Color.White,
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
-        }
-    }
-    }
-
-    if (state.showHistory) {
-        ModalBottomSheet(
-            onDismissRequest = viewModel::closeHistory,
-            sheetState = sheetState,
-            containerColor = CardBackground,
-            tonalElevation = 0.dp
-        ) {
-            SessionHistorySheet(
-                sessions = state.sessions,
-                loading = state.sessionsLoading,
-                currentSessionId = state.sessionId,
-                onOpen = viewModel::openSession,
-                onDelete = viewModel::deleteSession,
-                onNewChat = viewModel::newChat,
-                onClose = viewModel::closeHistory
-            )
         }
     }
 }
@@ -215,115 +283,112 @@ fun ChatScreen(
 @Composable
 private fun IniChatHeader(
     sessionTitle: String?,
-    onHistory: () -> Unit,
+    onOpenDrawer: () -> Unit,
+    onClose: () -> Unit,
     onNewChat: () -> Unit
 ) {
-    Surface(
-        color = Color.Transparent,
-        shadowElevation = 0.dp
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        IconButton(
+            onClick = onOpenDrawer,
+            modifier = Modifier.semantics { contentDescription = "历史会话侧栏" }
+        ) {
+            Icon(Icons.Filled.Menu, contentDescription = null, tint = TextPrimary)
+        }
+
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Brand, BrandLight, BrandLighter.copy(alpha = 0.55f), AppBackground)
-                    )
-                )
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Brand, BrandLight))),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f))
-                        .border(1.5.dp, Color.White.copy(alpha = 0.45f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MedicalServices,
-                        contentDescription = "依尼",
-                        tint = Color.White,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "依尼",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = sessionTitle?.takeIf { it.isNotBlank() } ?: "负责认真的用药咨询助手",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(
-                    onClick = onNewChat,
-                    modifier = Modifier.semantics { contentDescription = "新对话" }
-                ) {
-                    Icon(Icons.Filled.AddComment, contentDescription = null, tint = Color.White)
-                }
-                IconButton(
-                    onClick = onHistory,
-                    modifier = Modifier.semantics { contentDescription = "历史会话" }
-                ) {
-                    Icon(Icons.Filled.History, contentDescription = null, tint = Color.White)
-                }
-            }
+            Icon(
+                imageVector = Icons.Filled.MedicalServices,
+                contentDescription = "依尼",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "依尼",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = sessionTitle?.takeIf { it.isNotBlank() } ?: "用药咨询助手",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(
+            onClick = onNewChat,
+            modifier = Modifier.semantics { contentDescription = "新对话" }
+        ) {
+            Icon(Icons.Filled.AddComment, contentDescription = null, tint = Brand)
+        }
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier.semantics { contentDescription = "返回" }
+        ) {
+            Icon(Icons.Filled.Close, contentDescription = null, tint = TextSecondary)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WelcomeCard(onPick: (String) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(CardBackground)
-            .border(1.dp, AppBorder, RoundedCornerShape(20.dp))
-            .padding(16.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color.White.copy(alpha = 0.72f))
+            .border(1.dp, AppBorder, RoundedCornerShape(24.dp))
+            .padding(18.dp)
     ) {
         Text(
-            text = "你可以这样问",
-            style = MaterialTheme.typography.titleSmall,
+            text = "今天想了解什么？",
+            style = MaterialTheme.typography.titleMedium,
             color = TextPrimary,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Bold
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "点选下方问题，或直接在底部输入你的用药疑问",
+            text = "点选快捷问法，或直接在下方输入",
             style = MaterialTheme.typography.bodySmall,
             color = TextTertiary
         )
-        Spacer(Modifier.height(12.dp))
-        ChatViewModel.quickPrompts.forEach { prompt ->
-            Surface(
-                onClick = { onPick(prompt) },
-                shape = RoundedCornerShape(14.dp),
-                color = BrandTint,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-                    .semantics { contentDescription = "快捷问法：$prompt" }
-            ) {
-                Text(
-                    text = prompt,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Brand,
-                    fontWeight = FontWeight.Medium
-                )
+        Spacer(Modifier.height(14.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ChatViewModel.quickPrompts.forEach { prompt ->
+                Surface(
+                    onClick = { onPick(prompt) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = BrandTint,
+                    modifier = Modifier.semantics { contentDescription = "快捷问法：$prompt" }
+                ) {
+                    Text(
+                        text = prompt,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Brand,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
         }
     }
@@ -371,7 +436,7 @@ private fun MessageBubble(message: ChatMessage) {
                         when {
                             isUser -> Brand
                             message.isError -> Danger.copy(alpha = 0.08f)
-                            else -> CardBackground
+                            else -> Color.White.copy(alpha = 0.88f)
                         }
                     )
                     .then(
@@ -442,7 +507,7 @@ private fun MessageBubble(message: ChatMessage) {
                         modifier = Modifier
                             .padding(top = 6.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(CardBackground)
+                            .background(Color.White.copy(alpha = 0.9f))
                             .border(1.dp, AppBorder, RoundedCornerShape(12.dp))
                             .padding(12.dp)
                     )
@@ -456,18 +521,16 @@ private fun MessageBubble(message: ChatMessage) {
 private fun IniAvatar() {
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(34.dp)
             .clip(CircleShape)
-            .background(
-                Brush.linearGradient(listOf(Brand, BrandLight))
-            ),
+            .background(Brush.linearGradient(listOf(Brand, BrandLight))),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = Icons.Filled.MedicalServices,
             contentDescription = "依尼",
             tint = Color.White,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(17.dp)
         )
     }
 }
@@ -483,7 +546,7 @@ private fun TypingIndicator() {
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(18.dp))
-                .background(CardBackground)
+                .background(Color.White.copy(alpha = 0.88f))
                 .border(1.dp, AppBorder, RoundedCornerShape(18.dp))
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
@@ -518,9 +581,15 @@ private fun ChatComposer(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(10.dp, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-            .background(CardBackground)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        ChatComposerBg
+                    )
+                )
+            )
+            .background(ChatComposerBg)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(
@@ -573,7 +642,7 @@ private fun ChatComposer(
                 onValueChange = onInputChange,
                 placeholder = {
                     Text(
-                        "向依尼描述你的用药问题…",
+                        "描述你的用药问题…",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextTertiary
                     )
@@ -585,8 +654,8 @@ private fun ChatComposer(
                     focusedBorderColor = Brand,
                     unfocusedBorderColor = AppBorder,
                     cursorColor = Brand,
-                    focusedContainerColor = AppBackground,
-                    unfocusedContainerColor = AppBackground
+                    focusedContainerColor = Color.White.copy(alpha = 0.92f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.85f)
                 )
             )
             Spacer(Modifier.width(10.dp))
@@ -613,7 +682,7 @@ private fun ChatComposer(
 
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "依尼建议仅供参考，不能替代医生或药师诊断",
+            text = "建议仅供参考，不能替代医生或药师诊断",
             style = MaterialTheme.typography.labelSmall,
             color = TextTertiary,
             modifier = Modifier.fillMaxWidth()
@@ -622,8 +691,8 @@ private fun ChatComposer(
 }
 
 @Composable
-private fun SessionHistorySheet(
-    sessions: List<com.mediwise.data.model.AiChatSession>,
+private fun SessionHistoryDrawer(
+    sessions: List<AiChatSession>,
     loading: Boolean,
     currentSessionId: Long?,
     onOpen: (Long) -> Unit,
@@ -633,9 +702,10 @@ private fun SessionHistorySheet(
 ) {
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 28.dp)
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp)
+            .padding(top = 8.dp, bottom = 16.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -654,15 +724,32 @@ private fun SessionHistorySheet(
                     color = TextTertiary
                 )
             }
-            TextButton(onClick = {
-                onNewChat()
-                onClose()
-            }) {
-                Text("新对话", color = Brand, fontWeight = FontWeight.SemiBold)
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.semantics { contentDescription = "关闭侧栏" }
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = null, tint = TextTertiary)
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
+        TextButton(
+            onClick = onNewChat,
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = "开启新对话" }
+        ) {
+            Icon(
+                Icons.Filled.AddComment,
+                contentDescription = null,
+                tint = Brand,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("新对话", color = Brand, fontWeight = FontWeight.SemiBold)
+        }
+
+        Spacer(Modifier.height(4.dp))
         HorizontalDivider(color = AppBorder)
         Spacer(Modifier.height(8.dp))
 
@@ -671,7 +758,7 @@ private fun SessionHistorySheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 36.dp),
+                        .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(color = Brand, strokeWidth = 2.dp)
@@ -681,8 +768,9 @@ private fun SessionHistorySheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 36.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Icon(
                         Icons.Filled.History,
@@ -700,45 +788,54 @@ private fun SessionHistorySheet(
                 }
             }
             else -> {
-                sessions.forEach { session ->
-                    val selected = session.id == currentSessionId
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) BrandTint else Color.Transparent)
-                            .clickable { onOpen(session.id) }
-                            .padding(horizontal = 12.dp, vertical = 12.dp)
-                            .semantics { contentDescription = "打开会话 ${session.title ?: session.id}" },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = session.title?.takeIf { it.isNotBlank() } ?: "未命名会话",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = session.updatedAt ?: session.createdAt ?: "",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextTertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(
-                            onClick = { onDelete(session.id) },
-                            modifier = Modifier.semantics { contentDescription = "删除会话" }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(sessions, key = { it.id }) { session ->
+                        val selected = session.id == currentSessionId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) BrandTint else Color.Transparent)
+                                .clickable { onOpen(session.id) }
+                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                                .semantics {
+                                    contentDescription = "打开会话 ${session.title ?: session.id}"
+                                },
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Filled.DeleteOutline,
-                                contentDescription = null,
-                                tint = TextTertiary
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = session.title?.takeIf { it.isNotBlank() } ?: "未命名会话",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = session.updatedAt ?: session.createdAt ?: "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextTertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDelete(session.id) },
+                                modifier = Modifier.semantics { contentDescription = "删除会话" }
+                            ) {
+                                Icon(
+                                    Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = TextTertiary
+                                )
+                            }
                         }
                     }
                 }

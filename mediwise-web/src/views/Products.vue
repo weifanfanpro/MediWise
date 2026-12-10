@@ -32,7 +32,8 @@
 
       <template #cell-name="{ row }">
         <div class="product-cell">
-          <div class="product-avatar" :style="{ background: getAvatarColor(row.name) }">{{ (row.name || '?')[0] }}</div>
+          <img v-if="row.coverUrl" :src="row.coverUrl" class="product-thumb" alt="" />
+          <div v-else class="product-avatar" :style="{ background: getAvatarColor(row.name) }">{{ (row.name || '?')[0] }}</div>
           <span class="product-name">{{ row.name }}</span>
         </div>
       </template>
@@ -76,16 +77,12 @@
                   <input v-model="form.description" type="text" placeholder="请输入商品描述" class="form-input" />
                 </div>
                 <div class="form-group">
-                  <label>分类</label>
-                  <input v-model="form.category" type="text" placeholder="如：保健品" class="form-input" />
-                </div>
-                <div class="form-group">
                   <label>积分价</label>
-                  <input v-model.number="form.pointsPrice" type="number" class="form-input" />
+                  <input v-model.number="form.pointsPrice" type="number" min="0" class="form-input" />
                 </div>
                 <div class="form-group">
                   <label>库存</label>
-                  <input v-model.number="form.stock" type="number" class="form-input" />
+                  <input v-model.number="form.stock" type="number" min="0" class="form-input" />
                 </div>
                 <div class="form-group">
                   <label>状态</label>
@@ -95,14 +92,23 @@
                   </select>
                 </div>
                 <div class="form-group full">
-                  <label>封面图URL</label>
-                  <input v-model="form.coverUrl" type="text" placeholder="图片链接" class="form-input" />
+                  <label>封面图</label>
+                  <div class="cover-upload">
+                    <div class="cover-preview" v-if="form.coverUrl">
+                      <img :src="form.coverUrl" alt="封面预览" />
+                      <button type="button" class="cover-clear" @click="form.coverUrl = ''">移除</button>
+                    </div>
+                    <label class="cover-picker" :class="{ busy: uploading }">
+                      <input type="file" accept="image/*" hidden @change="onCoverSelected" />
+                      <span>{{ uploading ? '上传中…' : (form.coverUrl ? '重新上传' : '点击上传图片') }}</span>
+                    </label>
+                  </div>
                 </div>
               </div>
             </div>
             <div class="modal-footer">
               <button class="btn btn-ghost" @click="showModal = false">取消</button>
-              <button class="btn btn-primary" @click="saveProduct">保存</button>
+              <button class="btn btn-primary" :disabled="saving" @click="saveProduct">{{ saving ? '保存中…' : '保存' }}</button>
             </div>
           </div>
         </div>
@@ -121,7 +127,9 @@ const searchQuery = ref('')
 const statusFilter = ref('')
 const showModal = ref(false)
 const editingProduct = ref(null)
-const form = ref({ name: '', description: '', category: '', pointsPrice: 0, stock: 0, status: 'on', coverUrl: '' })
+const uploading = ref(false)
+const saving = ref(false)
+const form = ref(emptyProductForm())
 
 const summary = computed(() => [
   { label: '商品总数', value: products.value.length, color: '#0A6E5D' },
@@ -133,7 +141,6 @@ const summary = computed(() => [
 const columns = [
   { key: 'productId', label: '编号', width: '120px' },
   { key: 'name', label: '商品名称' },
-  { key: 'category', label: '分类', width: '100px' },
   { key: 'pointsPrice', label: '积分价', width: '110px' },
   { key: 'stock', label: '库存', width: '80px' },
   { key: 'status', label: '状态', width: '80px' },
@@ -148,6 +155,10 @@ const filteredProducts = computed(() =>
   })
 )
 
+function emptyProductForm() {
+  return { name: '', description: '', pointsPrice: 0, stock: 0, status: 'on', coverUrl: '' }
+}
+
 function getAvatarColor(name) {
   const colors = ['#0A6E5D', '#3B82F6', '#E8A838', '#8B5CF6', '#EF4444', '#10B981']
   return colors[(name || '').charCodeAt(0) % colors.length] + '18'
@@ -155,12 +166,20 @@ function getAvatarColor(name) {
 
 function openAdd() {
   editingProduct.value = null
-  form.value = { name: '', description: '', category: '', pointsPrice: 0, stock: 0, status: 'on', coverUrl: '' }
+  form.value = emptyProductForm()
   showModal.value = true
 }
+
 function openEdit(row) {
   editingProduct.value = row
-  form.value = { ...row }
+  form.value = {
+    name: row.name || '',
+    description: row.description || '',
+    pointsPrice: row.pointsPrice ?? 0,
+    stock: row.stock ?? 0,
+    status: row.status || 'on',
+    coverUrl: row.coverUrl || ''
+  }
   showModal.value = true
 }
 
@@ -172,7 +191,31 @@ async function loadProducts() {
   }
 }
 
+async function onCoverSelected(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  uploading.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const data = await post('/admin/products/upload', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    form.value.coverUrl = data.url
+  } catch (err) {
+    alert('上传失败: ' + (err.message || '未知错误'))
+  } finally {
+    uploading.value = false
+  }
+}
+
 async function saveProduct() {
+  if (!form.value.name?.trim()) {
+    alert('请填写商品名称')
+    return
+  }
+  saving.value = true
   try {
     const body = { ...form.value }
     if (editingProduct.value) {
@@ -183,6 +226,8 @@ async function saveProduct() {
     await loadProducts()
   } catch (e) {
     alert('保存失败: ' + (e.message || '未知错误'))
+  } finally {
+    saving.value = false
   }
 }
 
@@ -207,6 +252,7 @@ onMounted(loadProducts)
 .mini-stat-label { font-size: 0.82rem; color: var(--text-tertiary); }
 
 .product-cell { display: flex; align-items: center; gap: 10px; }
+.product-thumb { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; flex-shrink: 0; background: var(--bg-root); }
 .product-avatar { width: 34px; height: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 0.88rem; color: var(--text-primary); flex-shrink: 0; }
 .product-name { font-weight: 600; color: var(--text-primary); }
 .points-tag { display: inline-block; padding: 2px 8px; background: rgba(232,168,56,0.1); color: #D97706; border-radius: var(--radius-full); font-size: 0.78rem; font-weight: 500; }
@@ -224,6 +270,7 @@ onMounted(loadProducts)
 .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: var(--radius-sm); font-size: 0.85rem; font-weight: 500; border: none; transition: all var(--duration-fast); cursor: pointer; }
 .btn-primary { background: var(--primary); color: #fff; }
 .btn-primary:hover { background: var(--primary-dark); box-shadow: 0 4px 12px rgba(10,110,93,0.25); }
+.btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
 .btn-ghost { background: transparent; color: var(--text-secondary); }
 .btn-ghost:hover { background: var(--bg-root); }
 
@@ -246,6 +293,14 @@ onMounted(loadProducts)
 .form-input { padding: 9px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.88rem; outline: none; background: var(--bg-card); transition: border-color var(--duration-fast); }
 .form-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ghost); }
 .modal-footer { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 24px; border-top: 1px solid var(--border-light); }
+
+.cover-upload { display: flex; flex-direction: column; gap: 10px; }
+.cover-preview { position: relative; width: 140px; height: 140px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border-light); background: var(--bg-root); }
+.cover-preview img { width: 100%; height: 100%; object-fit: cover; }
+.cover-clear { position: absolute; right: 6px; top: 6px; border: none; border-radius: 6px; background: rgba(0,0,0,0.55); color: #fff; font-size: 0.75rem; padding: 4px 8px; cursor: pointer; }
+.cover-picker { display: inline-flex; align-items: center; justify-content: center; width: fit-content; min-width: 140px; padding: 10px 14px; border: 1px dashed var(--border); border-radius: 10px; color: var(--text-secondary); font-size: 0.85rem; cursor: pointer; background: var(--bg-root); }
+.cover-picker:hover { border-color: var(--primary); color: var(--primary); }
+.cover-picker.busy { opacity: 0.6; pointer-events: none; }
 
 .modal-enter-active { transition: all 0.25s var(--ease-spring); }
 .modal-leave-active { transition: all 0.2s var(--ease-out); }

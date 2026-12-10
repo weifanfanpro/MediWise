@@ -8,14 +8,10 @@ data class MallProduct(
     @SerializedName("productId") val productId: String = "",
     @SerializedName("name") val name: String = "",
     @SerializedName("description") val description: String? = null,
-    @SerializedName("coverUrl") val coverUrl: String? = null,
+    @SerializedName(value = "coverUrl", alternate = ["cover_url"]) val coverUrl: String? = null,
     @SerializedName("pointsPrice") val pointsPrice: Int = 0,
     @SerializedName("cashPrice") val cashPrice: Double? = null,
-    @SerializedName("originalPrice") val originalPrice: Double? = null,
     @SerializedName("stock") val stock: Int = 0,
-    @SerializedName("salesCount") val salesCount: Int = 0,
-    @SerializedName("rating") val rating: Double? = null,
-    @SerializedName("category") val category: String? = null,
     @SerializedName("status") val status: String? = null
 )
 

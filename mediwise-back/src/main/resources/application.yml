@@ -1,7 +1,9 @@
 # ============================================================
 # 本地启动配置（Boot 3.4 + SCA 2023.0.3.x）
-# 业务密钥/数据源等仍在 Nacos Data ID = mediwise.yaml
-# Agent 配置：Nacos mediwise-agent*.yaml + 本地 classpath 兜底
+# 业务：Nacos mediwise.yaml（数据源 / Redis / JWT / 提醒 / 地图等）
+# AI / Agent：Nacos + classpath
+#   mediwise-agent.yaml         → 连接、模型、RAG、Embedding、DeepSeek
+#   mediwise-agent-prompts.yaml → 全部提示词
 # ============================================================
 server:
   port: ${SERVER_PORT:8080}
@@ -37,7 +39,7 @@ mybatis-plus:
   configuration:
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
 
-# 提醒规则本地兜底（正式以 Nacos mediwise.yaml 为准）
+# 提醒规则 / 地图本地兜底（正式以 Nacos mediwise.yaml 为准；AI 不在此文件）
 mediwise:
   reminder:
     due-ahead-minutes: 30
@@ -45,25 +47,6 @@ mediwise:
     low-stock-days-threshold: 3
     history-default-days: 7
     missed-stats-cron: "0 5 0 * * ?"
-  # AI 本地兜底（Key 在 Nacos）
-  ai:
-    deepseek-model: deepseek-flash
-    deepseek-base-url: https://api.deepseek.com
-    chat-completions-path: /chat/completions
-    ocr-path: /v1/tools/ocr
-    ocr-purpose: text_recognition
-    search-path: /v1/tools/search
-    search-count: 6
-    search-timeout-ms: 60000
-    ocr-timeout-ms: 180000
-    structure-timeout-ms: 90000
-    structure-temperature: 0.1
-    chat-timeout-ms: 300000
-    chat-temperature: 0.7
-    daily-rate-limit: 30
-    recognize-daily-limit: 10
-    recognize-rate-ttl-hours: 1
-    recognize-max-images: 6
   map:
     place-query: 药店
     place-scope: 2

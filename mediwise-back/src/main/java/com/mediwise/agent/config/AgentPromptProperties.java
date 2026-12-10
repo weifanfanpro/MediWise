@@ -4,8 +4,8 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * 依尼提示词配置，对应 {@code agent/mediwise-agent-prompts.yaml}
- *（Nacos Data ID 建议：mediwise-agent-prompts.yaml）。
+ * AI / 依尼全部提示词，对应 {@code agent/mediwise-agent-prompts.yaml}
+ *（Nacos Data ID：mediwise-agent-prompts.yaml）。
  *
  * @author mediwise
  * @date 2026/12/10
@@ -14,7 +14,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "mediwise.agent.prompts")
 public class AgentPromptProperties {
 
-    /** 人设 system prompt。 */
+    /** 人设 system prompt（RAG 启用时的基础人设）。 */
     private String persona = "";
 
     /** RAG 回答约束。 */
@@ -22,4 +22,13 @@ public class AgentPromptProperties {
 
     /** 无检索命中时的兜底说明。 */
     private String noContext = "";
+
+    /** RAG 未启用时的对话 system 兜底。 */
+    private String chatSystem = "";
+
+    /** OCR 文字整理为固定字段 JSON。 */
+    private String structure = "";
+
+    /** 联网复查：根据搜索摘要整理药品字段。 */
+    private String webVerify = "";
 }

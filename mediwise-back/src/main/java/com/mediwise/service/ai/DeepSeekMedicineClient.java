@@ -5,6 +5,7 @@ import cn.hutool.http.HttpUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.mediwise.agent.config.AgentPromptProperties;
 import com.mediwise.common.exception.BizException;
 import com.mediwise.config.AiProperties;
 import com.mediwise.dto.response.MedicineSuggestionVO;
@@ -13,6 +14,7 @@ import com.mediwise.entity.Medicine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +32,7 @@ import java.util.regex.Pattern;
 public class DeepSeekMedicineClient {
 
     private final AiProperties aiProperties;
+    private final AgentPromptProperties promptProperties;
 
     /** OCR 结果里的布局定位标记，整理前去掉，只留可读文字。 */
     private static final Pattern OCR_BOX_MARK = Pattern.compile(
@@ -41,7 +44,7 @@ public class DeepSeekMedicineClient {
 
     public void ensureConfigured() {
         if (aiProperties.getDeepseekApiKey() == null || aiProperties.getDeepseekApiKey().isBlank()) {
-            throw new BizException("AI 未配置 API Key，请检查 Nacos mediwise.ai.deepseek-api-key");
+            throw new BizException("AI 未配置 API Key，请检查 Nacos mediwise-agent.yaml → mediwise.ai.deepseek-api-key");
         }
     }
 
@@ -109,7 +112,7 @@ public class DeepSeekMedicineClient {
      */
     public Medicine structureParse(String ocrText) {
         try {
-            String userContent = aiProperties.getStructurePrompt()
+            String userContent = requirePrompt(promptProperties.getStructure(), "structure")
                     + "\n\nOCR文字：\n"
                     + ocrText;
 
@@ -244,7 +247,7 @@ public class DeepSeekMedicineClient {
             body.set("messages", JSONUtil.createArray()
                     .put(JSONUtil.createObj()
                             .set("role", "user")
-                            .set("content", aiProperties.getWebVerifyPrompt() + "\n\n" + sb)));
+                            .set("content", requirePrompt(promptProperties.getWebVerify(), "web-verify") + "\n\n" + sb)));
             body.set("temperature", aiProperties.getStructureTemperature());
             body.set("stream", false);
 
@@ -375,5 +378,14 @@ public class DeepSeekMedicineClient {
             return trimmed;
         }
         return trimmed.substring(0, maxChars);
+    }
+
+    /** 提示词统一来自 mediwise-agent-prompts.yaml，缺失时直接失败以免静默用空 prompt。 */
+    private static String requirePrompt(String value, String key) {
+        if (!StringUtils.hasText(value)) {
+            throw new BizException("未配置提示词 mediwise.agent.prompts." + key
+                    + "，请检查 Nacos mediwise-agent-prompts.yaml");
+        }
+        return value.trim();
     }
 }

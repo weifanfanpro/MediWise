@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,6 +63,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.mediwise.common.ImageUtil
+import com.mediwise.common.MediaUrls
 import com.mediwise.data.remote.UnauthorizedException
 import com.mediwise.data.repository.AuthRepository
 import com.mediwise.data.repository.UserRepository
@@ -281,6 +283,7 @@ fun ProfileEditScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -476,7 +479,9 @@ private fun AvatarHero(
                     .clickable(enabled = !state.uploadingAvatar, onClick = onPick),
                 contentAlignment = Alignment.Center
             ) {
-                val model: Any? = state.pendingAvatar ?: state.avatarUrl
+                // 本地 pending 用 Uri；远端头像走 API 代理，避免直连 MinIO :9000
+                val model: Any? = state.pendingAvatar
+                    ?: MediaUrls.resolve(state.avatarUrl)
                 when {
                     state.uploadingAvatar -> CircularProgressIndicator(
                         modifier = Modifier.size(28.dp),

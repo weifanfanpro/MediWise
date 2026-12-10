@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.mediwise.common.MediaUrls
 import com.mediwise.ui.components.AppCard
 import com.mediwise.ui.components.AppHeader
 import com.mediwise.ui.components.ThinDivider
@@ -345,9 +346,10 @@ private fun ProfileHeroCard(
                     .background(Color.White.copy(alpha = 0.25f)),
                 contentAlignment = Alignment.Center
             ) {
-                if (!avatarUrl.isNullOrBlank()) {
+                val resolvedAvatar = MediaUrls.resolve(avatarUrl)
+                if (resolvedAvatar != null) {
                     AsyncImage(
-                        model = avatarUrl,
+                        model = resolvedAvatar,
                         contentDescription = "头像",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

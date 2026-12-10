@@ -1,6 +1,7 @@
 package com.mediwise.ui.screen.address
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,13 +21,17 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediwise.data.model.ShippingAddress
 import com.mediwise.ui.components.AppCard
@@ -47,11 +52,21 @@ import com.mediwise.ui.theme.TextTertiary
 fun AddressListScreen(
     viewModel: AddressListViewModel,
     onBack: () -> Unit,
-    onAdd: () -> Unit
+    onAdd: () -> Unit,
+    onEdit: (ShippingAddress) -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) { viewModel.load() }
+    // 从编辑页返回时刷新列表
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.load()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(state.unauthorized) { if (state.unauthorized) onBack() }
 
     Scaffold(
@@ -70,7 +85,7 @@ fun AddressListScreen(
                 .padding(padding)
         ) {
             when {
-                state.loading -> LoadingBox()
+                state.loading && state.addresses.isEmpty() -> LoadingBox()
                 state.error != null && state.addresses.isEmpty() ->
                     ErrorBox(message = state.error!!, onRetry = { viewModel.load() })
                 else -> LazyColumn(
@@ -94,6 +109,7 @@ fun AddressListScreen(
                             AddressCard(
                                 address = addr,
                                 deleting = state.deletingId == addr.addressId,
+                                onEdit = { onEdit(addr) },
                                 onSetDefault = { viewModel.setDefault(addr) },
                                 onDelete = { viewModel.delete(addr) }
                             )
@@ -125,10 +141,11 @@ fun AddressListScreen(
 private fun AddressCard(
     address: ShippingAddress,
     deleting: Boolean,
+    onEdit: () -> Unit,
     onSetDefault: () -> Unit,
     onDelete: () -> Unit
 ) {
-    AppCard {
+    AppCard(modifier = Modifier.clickable(onClick = onEdit)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = address.receiver ?: "未知",
@@ -143,10 +160,12 @@ private fun AddressCard(
                 color = TextSecondary
             )
             Spacer(Modifier.weight(1f))
+            if (!address.tag.isNullOrBlank()) {
+                PillTag(address.tag, TextSecondary)
+                Spacer(Modifier.width(6.dp))
+            }
             if (address.isDefault == true) {
                 PillTag("默认", Brand)
-            } else if (!address.tag.isNullOrEmpty()) {
-                PillTag(address.tag, TextSecondary)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -157,6 +176,9 @@ private fun AddressCard(
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+            TextButton(onClick = onEdit) {
+                Text("编辑", color = Brand, style = MaterialTheme.typography.labelSmall)
+            }
             if (address.isDefault != true) {
                 TextButton(onClick = onSetDefault) {
                     Text("设为默认", color = Brand, style = MaterialTheme.typography.labelSmall)
