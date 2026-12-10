@@ -28,9 +28,10 @@ public class AdminUserController {
         if (user == null) {
             throw new BizException("用户不存在");
         }
+        // 与 App 一致：active 正常 / disabled 禁用（禁止登录）
         String newStatus = body.get("status");
-        if (!"enabled".equals(newStatus) && !"disabled".equals(newStatus)) {
-            throw new BizException("无效的状态值");
+        if (!"active".equals(newStatus) && !"disabled".equals(newStatus)) {
+            throw new BizException("无效的状态值，仅支持 active / disabled");
         }
         user.setStatus(newStatus);
         user.setUpdatedAt(java.time.LocalDateTime.now());

@@ -2,11 +2,11 @@
   <div class="page-container">
     <div class="adjust-card">
       <h3>积分调整</h3>
-      <p class="card-desc">手动调整用户积分（增加或扣除）</p>
+      <p class="card-desc">按 App 用户 ID 手动增减积分（与积分商城同一钱包）</p>
       <form class="adjust-form" @submit.prevent="submitAdjust">
         <div class="form-group">
-          <label>用户 OpenID</label>
-          <input v-model="form.openid" type="text" placeholder="请输入用户的 OpenID" class="form-input" />
+          <label>用户 ID</label>
+          <input v-model="form.userId" type="text" placeholder="如 app_zhangsan（用户管理里可复制）" class="form-input" />
         </div>
         <div class="form-group">
           <label>积分值</label>
@@ -30,23 +30,39 @@
 import { ref, reactive } from 'vue'
 import { post } from '@/utils/request'
 
-const form = reactive({ openid: '', points: 0, reason: '' })
+const form = reactive({ userId: '', points: 0, reason: '' })
 const loading = ref(false)
 const message = ref('')
 const messageType = ref('')
 
 async function submitAdjust() {
-  if (!form.openid) { message.value = '请输入用户 OpenID'; messageType.value = 'error'; return }
-  if (!form.points || form.points === 0) { message.value = '积分值不能为0'; messageType.value = 'error'; return }
-  if (!form.reason) { message.value = '请输入调整原因'; messageType.value = 'error'; return }
+  if (!form.userId.trim()) {
+    message.value = '请输入用户 ID'
+    messageType.value = 'error'
+    return
+  }
+  if (!form.points || form.points === 0) {
+    message.value = '积分值不能为0'
+    messageType.value = 'error'
+    return
+  }
+  if (!form.reason.trim()) {
+    message.value = '请输入调整原因'
+    messageType.value = 'error'
+    return
+  }
 
   loading.value = true
   message.value = ''
   try {
-    await post('/admin/points/adjust', { openid: form.openid, points: form.points, reason: form.reason })
+    await post('/admin/points/adjust', {
+      userId: form.userId.trim(),
+      points: form.points,
+      reason: form.reason.trim()
+    })
     message.value = '积分调整成功'
     messageType.value = 'success'
-    form.openid = ''
+    form.userId = ''
     form.points = 0
     form.reason = ''
   } catch (e) {

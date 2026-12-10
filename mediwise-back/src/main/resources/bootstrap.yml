@@ -20,14 +20,14 @@ spring:
         group: DEFAULT_GROUP
         namespace: ${NACOS_NAMESPACE:0618dcd5-ef7f-4c88-be18-119d626ef6ca}
         refresh-enabled: true
-        # 待 Nacos 发布 mediwise-agent.yaml / mediwise-agent-prompts.yaml 后取消注释：
-        # extension-configs:
-        #   - data-id: mediwise-agent.yaml
-        #     group: DEFAULT_GROUP
-        #     refresh: true
-        #   - data-id: mediwise-agent-prompts.yaml
-        #     group: DEFAULT_GROUP
-        #     refresh: true
+        # Agent 专属配置（已发布到 Nacos，与 mediwise.yaml 分离）
+        extension-configs:
+          - data-id: mediwise-agent.yaml
+            group: DEFAULT_GROUP
+            refresh: true
+          - data-id: mediwise-agent-prompts.yaml
+            group: DEFAULT_GROUP
+            refresh: true
       discovery:
         enabled: false
 

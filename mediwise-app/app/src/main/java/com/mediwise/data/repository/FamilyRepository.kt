@@ -8,6 +8,7 @@ import com.mediwise.data.model.MedicineInfo
 import com.mediwise.data.model.MedicineLibraryItem
 import com.mediwise.data.model.PageResult
 import com.mediwise.data.model.Pharmacy
+import com.mediwise.data.model.WebVerifyResult
 import com.mediwise.data.remote.ApiService
 import com.mediwise.data.remote.apiCall
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -61,7 +62,7 @@ class PharmacyRepository(private val api: ApiService, private val tokenStore: To
     }
 }
 
-/** 药品拍照识别（后端 DeepSeek 识图）。 */
+/** 药品拍照识别（后端 DeepSeek OCR + 结构化）。 */
 class RecognizeRepository(private val api: ApiService, private val tokenStore: TokenStore) {
 
     /**
@@ -84,4 +85,20 @@ class RecognizeRepository(private val api: ApiService, private val tokenStore: T
 
     /** 单图识别（内部转多图接口）。 */
     suspend fun recognize(bytes: ByteArray): MedicineInfo = recognize(listOf(bytes))
+
+    suspend fun getMedicine(id: Long): MedicineInfo =
+        apiCall(tokenStore) { api.getMedicineArchive(id) }
+
+    /** 联网复查：DeepSeek /v1/tools/search + 字段建议。 */
+    suspend fun webVerify(medicineId: Long): WebVerifyResult =
+        apiCall(tokenStore) { api.webVerifyMedicine(medicineId) }
+
+    /** 采用建议后回写 medicines 档案。 */
+    suspend fun updateArchive(info: MedicineInfo): MedicineInfo =
+        apiCall(tokenStore) { api.updateMedicineArchive(info.id, info) }
+
+    /** 作废扫药结果：删除尚未入箱的 medicines 档案。 */
+    suspend fun discardArchive(medicineId: Long) {
+        apiCall(tokenStore) { api.discardMedicineArchive(medicineId) }
+    }
 }

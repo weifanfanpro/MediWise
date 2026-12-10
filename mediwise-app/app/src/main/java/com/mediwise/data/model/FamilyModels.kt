@@ -92,6 +92,56 @@ data class MedicineInfo(
     @SerializedName("contraindications") val contraindications: String? = null
 )
 
+/** DeepSeek 网页搜索单条结果。 */
+data class WebSearchHit(
+    @SerializedName("rerankScore") val rerankScore: Double? = null,
+    @SerializedName("title") val title: String? = null,
+    @SerializedName("url") val url: String? = null,
+    @SerializedName("snippet") val snippet: String? = null,
+    @SerializedName("summary") val summary: String? = null,
+    @SerializedName("siteName") val siteName: String? = null,
+    @SerializedName("siteIcon") val siteIcon: String? = null,
+    @SerializedName("date") val date: String? = null,
+    @SerializedName("authority") val authority: Int? = null
+)
+
+/** 联网复查返回：搜索列表 + 可选字段建议。 */
+data class WebVerifyResult(
+    @SerializedName("query") val query: String? = null,
+    @SerializedName("results") val results: List<WebSearchHit> = emptyList(),
+    @SerializedName("suggestion") val suggestion: MedicineSuggestion? = null
+)
+
+/** 联网建议字段（与扫药字段对齐，不含 id）。 */
+data class MedicineSuggestion(
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("indication") val indication: String? = null,
+    @SerializedName("dosageSummary") val dosageSummary: String? = null,
+    @SerializedName("isQuantifiable") val isQuantifiable: Boolean? = null,
+    @SerializedName("doseText") val doseText: String? = null,
+    @SerializedName("totalAmountText") val totalAmountText: String? = null,
+    @SerializedName("usageMethod") val usageMethod: String? = null,
+    @SerializedName("dailyFrequency") val dailyFrequency: Int? = null,
+    @SerializedName("mealTiming") val mealTiming: String? = null,
+    @SerializedName("warnings") val warnings: String? = null,
+    @SerializedName("contraindications") val contraindications: String? = null
+)
+
+/** 将联网建议合并进当前识别结果（建议为 null 的字段保留原值）。 */
+fun MedicineInfo.applySuggestion(s: MedicineSuggestion): MedicineInfo = copy(
+    name = s.name?.takeIf { it.isNotBlank() } ?: name,
+    indication = s.indication ?: indication,
+    dosageSummary = s.dosageSummary ?: dosageSummary,
+    isQuantifiable = s.isQuantifiable ?: isQuantifiable,
+    doseText = s.doseText ?: doseText,
+    totalAmountText = s.totalAmountText ?: totalAmountText,
+    usageMethod = s.usageMethod ?: usageMethod,
+    dailyFrequency = s.dailyFrequency ?: dailyFrequency,
+    mealTiming = s.mealTiming ?: mealTiming,
+    warnings = s.warnings ?: warnings,
+    contraindications = s.contraindications ?: contraindications
+)
+
 /** 附近药店。后端返回 List<Map>，字段按常见键名兜底。 */
 data class Pharmacy(
     val name: String? = null,

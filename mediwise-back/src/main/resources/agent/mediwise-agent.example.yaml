@@ -1,0 +1,26 @@
+# 复制为 mediwise-agent.yaml 后填写 api-key（勿提交含 Key 的文件）
+mediwise:
+  agent:
+    name: 依尼
+    enabled: true
+    rag:
+      enabled: true
+      collection-name: ini_medicine_kb
+      top-k: 5
+      similarity-threshold: 0.45
+      chunk-token-size: 600
+      chunk-min-chars: 120
+      chunk-overlap-tokens: 80
+      initialize-schema: true
+    qdrant:
+      host: 132.232.245.216
+      http-port: 6333
+      grpc-port: 6334
+      api-key: ""
+      use-tls: false
+    embedding:
+      provider: siliconflow
+      base-url: https://api.siliconflow.cn
+      api-key: ""
+      model: BAAI/bge-m3
+      dimensions: 1024

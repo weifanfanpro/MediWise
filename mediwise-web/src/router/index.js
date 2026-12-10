@@ -48,6 +48,12 @@ const routes = [
     meta: { title: '药品库管理', icon: 'drugs' }
   },
   {
+    path: '/agent-knowledge',
+    name: 'AgentKnowledge',
+    component: () => import('../views/AgentKnowledge.vue'),
+    meta: { title: '依尼知识库', icon: 'agent' }
+  },
+  {
     path: '/feedback',
     name: 'Feedback',
     component: () => import('../views/Feedback.vue'),

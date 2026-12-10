@@ -36,12 +36,12 @@ service.interceptors.response.use(
   }
 )
 
-export function get(url, params) {
-  return service.get(url, { params })
+export function get(url, params, config = {}) {
+  return service.get(url, { params, ...config })
 }
 
-export function post(url, data) {
-  return service.post(url, data)
+export function post(url, data, config = {}) {
+  return service.post(url, data, config)
 }
 
 export function put(url, data) {

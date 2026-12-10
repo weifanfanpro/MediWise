@@ -15,18 +15,21 @@
       :show-pagination="false"
     >
       <template #filters>
-        <input v-model="searchQuery" type="text" placeholder="搜索昵称或手机号..." class="filter-input" />
+        <input v-model="searchQuery" type="text" placeholder="搜索账号 / 昵称 / 手机号..." class="filter-input" />
         <select v-model="statusFilter" class="filter-select">
           <option value="">全部状态</option>
-          <option value="enabled">正常</option>
+          <option value="active">正常</option>
           <option value="disabled">禁用</option>
         </select>
       </template>
 
       <template #cell-nickName="{ row }">
         <div class="user-cell">
-          <div class="user-avatar" :style="{ background: getAvatarColor(row.nickName) }">{{ (row.nickName || '?')[0] }}</div>
-          <span class="user-name">{{ row.nickName || '未设置' }}</span>
+          <div class="user-avatar" :style="{ background: getAvatarColor(row.nickName || row.account) }">{{ (row.nickName || row.account || '?')[0] }}</div>
+          <div class="user-info">
+            <span class="user-name">{{ row.nickName || '未设置' }}</span>
+            <span class="user-account">{{ row.account || row.id }}</span>
+          </div>
         </div>
       </template>
 
@@ -39,7 +42,7 @@
       </template>
 
       <template #cell-status="{ value }">
-        <span class="status-badge" :class="value === 'enabled' ? 'active' : 'inactive'">{{ value === 'enabled' ? '正常' : '禁用' }}</span>
+        <span class="status-badge" :class="value === 'active' ? 'active' : 'inactive'">{{ value === 'active' ? '正常' : '禁用' }}</span>
       </template>
 
       <template #cell-lastLoginAt="{ value }">
@@ -48,8 +51,8 @@
 
       <template #cell-actions="{ row }">
         <div class="action-btns">
-          <button class="icon-btn" :title="row.status === 'enabled' ? '禁用' : '启用'" @click="toggleStatus(row)">
-            <svg v-if="row.status === 'enabled'" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h4a1 1 0 001-1V8a1 1 0 00-1-1H8z" clip-rule="evenodd"/></svg>
+          <button class="icon-btn" :title="row.status === 'active' ? '禁用' : '启用'" @click="toggleStatus(row)">
+            <svg v-if="row.status === 'active'" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h4a1 1 0 001-1V8a1 1 0 00-1-1H8z" clip-rule="evenodd"/></svg>
             <svg v-else viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"/></svg>
           </button>
           <button class="icon-btn danger" title="删除" @click="deleteUser(row)">
@@ -72,13 +75,14 @@ const statusFilter = ref('')
 
 const summary = computed(() => [
   { label: '用户总数', value: users.value.length, color: '#0A6E5D' },
-  { label: '正常用户', value: users.value.filter(u => u.status === 'enabled').length, color: '#10B981' },
+  { label: '正常用户', value: users.value.filter(u => u.status === 'active').length, color: '#10B981' },
   { label: '已禁用', value: users.value.filter(u => u.status === 'disabled').length, color: '#EF4444' },
   { label: 'VIP用户', value: users.value.filter(u => u.memberLevel && u.memberLevel !== 'normal').length, color: '#8B5CF6' }
 ])
 
 const columns = [
   { key: 'nickName', label: '用户', width: '200px' },
+  { key: 'id', label: '用户 ID', width: '160px' },
   { key: 'phone', label: '手机号', width: '140px' },
   { key: 'gender', label: '性别', width: '80px' },
   { key: 'memberLevel', label: '会员等级', width: '100px' },
@@ -91,7 +95,12 @@ const filteredUsers = computed(() =>
   users.value.filter(u => {
     if (searchQuery.value) {
       const q = searchQuery.value.toLowerCase()
-      if (!(u.nickName || '').toLowerCase().includes(q) && !(u.phone || '').includes(q)) return false
+      const hit =
+        (u.nickName || '').toLowerCase().includes(q) ||
+        (u.account || '').toLowerCase().includes(q) ||
+        (u.id || '').toLowerCase().includes(q) ||
+        (u.phone || '').includes(q)
+      if (!hit) return false
     }
     if (statusFilter.value && u.status !== statusFilter.value) return false
     return true
@@ -121,10 +130,11 @@ async function loadUsers() {
 }
 
 async function toggleStatus(row) {
-  const action = row.status === 'enabled' ? '禁用' : '启用'
-  if (!confirm(`确定${action}用户「${row.nickName || row.id}」？`)) return
+  const action = row.status === 'active' ? '禁用' : '启用'
+  if (!confirm(`确定${action}用户「${row.nickName || row.account || row.id}」？`)) return
   try {
-    const newStatus = row.status === 'enabled' ? 'disabled' : 'enabled'
+    // 与 App 登录态一致：active 可登录，disabled 禁止登录
+    const newStatus = row.status === 'active' ? 'disabled' : 'active'
     await post(`/admin/users/${row.id}/status`, { status: newStatus })
     await loadUsers()
   } catch (e) {
@@ -154,7 +164,9 @@ onMounted(loadUsers)
 
 .user-cell { display: flex; align-items: center; gap: 10px; }
 .user-avatar { width: 34px; height: 34px; border-radius: 50%; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 0.88rem; flex-shrink: 0; }
+.user-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .user-name { font-weight: 600; color: var(--text-primary); }
+.user-account { font-size: 0.75rem; color: var(--text-tertiary); }
 
 .level-badge { display: inline-block; padding: 3px 10px; border-radius: var(--radius-full); font-size: 0.78rem; font-weight: 500; background: rgba(59,130,246,0.1); color: #2563EB; }
 .level-badge.gold { background: rgba(232,168,56,0.1); color: #D97706; }

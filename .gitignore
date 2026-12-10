@@ -48,6 +48,9 @@ mediwise-back/target/
 !.mvn/wrapper/maven-wrapper.jar
 # 本地 Nacos 业务配置（含数据库/密钥等，仅自用，不入库）
 mediwise-back/nacos/mediwise.yaml
+mediwise-back/nacos/mediwise-agent.yaml
+# Agent 本地配置含 Embedding Key，示例见 *.example.yaml
+mediwise-back/src/main/resources/agent/mediwise-agent.yaml
 
 # ---------- Android / Gradle（mediwise-app） ----------
 # 本地 SDK 路径与 API 地址，勿提交
