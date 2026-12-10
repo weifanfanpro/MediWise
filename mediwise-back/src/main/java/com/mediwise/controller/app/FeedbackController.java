@@ -1,6 +1,13 @@
 package com.mediwise.controller.app;
 
+/**
+ * App 用户反馈，前缀 {@code /api/app/feedback}。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 import com.mediwise.common.result.R;
+import com.mediwise.common.util.CurrentUser;
 import com.mediwise.service.FeedbackService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -17,7 +24,7 @@ public class FeedbackController {
 
     @PostMapping
     public R<Void> submit(HttpServletRequest request, @RequestBody Map<String, String> body) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         feedbackService.submit(userId, body.get("content"));
         return R.ok();
     }

@@ -7,7 +7,7 @@ import com.mediwise.dto.request.CreatePendingRequest;
 import com.mediwise.entity.*;
 import com.mediwise.mapper.*;
 import com.mediwise.service.FamilyService;
-import com.mediwise.vo.FamilyRelationVO;
+import com.mediwise.dto.response.FamilyRelationVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +18,13 @@ import java.util.List;
 
 import static com.mediwise.common.constant.AppConstants.*;
 
+/**
+ * {@inheritDoc}
+ * <p>实现：绑定关系与待激活药品在事务内落库，并校验双方权限与状态。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Service
 @RequiredArgsConstructor
 public class FamilyServiceImpl implements FamilyService {
@@ -243,5 +250,17 @@ public class FamilyServiceImpl implements FamilyService {
         if (relation == null) {
             throw new BizException("无权访问该用户数据，请先绑定家庭关系");
         }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public String resolveOwnerUserId(String actorUserId, String targetUserId) {
+        if (targetUserId == null || targetUserId.isBlank() || targetUserId.equals(actorUserId)) {
+            return actorUserId;
+        }
+        ensureAccepted(actorUserId, targetUserId);
+        return targetUserId;
     }
 }

@@ -13,6 +13,13 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/**
+ * {@inheritDoc}
+ * <p>实现：维护默认地址互斥，新增/更新在事务内落库。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Service
 @RequiredArgsConstructor
 public class AddressServiceImpl implements AddressService {

@@ -6,6 +6,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * 依尼提示词配置，对应 {@code agent/mediwise-agent-prompts.yaml}
  *（Nacos Data ID 建议：mediwise-agent-prompts.yaml）。
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Data
 @ConfigurationProperties(prefix = "mediwise.agent.prompts")

@@ -14,7 +14,7 @@ import com.mediwise.mapper.UserMedicineMapper;
 import com.mediwise.service.FamilyService;
 import com.mediwise.service.MedicineService;
 import com.mediwise.service.UserMedicineService;
-import com.mediwise.vo.UserMedicineDetailVO;
+import com.mediwise.dto.response.UserMedicineDetailVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +23,13 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/**
+ * {@inheritDoc}
+ * <p>实现：药箱条目与关联药档的增删改查，删除时级联提醒与日志。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Service
 @RequiredArgsConstructor
 public class UserMedicineServiceImpl implements UserMedicineService {
@@ -115,10 +122,7 @@ public class UserMedicineServiceImpl implements UserMedicineService {
 
     @Override
     public List<UserMedicine> list(String userId, String targetUserId) {
-        String ownerUserId = targetUserId != null ? targetUserId : userId;
-        if (targetUserId != null && !targetUserId.equals(userId)) {
-            familyService.ensureAccepted(userId, targetUserId);
-        }
+        String ownerUserId = familyService.resolveOwnerUserId(userId, targetUserId);
         return userMedicineMapper.selectList(
                 new LambdaQueryWrapper<UserMedicine>()
                         .eq(UserMedicine::getOwnerUserId, ownerUserId)
@@ -151,7 +155,7 @@ public class UserMedicineServiceImpl implements UserMedicineService {
         Medicine archive = null;
         if (um.getMedicineId() != null) {
             try {
-                archive = medicineService.getById(um.getMedicineId());
+                archive = medicineService.getEntityById(um.getMedicineId());
             } catch (BizException ignored) {
                 // 药档缺失时仍返回药箱基础信息
             }
@@ -202,8 +206,8 @@ public class UserMedicineServiceImpl implements UserMedicineService {
             um.setMedicineId(medicineId);
         } else {
             archivePayload.setId(medicineId);
-            medicineService.update(archivePayload);
-            archive = medicineService.getById(medicineId);
+            medicineService.updateEntity(archivePayload);
+            archive = medicineService.getEntityById(medicineId);
         }
 
         um.setName(name);

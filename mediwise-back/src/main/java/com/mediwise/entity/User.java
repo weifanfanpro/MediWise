@@ -11,7 +11,7 @@ import java.time.LocalDateTime;
  * 用户实体，对应表 {@code users}。
  *
  * @author mediwise
- * @date 2026/12/08
+ * @date 2026/12/10
  */
 @Data
 @TableName("users")

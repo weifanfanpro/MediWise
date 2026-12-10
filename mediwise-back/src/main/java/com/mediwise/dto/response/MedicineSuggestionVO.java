@@ -5,6 +5,9 @@ import lombok.Data;
 
 /**
  * 根据联网搜索摘要整理出的药品字段建议，用户可选择采用。
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Data
 @Builder

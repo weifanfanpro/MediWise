@@ -38,7 +38,7 @@ public interface AuthService {
     /**
      * 用当前有效的会话换取新 token，并刷新 Redis 中的会话有效期。
      *
-     * @param accountId 当前登录用户主键，由 {@link com.mediwise.config.JwtInterceptor} 写入请求域
+     * @param accountId 当前登录用户主键，由 {@link com.mediwise.interceptor.JwtInterceptor} 写入请求域
      * @return 新签发的 token
      */
     String refreshToken(String accountId);

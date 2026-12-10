@@ -1,5 +1,6 @@
 package com.mediwise.agent.config;
 
+import com.mediwise.agent.embedding.FixedDimensionEmbeddingModel;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
 import lombok.extern.slf4j.Slf4j;
@@ -19,6 +20,9 @@ import org.springframework.util.StringUtils;
 /**
  * RAG 运行时 Bean：仅在 {@code mediwise.agent.rag.enabled=true} 时装配，
  * 避免未配 Embedding Key 时拖垮整个应用启动。
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Slf4j
 @Configuration
@@ -47,19 +51,19 @@ public class IniRagConfiguration {
         if (!StringUtils.hasText(emb.getBaseUrl())) {
             throw new IllegalStateException("RAG 已启用但未配置 mediwise.agent.embedding.base-url");
         }
-        // 硅基流动 OpenAI 兼容；dimensions 写入 options 是为了 EmbeddingModel.dimensions()=1024，
-        // 供 Qdrant 建 collection（避免落到 OpenAI 默认 1536）
+        // 硅基 BAAI/bge-m3 不支持请求体 dimensions（会 400 code=20015）；
+        // Qdrant 建库维度改由 FixedDimensionEmbeddingModel 固定返回。
         OpenAiApi api = OpenAiApi.builder()
                 .baseUrl(emb.getBaseUrl())
                 .apiKey(emb.getApiKey())
                 .build();
         OpenAiEmbeddingOptions options = OpenAiEmbeddingOptions.builder()
                 .model(emb.getModel())
-                .dimensions(emb.getDimensions())
                 .build();
-        log.info("依尼 RAG：Embedding provider={}, model={}, dimensions={}",
+        log.info("依尼 RAG：Embedding provider={}, model={}, qdrantDims={}",
                 emb.getProvider(), emb.getModel(), emb.getDimensions());
-        return new OpenAiEmbeddingModel(api, MetadataMode.EMBED, options);
+        EmbeddingModel raw = new OpenAiEmbeddingModel(api, MetadataMode.EMBED, options);
+        return new FixedDimensionEmbeddingModel(raw, emb.getDimensions());
     }
 
     @Bean

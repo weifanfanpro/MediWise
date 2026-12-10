@@ -17,6 +17,12 @@ import java.util.stream.Collectors;
 
 import static com.mediwise.common.constant.AppConstants.*;
 
+/**
+ * 首页看板服务实现。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Service
 @RequiredArgsConstructor
 public class DashboardServiceImpl implements DashboardService {
@@ -31,10 +37,7 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Override
     public DashboardResponse getDashboard(String userId, String targetUserId) {
-        String ownerUserId = targetUserId != null ? targetUserId : userId;
-        if (targetUserId != null && !targetUserId.equals(userId)) {
-            familyService.ensureAccepted(userId, targetUserId);
-        }
+        String ownerUserId = resolveOwnerUserId(userId, targetUserId);
 
         String today = com.mediwise.common.util.ChinaTimeUtil.todayString();
         String nowTime = com.mediwise.common.util.ChinaTimeUtil.currentTimeString();
@@ -99,10 +102,7 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Override
     public MissedStatsResponse getMissedStats(String userId, String targetUserId) {
-        String ownerUserId = targetUserId != null ? targetUserId : userId;
-        if (targetUserId != null && !targetUserId.equals(userId)) {
-            familyService.ensureAccepted(userId, targetUserId);
-        }
+        String ownerUserId = resolveOwnerUserId(userId, targetUserId);
 
         String weekStart = com.mediwise.common.util.ChinaTimeUtil.weekStartString();
         String today = com.mediwise.common.util.ChinaTimeUtil.todayString();
@@ -176,10 +176,7 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Override
     public List<Map<String, Object>> getLowStock(String userId, String targetUserId) {
-        String ownerUserId = targetUserId != null ? targetUserId : userId;
-        if (targetUserId != null && !targetUserId.equals(userId)) {
-            familyService.ensureAccepted(userId, targetUserId);
-        }
+        String ownerUserId = resolveOwnerUserId(userId, targetUserId);
 
         List<UserMedicine> medicines = userMedicineMapper.selectList(
                 new LambdaQueryWrapper<UserMedicine>()
@@ -220,10 +217,7 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Override
     public List<Map<String, Object>> getHistory(String userId, String targetUserId, Integer days) {
-        String ownerUserId = targetUserId != null ? targetUserId : userId;
-        if (targetUserId != null && !targetUserId.equals(userId)) {
-            familyService.ensureAccepted(userId, targetUserId);
-        }
+        String ownerUserId = resolveOwnerUserId(userId, targetUserId);
 
         int d = days != null ? days : reminderProperties.getHistoryDefaultDays();
         String fromDate = com.mediwise.common.util.ChinaTimeUtil.todayPlusDays(-d);
@@ -274,6 +268,17 @@ public class DashboardServiceImpl implements DashboardService {
             throw new BizException("无权查看该统计数据");
         }
         return stat;
+    }
+
+    /**
+     * 解析数据归属用户：默认本人；查看家人时校验绑定关系。
+     *
+     * @param userId       当前登录用户
+     * @param targetUserId 可选目标用户
+     * @return 实际用于查询的 ownerUserId
+     */
+    private String resolveOwnerUserId(String userId, String targetUserId) {
+        return familyService.resolveOwnerUserId(userId, targetUserId);
     }
 
     /**

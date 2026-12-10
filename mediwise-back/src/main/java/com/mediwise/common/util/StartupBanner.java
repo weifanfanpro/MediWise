@@ -11,6 +11,9 @@ import java.net.InetAddress;
 /**
  * 启动横幅：应用就绪后打印 ASCII 图与运行信息。
  * 监听 ApplicationReadyEvent，保证端口与 Nacos 配置都已加载完成。
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Slf4j
 @Component

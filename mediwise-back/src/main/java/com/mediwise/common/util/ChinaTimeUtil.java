@@ -4,6 +4,12 @@ import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAdjusters;
 
+/**
+ * 基于 {@link ZoneId#of(String) Asia/Shanghai} 的日期时间格式化与周起算工具。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 public class ChinaTimeUtil {
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");

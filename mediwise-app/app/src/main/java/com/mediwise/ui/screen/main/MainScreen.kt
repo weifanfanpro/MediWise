@@ -58,7 +58,7 @@ private data class TabItem(
 private val tabs = listOf(
     TabItem("首页", Icons.Filled.Home, Icons.Outlined.Home),
     TabItem("扫药", Icons.Filled.QrCodeScanner, Icons.Outlined.QrCodeScanner),
-    TabItem("咨询", Icons.Filled.Chat, Icons.Outlined.Chat),
+    TabItem("依尼", Icons.Filled.Chat, Icons.Outlined.Chat),
     TabItem("我的", Icons.Filled.Person, Icons.Outlined.Person)
 )
 

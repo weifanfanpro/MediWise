@@ -23,8 +23,11 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * 依尼药品知识库：状态探测 + 文本入库 + 相似度检索骨架。
- * <p>RAG Bean 未启用时仍可查 Qdrant 连通性，便于先验收基础设施。</p>
+ * 依尼药品知识库：状态探测 + 文本入库 + 管理端相似度试检索。
+ * <p>用户对话检索拼 Prompt 见 {@link AgentRagChatService}；本类侧重运维入库与探测。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Slf4j
 @Service
@@ -108,7 +111,7 @@ public class KnowledgeBaseService {
         }).collect(Collectors.toList());
     }
 
-    /** 供后续对话链路读取人设（暂不改旧 AiChat，只暴露读取入口）。 */
+    /** 读取依尼人设 prompt（对话主链路见 {@link AgentRagChatService}）。 */
     public String personaPrompt() {
         return promptProperties.getPersona();
     }

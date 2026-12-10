@@ -6,8 +6,10 @@ import com.mediwise.common.exception.BizException;
 import com.mediwise.common.util.ChinaTimeUtil;
 import com.mediwise.common.util.RedisUtil;
 import com.mediwise.config.ReminderProperties;
+import com.mediwise.common.converter.ReminderConverter;
 import com.mediwise.dto.request.CreateReminderPlanRequest;
 import com.mediwise.dto.request.TakeMedicineRequest;
+import com.mediwise.dto.response.ReminderResponse;
 import com.mediwise.entity.*;
 import com.mediwise.mapper.*;
 import com.mediwise.service.FamilyService;
@@ -23,6 +25,13 @@ import java.util.*;
 
 import static com.mediwise.common.constant.AppConstants.*;
 
+/**
+ * {@inheritDoc}
+ * <p>实现：提醒计划与服药日志落库，打卡时联动积分与家庭代管可见性。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -40,7 +49,7 @@ public class ReminderServiceImpl implements ReminderService {
 
     @Override
     @Transactional
-    public List<Reminder> createPlan(String userId, CreateReminderPlanRequest request) {
+    public List<ReminderResponse> createPlan(String userId, CreateReminderPlanRequest request) {
         UserMedicine userMedicine = userMedicineMapper.selectById(request.getUserMedicineId());
         if (userMedicine == null) {
             throw new BizException("药品不存在");
@@ -98,23 +107,29 @@ public class ReminderServiceImpl implements ReminderService {
         userMedicine.setUpdatedAt(LocalDateTime.now());
         userMedicineMapper.updateById(userMedicine);
 
-        return reminders;
+        return ReminderConverter.fromEntities(reminders);
     }
 
     @Override
-    public List<Reminder> list(String userId, String targetUserId) {
-        String ownerUserId = targetUserId != null ? targetUserId : userId;
-        if (targetUserId != null && !targetUserId.equals(userId)) {
-            familyService.ensureAccepted(userId, targetUserId);
-        }
-        return reminderMapper.selectList(
+    public List<ReminderResponse> list(String userId, String targetUserId) {
+        String ownerUserId = familyService.resolveOwnerUserId(userId, targetUserId);
+        return ReminderConverter.fromEntities(reminderMapper.selectList(
                 new LambdaQueryWrapper<Reminder>()
                         .eq(Reminder::getOwnerUserId, ownerUserId)
-                        .orderByAsc(Reminder::getTime));
+                        .orderByAsc(Reminder::getTime)));
     }
 
     @Override
-    public Reminder getById(Long id) {
+    public ReminderResponse getById(String userId, Long id) {
+        Reminder reminder = requireReminder(id);
+        String owner = reminder.getOwnerUserId();
+        if (owner != null && !owner.equals(userId)) {
+            familyService.ensureAccepted(userId, owner);
+        }
+        return ReminderConverter.fromEntity(reminder);
+    }
+
+    private Reminder requireReminder(Long id) {
         Reminder reminder = reminderMapper.selectById(id);
         if (reminder == null) {
             throw new BizException("提醒不存在");
@@ -123,19 +138,9 @@ public class ReminderServiceImpl implements ReminderService {
     }
 
     @Override
-    public Reminder getById(String userId, Long id) {
-        Reminder reminder = getById(id);
-        String owner = reminder.getOwnerUserId();
-        if (owner != null && !owner.equals(userId)) {
-            familyService.ensureAccepted(userId, owner);
-        }
-        return reminder;
-    }
-
-    @Override
     @Transactional
     public void delete(String userId, Long id) {
-        Reminder reminder = getById(id);
+        Reminder reminder = requireReminder(id);
         if (!reminder.getOwnerUserId().equals(userId)) {
             throw new BizException("无权删除此提醒");
         }
@@ -148,7 +153,7 @@ public class ReminderServiceImpl implements ReminderService {
     @Override
     @Transactional
     public Map<String, Object> takeMedicine(String userId, TakeMedicineRequest request) {
-        Reminder reminder = getById(request.getReminderId());
+        Reminder reminder = requireReminder(request.getReminderId());
         if (!reminder.getOwnerUserId().equals(userId)) {
             throw new BizException("无权操作此提醒");
         }
@@ -212,23 +217,18 @@ public class ReminderServiceImpl implements ReminderService {
     }
 
     @Override
-    public List<Reminder> getByUserMedicineId(Long userMedicineId) {
-        return reminderMapper.selectList(
+    public List<ReminderResponse> getByUserMedicineId(String userId, Long userMedicineId) {
+        List<Reminder> all = reminderMapper.selectList(
                 new LambdaQueryWrapper<Reminder>()
                         .eq(Reminder::getUserMedicineId, userMedicineId));
-    }
-
-    @Override
-    public List<Reminder> getByUserMedicineId(String userId, Long userMedicineId) {
-        List<Reminder> all = getByUserMedicineId(userMedicineId);
         if (all.isEmpty()) {
-            return all;
+            return ReminderConverter.fromEntities(all);
         }
         String owner = all.get(0).getOwnerUserId();
         if (owner != null && !owner.equals(userId)) {
             familyService.ensureAccepted(userId, owner);
         }
-        return all;
+        return ReminderConverter.fromEntities(all);
     }
 
     private String buildRuleSummary(CreateReminderPlanRequest request) {

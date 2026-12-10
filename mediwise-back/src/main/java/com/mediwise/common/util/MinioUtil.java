@@ -11,6 +11,12 @@ import org.springframework.web.multipart.MultipartFile;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * MinIO 桶初始化、头像/扫药图上传统一封装。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor

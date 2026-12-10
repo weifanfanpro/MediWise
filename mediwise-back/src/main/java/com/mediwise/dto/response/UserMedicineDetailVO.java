@@ -1,4 +1,4 @@
-package com.mediwise.vo;
+package com.mediwise.dto.response;
 
 import lombok.Builder;
 import lombok.Data;
@@ -7,6 +7,9 @@ import java.time.LocalDateTime;
 
 /**
  * 药箱详情：user_medicines + medicines 药档聚合，供 App 详情页展示与编辑。
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Data
 @Builder

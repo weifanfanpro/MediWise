@@ -1,8 +1,14 @@
-package com.mediwise.vo;
+package com.mediwise.dto.response;
 
 import lombok.Builder;
 import lombok.Data;
 
+/**
+ * 家庭成员关系展示对象。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Data
 @Builder
 public class FamilyRelationVO {

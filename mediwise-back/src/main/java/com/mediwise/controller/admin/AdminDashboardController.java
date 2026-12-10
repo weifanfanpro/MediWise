@@ -1,55 +1,40 @@
 package com.mediwise.controller.admin;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.common.result.R;
-import com.mediwise.entity.*;
-import com.mediwise.mapper.*;
-import com.mediwise.service.PointsService;
+import com.mediwise.entity.UserFeedback;
+import com.mediwise.service.AdminDashboardService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * 管理端仪表盘与运营操作 HTTP 入口。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @RestController
 @RequestMapping("/api/admin")
 @RequiredArgsConstructor
 public class AdminDashboardController {
 
-    private final UserMapper userMapper;
-    private final MallOrderMapper orderMapper;
-    private final MallProductMapper productMapper;
-    private final UserFeedbackMapper feedbackMapper;
-    private final PointsService pointsService;
+    private final AdminDashboardService adminDashboardService;
 
     @GetMapping("/dashboard/summary")
     public R<Map<String, Object>> summary() {
-        Map<String, Object> data = new HashMap<>();
-        data.put("totalUsers", userMapper.selectCount(null));
-        data.put("totalOrders", orderMapper.selectCount(null));
-        data.put("totalProducts", productMapper.selectCount(null));
-        data.put("totalFeedbacks", feedbackMapper.selectCount(null));
-        return R.ok(data);
+        return R.ok(adminDashboardService.summary());
     }
 
     @GetMapping("/feedbacks")
     public R<List<UserFeedback>> feedbacks() {
-        return R.ok(feedbackMapper.selectList(
-                new LambdaQueryWrapper<UserFeedback>()
-                        .orderByDesc(UserFeedback::getCreatedAt)));
+        return R.ok(adminDashboardService.feedbacks());
     }
 
     @PostMapping("/points/adjust")
     public R<Void> adjustPoints(@RequestBody Map<String, Object> body) {
-        String userId = (String) body.get("userId");
-        Integer points = (Integer) body.get("points");
-        String reason = (String) body.get("reason");
-        if (points > 0) {
-            pointsService.addPoints(userId, points, "admin_adjust", reason);
-        } else if (points < 0) {
-            pointsService.deductPoints(userId, -points, "admin_adjust", reason);
-        }
+        adminDashboardService.adjustPoints(body);
         return R.ok();
     }
 }

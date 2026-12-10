@@ -16,6 +16,9 @@ import java.util.List;
 
 /**
  * 用 Qdrant HTTP(6333) 做连通性探测，不依赖 RAG 是否启用 / gRPC Bean 是否装配。
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Slf4j
 @Service

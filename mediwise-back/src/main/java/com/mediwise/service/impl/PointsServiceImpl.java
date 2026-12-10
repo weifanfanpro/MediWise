@@ -16,6 +16,13 @@ import java.util.List;
 
 import static com.mediwise.common.constant.AppConstants.REDIS_POINTS_BALANCE;
 
+/**
+ * {@inheritDoc}
+ * <p>实现：钱包余额变更与流水记录在事务内完成，并同步 Redis 缓存。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Service
 @RequiredArgsConstructor
 public class PointsServiceImpl implements PointsService {

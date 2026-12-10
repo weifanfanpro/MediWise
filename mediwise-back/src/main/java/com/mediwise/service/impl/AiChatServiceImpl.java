@@ -5,6 +5,7 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.mediwise.agent.service.AgentRagChatService;
 import com.mediwise.common.exception.BizException;
 import com.mediwise.common.util.RedisUtil;
 import com.mediwise.config.AiProperties;
@@ -21,6 +22,7 @@ import com.mediwise.service.AiChatService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -32,6 +34,13 @@ import java.util.regex.Pattern;
 
 import static com.mediwise.common.constant.AppConstants.REDIS_RATE_AI_CHAT;
 
+/**
+ * {@inheritDoc}
+ * <p>实现：可选知识库 RAG 增强后调用 DeepSeek、会话持久化，并按用户做对话频率限制。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -42,6 +51,7 @@ public class AiChatServiceImpl implements AiChatService {
     private final ReminderMapper reminderMapper;
     private final RedisUtil redisUtil;
     private final AiProperties aiProperties;
+    private final AgentRagChatService agentRagChatService;
 
     @Override
     public List<AiChatSession> getSessions(String userId) {
@@ -96,11 +106,24 @@ public class AiChatServiceImpl implements AiChatService {
             sessionMapper.insert(session);
         }
 
+        // 咨询药品：先解析药名，供 RAG 过滤；字段摘要仍作为额外 system 上下文
+        String drugNameHint = null;
+        Medicine consultMedicine = null;
+        if (request.getConsultMedicineId() != null) {
+            consultMedicine = medicineMapper.selectById(request.getConsultMedicineId());
+            if (consultMedicine != null && StringUtils.hasText(consultMedicine.getName())) {
+                drugNameHint = consultMedicine.getName();
+            }
+        }
+
+        boolean wantRag = !Boolean.FALSE.equals(request.getUseKnowledgeBase());
+        AgentRagChatService.AugmentResult rag = wantRag
+                ? agentRagChatService.tryAugment(request.getMessage(), drugNameHint)
+                : AgentRagChatService.AugmentResult.inactive();
+
         List<JSONObject> messages = new ArrayList<>();
-        JSONObject systemMsg = JSONUtil.createObj()
-                .set("role", "system")
-                .set("content", aiProperties.getChatSystemPrompt());
-        messages.add(systemMsg);
+        String systemContent = rag.used() ? rag.systemPrompt() : aiProperties.getChatSystemPrompt();
+        messages.add(JSONUtil.createObj().set("role", "system").set("content", systemContent));
 
         if (session.getMessages() != null) {
             JSONArray existing = JSONUtil.parseArray(session.getMessages());
@@ -109,18 +132,14 @@ public class AiChatServiceImpl implements AiChatService {
             }
         }
 
-        if (request.getConsultMedicineId() != null) {
-            Medicine medicine = medicineMapper.selectById(request.getConsultMedicineId());
-            if (medicine != null) {
-                String context = String.format("用户正在咨询药品：%s\n适应症：%s\n用量：%s\n禁忌：%s",
-                        medicine.getName(), medicine.getIndication(), medicine.getDosageSummary(), medicine.getContraindications());
-                JSONObject contextMsg = JSONUtil.createObj().set("role", "system").set("content", context);
-                messages.add(contextMsg);
-            }
+        if (consultMedicine != null) {
+            String context = String.format("用户正在咨询药品：%s\n适应症：%s\n用量：%s\n禁忌：%s",
+                    consultMedicine.getName(), consultMedicine.getIndication(),
+                    consultMedicine.getDosageSummary(), consultMedicine.getContraindications());
+            messages.add(JSONUtil.createObj().set("role", "system").set("content", context));
         }
 
-        JSONObject userMsg = JSONUtil.createObj().set("role", "user").set("content", request.getMessage());
-        messages.add(userMsg);
+        messages.add(JSONUtil.createObj().set("role", "user").set("content", request.getMessage()));
 
         // OpenAI 兼容 chat.completions
         JSONObject body = JSONUtil.createObj();
@@ -201,6 +220,8 @@ public class AiChatServiceImpl implements AiChatService {
                 .content(content)
                 .reasoning(reasoning)
                 .deepThinking(Boolean.TRUE.equals(request.getDeepThinking()))
+                .knowledgeUsed(rag.used())
+                .knowledgeHitCount(rag.used() ? rag.hitCount() : null)
                 .build();
     }
 
@@ -236,6 +257,8 @@ public class AiChatServiceImpl implements AiChatService {
 
         AiChatSendRequest request = new AiChatSendRequest();
         request.setMessage(prompt);
+        // 结构化 JSON 评估任务不走知识库，避免检索片段干扰输出格式
+        request.setUseKnowledgeBase(false);
         AiChatResponse response = send(userId, request);
 
         AiChatResponse.Suggestion suggestion = parseSuggestion(response.getContent());
@@ -289,6 +312,7 @@ public class AiChatServiceImpl implements AiChatService {
         sendReq.setMessage(prompt);
         sendReq.setDeepThinking(Boolean.TRUE.equals(req.getEnableThinking()));
         sendReq.setWebSearch(Boolean.TRUE.equals(req.getEnableSearch()));
+        sendReq.setUseKnowledgeBase(false);
         AiChatResponse response = send(userId, sendReq);
 
         AiChatResponse.Suggestion suggestion = parseSuggestion(response.getContent());

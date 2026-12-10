@@ -1,5 +1,11 @@
 package com.mediwise.common.constant;
 
+/**
+ * 应用内业务状态码、枚举取值与 Redis Key 前缀等全局常量。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 public class AppConstants {
     // 积分规则
     public static final int NEW_USER_POINTS = 1000;

@@ -11,6 +11,13 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 
+/**
+ * {@inheritDoc}
+ * <p>实现：关联用户资料后写入反馈表。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Service
 @RequiredArgsConstructor
 public class FeedbackServiceImpl implements FeedbackService {

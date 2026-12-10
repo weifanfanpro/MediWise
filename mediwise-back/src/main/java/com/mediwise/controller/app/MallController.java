@@ -1,6 +1,13 @@
 package com.mediwise.controller.app;
 
+/**
+ * App 积分商城，前缀 {@code /api/app/mall}。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 import com.mediwise.common.result.R;
+import com.mediwise.common.util.CurrentUser;
 import com.mediwise.dto.request.CreateOrderRequest;
 import com.mediwise.entity.MallOrder;
 import com.mediwise.entity.MallProduct;
@@ -32,32 +39,32 @@ public class MallController {
     @PostMapping("/orders")
     public R<MallOrder> createOrder(HttpServletRequest request,
                                      @Valid @RequestBody CreateOrderRequest orderRequest) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         return R.ok(mallService.createOrder(userId, orderRequest));
     }
 
     @GetMapping("/orders")
     public R<List<MallOrder>> orders(HttpServletRequest request) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         return R.ok(mallService.getOrders(userId));
     }
 
     @GetMapping("/orders/{orderId}")
     public R<MallOrder> orderById(HttpServletRequest request, @PathVariable String orderId) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         return R.ok(mallService.getOrderById(userId, orderId));
     }
 
     @DeleteMapping("/orders/{orderId}")
     public R<Void> deleteOrder(HttpServletRequest request, @PathVariable String orderId) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         mallService.deleteOrder(userId, orderId);
         return R.ok();
     }
 
     @PostMapping("/orders/{orderId}/advance")
     public R<Void> advanceOrder(HttpServletRequest request, @PathVariable String orderId) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         mallService.advanceOrder(userId, orderId);
         return R.ok();
     }

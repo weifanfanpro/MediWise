@@ -1,6 +1,13 @@
 package com.mediwise.controller.app;
 
+/**
+ * App AI 用药顾问，前缀 {@code /api/app/ai-chat}。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 import com.mediwise.common.result.R;
+import com.mediwise.common.util.CurrentUser;
 import com.mediwise.dto.request.AiChatSendRequest;
 import com.mediwise.dto.request.CheckReminderPlanRequest;
 import com.mediwise.dto.response.AiChatResponse;
@@ -24,13 +31,13 @@ public class AiChatController {
 
     @GetMapping("/sessions")
     public R<List<AiChatSession>> sessions(HttpServletRequest request) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         return R.ok(aiChatService.getSessions(userId));
     }
 
     @GetMapping("/sessions/{sessionId}")
     public R<AiChatSession> sessionDetail(HttpServletRequest request, @PathVariable Long sessionId) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         log.info("sessionDetail: userId={}, sessionId={}", userId, sessionId);
         try {
             return R.ok(aiChatService.getSessionDetail(userId, sessionId));
@@ -42,7 +49,7 @@ public class AiChatController {
 
     @DeleteMapping("/sessions/{sessionId}")
     public R<Void> deleteSession(HttpServletRequest request, @PathVariable Long sessionId) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         log.info("deleteSession: userId={}, sessionId={}", userId, sessionId);
         try {
             aiChatService.deleteSession(userId, sessionId);
@@ -56,21 +63,21 @@ public class AiChatController {
     @PostMapping("/send")
     public R<AiChatResponse> send(HttpServletRequest request,
                                    @Valid @RequestBody AiChatSendRequest sendRequest) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         return R.ok(aiChatService.send(userId, sendRequest));
     }
 
     @PostMapping("/check-reminder")
     public R<AiChatResponse> checkReminder(HttpServletRequest request,
                                             @RequestParam Long reminderId) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         return R.ok(aiChatService.checkReminder(userId, reminderId));
     }
 
     @PostMapping("/check-reminder-plan")
     public R<AiChatResponse> checkReminderPlan(HttpServletRequest request,
                                                  @RequestBody CheckReminderPlanRequest planRequest) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         return R.ok(aiChatService.checkReminderPlan(userId, planRequest));
     }
 }

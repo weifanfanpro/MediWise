@@ -3,6 +3,12 @@ package com.mediwise.agent.dto;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
+/**
+ * 管理端知识库向量检索请求。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Data
 public class KnowledgeSearchRequest {
 

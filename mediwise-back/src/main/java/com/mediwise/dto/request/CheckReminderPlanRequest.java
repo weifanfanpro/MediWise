@@ -4,6 +4,12 @@ import lombok.Data;
 
 import java.util.List;
 
+/**
+ * 请 AI 评估提醒计划是否合理（可开关思考与联网）。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Data
 public class CheckReminderPlanRequest {
     private Boolean enableThinking;

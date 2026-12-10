@@ -12,7 +12,7 @@ import java.time.LocalDateTime;
  * <p>注册时随用户一起创建，主键与用户主键一致，便于按 userId 直接定位。</p>
  *
  * @author mediwise
- * @date 2026/12/08
+ * @date 2026/12/10
  */
 @Data
 @TableName("user_points_wallet")

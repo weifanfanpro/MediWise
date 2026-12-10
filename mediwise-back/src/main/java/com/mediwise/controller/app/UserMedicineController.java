@@ -1,11 +1,18 @@
 package com.mediwise.controller.app;
 
+/**
+ * App 用户药箱，前缀 {@code /api/app/user-medicine}。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 import com.mediwise.common.result.R;
 import com.mediwise.dto.request.AddMedicineRequest;
 import com.mediwise.dto.request.UpdateUserMedicineRequest;
 import com.mediwise.entity.UserMedicine;
 import com.mediwise.service.UserMedicineService;
-import com.mediwise.vo.UserMedicineDetailVO;
+import com.mediwise.common.util.CurrentUser;
+import com.mediwise.dto.response.UserMedicineDetailVO;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -22,21 +29,21 @@ public class UserMedicineController {
 
     @PostMapping
     public R<UserMedicine> add(HttpServletRequest request, @Valid @RequestBody AddMedicineRequest addRequest) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         return R.ok(userMedicineService.add(userId, addRequest));
     }
 
     @GetMapping("/list")
     public R<List<UserMedicine>> list(HttpServletRequest request,
                                        @RequestParam(required = false) String targetUserId) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         return R.ok(userMedicineService.list(userId, targetUserId));
     }
 
     /** 药箱详情（含 medicines 药档字段）。 */
     @GetMapping("/{id}")
     public R<UserMedicineDetailVO> getById(HttpServletRequest request, @PathVariable Long id) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         return R.ok(userMedicineService.getDetail(userId, id));
     }
 
@@ -44,13 +51,13 @@ public class UserMedicineController {
     @PutMapping("/{id}")
     public R<UserMedicineDetailVO> update(HttpServletRequest request, @PathVariable Long id,
                                           @Valid @RequestBody UpdateUserMedicineRequest body) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         return R.ok(userMedicineService.update(userId, id, body));
     }
 
     @DeleteMapping("/{id}")
     public R<Void> delete(HttpServletRequest request, @PathVariable Long id) {
-        String userId = (String) request.getAttribute("userId");
+        String userId = CurrentUser.id(request);
         userMedicineService.delete(userId, id);
         return R.ok();
     }

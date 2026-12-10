@@ -6,6 +6,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * 依尼 Agent 连接与 RAG 参数，对应 {@code agent/mediwise-agent.yaml}
  *（Nacos Data ID 建议：mediwise-agent.yaml）。
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Data
 @ConfigurationProperties(prefix = "mediwise.agent")

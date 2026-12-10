@@ -1,7 +1,7 @@
 package com.mediwise.service;
 
 import com.mediwise.dto.request.UpdateProfileRequest;
-import com.mediwise.entity.User;
+import com.mediwise.dto.response.UserProfileResponse;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
@@ -14,13 +14,13 @@ public interface UserService {
 
     /**
      * 按用户主键查询用户。
-     * <p>返回值会直接作为接口响应，实现需保证密码哈希字段已置空。</p>
+     * <p>返回值不含 {@code passwordHash}，由 Converter 转换。</p>
      *
      * @param userId 用户主键（格式为 {@code app_<账号>}）
-     * @return 用户实体
+     * @return 用户资料出参
      * @throws com.mediwise.common.exception.BizException 用户不存在时抛出
      */
-    User getUserById(String userId);
+    UserProfileResponse getUserById(String userId);
 
     /**
      * 修改用户资料：昵称、头像、性别，传 null 表示不修改。

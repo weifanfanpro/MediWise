@@ -7,8 +7,16 @@ data class AiChatSession(
     @SerializedName("id") val id: Long,
     @SerializedName("userId") val userId: String? = null,
     @SerializedName("title") val title: String? = null,
+    /** 后端存 JSON 字符串：[{role,content}, ...]，不含 system。 */
+    @SerializedName("messages") val messages: String? = null,
     @SerializedName("createdAt") val createdAt: String? = null,
     @SerializedName("updatedAt") val updatedAt: String? = null
+)
+
+/** 会话消息条目（解析 messages JSON 用）。 */
+data class AiChatMessageDto(
+    @SerializedName("role") val role: String? = null,
+    @SerializedName("content") val content: String? = null
 )
 
 /** 发送消息请求。 */

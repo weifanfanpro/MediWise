@@ -23,6 +23,13 @@ import java.util.concurrent.TimeUnit;
 
 import static com.mediwise.common.constant.AppConstants.REDIS_PHARMACY_CACHE;
 
+/**
+ * {@inheritDoc}
+ * <p>实现：调用腾讯位置服务检索周边药店，结果按坐标缓存至 Redis。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor

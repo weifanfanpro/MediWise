@@ -5,6 +5,9 @@ import lombok.Data;
 
 /**
  * 管理端文本入库请求（框架阶段先支持纯文本，后续再接 PDF/批量）。
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Data
 public class KnowledgeIngestRequest {

@@ -17,6 +17,13 @@ import java.util.*;
 
 import static com.mediwise.common.constant.AppConstants.*;
 
+/**
+ * {@inheritDoc}
+ * <p>实现：扣减积分、生成订单与明细，在同一事务内完成。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Service
 @RequiredArgsConstructor
 public class MallServiceImpl implements MallService {

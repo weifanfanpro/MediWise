@@ -17,7 +17,7 @@ import java.util.Date;
  * <p>载荷只有 subject（用户主键），不放昵称、手机号等敏感信息：
  * JWT 是「签名」而非「加密」，任何人都能解开看内容。</p>
  * <p>会话有效性不只看签名，还要求与 Redis 中保存的 token 一致，见
- * {@link com.mediwise.config.JwtInterceptor}，因此支持「重复登录挤掉旧 token」。</p>
+ * {@link com.mediwise.interceptor.JwtInterceptor}，因此支持「重复登录挤掉旧 token」。</p>
  *
  * @author mediwise
  * @date 2026/12/08

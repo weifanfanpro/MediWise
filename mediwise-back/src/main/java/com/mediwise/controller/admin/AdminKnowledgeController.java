@@ -1,4 +1,4 @@
-package com.mediwise.agent.controller;
+package com.mediwise.controller.admin;
 
 import com.mediwise.agent.dto.KnowledgeIngestRequest;
 import com.mediwise.agent.dto.KnowledgeSearchRequest;
@@ -15,6 +15,9 @@ import java.util.Map;
 /**
  * 管理端：依尼药品知识库运维入口（状态 / 文本入库 / 检索试跑）。
  * <p>完整录入 UI 后续在 mediwise-web 迭代；此处先把后端框架打通。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @RestController
 @RequestMapping("/api/admin/agent/knowledge")

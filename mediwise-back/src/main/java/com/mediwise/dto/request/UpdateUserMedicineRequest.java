@@ -6,6 +6,9 @@ import lombok.Data;
 /**
  * 更新药箱条目及关联 medicines 药档。
  * 名称必填，其余字段传空串表示清空（可选字段）。
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Data
 public class UpdateUserMedicineRequest {

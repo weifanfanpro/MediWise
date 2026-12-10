@@ -1,38 +1,34 @@
 package com.mediwise.controller.admin;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.common.result.R;
 import com.mediwise.entity.MallOrder;
-import com.mediwise.mapper.MallOrderMapper;
-import com.mediwise.service.MallService;
+import com.mediwise.service.AdminOrderService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+/**
+ * 管理端积分商城订单 HTTP 入口。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @RestController
 @RequestMapping("/api/admin/orders")
 @RequiredArgsConstructor
 public class AdminOrderController {
 
-    private final MallOrderMapper orderMapper;
-    private final MallService mallService;
+    private final AdminOrderService adminOrderService;
 
     @GetMapping
     public R<List<MallOrder>> list() {
-        return R.ok(orderMapper.selectList(
-                new LambdaQueryWrapper<MallOrder>()
-                        .orderByDesc(MallOrder::getCreatedAt)));
+        return R.ok(adminOrderService.list());
     }
 
     @PostMapping("/{orderId}/advance")
     public R<Void> advance(@PathVariable String orderId) {
-        MallOrder order = orderMapper.selectOne(
-                new LambdaQueryWrapper<MallOrder>()
-                        .eq(MallOrder::getOrderId, orderId));
-        if (order != null) {
-            mallService.advanceOrder(order.getUserId(), orderId);
-        }
+        adminOrderService.advance(orderId);
         return R.ok();
     }
 }

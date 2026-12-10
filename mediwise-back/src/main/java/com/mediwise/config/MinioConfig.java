@@ -7,6 +7,12 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+/**
+ * 注册 MinIO 客户端，并在启动时初始化业务桶。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Configuration
 public class MinioConfig {
 

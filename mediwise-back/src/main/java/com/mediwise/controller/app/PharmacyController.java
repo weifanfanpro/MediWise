@@ -1,5 +1,11 @@
 package com.mediwise.controller.app;
 
+/**
+ * App 附近药店，前缀 {@code /api/app/pharmacy}。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 import com.mediwise.common.result.R;
 import com.mediwise.config.MapProperties;
 import com.mediwise.service.PharmacyService;

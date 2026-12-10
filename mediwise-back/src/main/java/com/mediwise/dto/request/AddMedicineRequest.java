@@ -8,6 +8,9 @@ import lombok.Data;
  * <p>
  * 除 {@code name} 外均可选；手动录入时应尽量覆盖 medicines 表业务字段，
  * 便于后续提醒、详情展示与药品库同步。
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Data
 public class AddMedicineRequest {

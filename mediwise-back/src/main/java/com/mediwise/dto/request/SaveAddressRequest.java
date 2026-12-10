@@ -3,6 +3,12 @@ package com.mediwise.dto.request;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
+/**
+ * 新增或更新收货地址（含默认地址标记）。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Data
 public class SaveAddressRequest {
     private String addressId;

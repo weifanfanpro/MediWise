@@ -7,6 +7,12 @@ import lombok.Data;
 
 import java.util.List;
 
+/**
+ * 积分商城下单：收货地址与商品明细。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Data
 public class CreateOrderRequest {
     @NotBlank(message = "addressId不能为空")

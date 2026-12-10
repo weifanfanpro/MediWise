@@ -6,6 +6,12 @@ import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerIntercept
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+/**
+ * MyBatis-Plus 拦截器：启用 MySQL 分页插件。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Configuration
 public class MybatisPlusConfig {
 

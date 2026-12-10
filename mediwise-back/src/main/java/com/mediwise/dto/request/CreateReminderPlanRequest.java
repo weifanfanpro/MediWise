@@ -6,6 +6,12 @@ import lombok.Data;
 
 import java.util.List;
 
+/**
+ * 为药箱条目创建服药提醒计划（频次、时点、重复规则等）。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Data
 public class CreateReminderPlanRequest {
     @NotNull(message = "userMedicineId不能为空")

@@ -3,7 +3,9 @@ package com.mediwise.service.impl;
 import com.mediwise.common.exception.BizException;
 import com.mediwise.common.util.MinioUtil;
 import com.mediwise.common.util.RedisUtil;
+import com.mediwise.common.converter.UserConverter;
 import com.mediwise.dto.request.UpdateProfileRequest;
+import com.mediwise.dto.response.UserProfileResponse;
 import com.mediwise.entity.User;
 import com.mediwise.mapper.UserMapper;
 import com.mediwise.service.UserService;
@@ -32,17 +34,18 @@ public class UserServiceImpl implements UserService {
 
     /**
      * {@inheritDoc}
-     * <p>实现：返回的 {@link User} 实体会被序列化成接口响应，这里统一把 {@code passwordHash}
-     * 置空，避免密码哈希随 {@code /auth/me} 等接口外泄。</p>
+     * <p>实现：通过 {@link UserConverter} 转出参，永不包含密码哈希。</p>
      */
     @Override
-    public User getUserById(String userId) {
+    public UserProfileResponse getUserById(String userId) {
+        return UserConverter.toProfile(requireUser(userId));
+    }
+
+    private User requireUser(String userId) {
         User user = userMapper.selectById(userId);
         if (user == null) {
             throw new BizException("用户不存在");
         }
-        // 实体字段清空（MyBatis-Plus 默认会忽略 null 字段，不会误写库）
-        user.setPasswordHash(null);
         return user;
     }
 
@@ -52,7 +55,7 @@ public class UserServiceImpl implements UserService {
      */
     @Override
     public void updateProfile(String userId, UpdateProfileRequest request) {
-        User user = getUserById(userId);
+        User user = requireUser(userId);
         if (request.getNickName() != null) {
             user.setNickName(request.getNickName());
         }
@@ -70,8 +73,7 @@ public class UserServiceImpl implements UserService {
             user.setEmail(request.getEmail().trim());
         }
         user.setUpdatedAt(LocalDateTime.now());
-        // 只写回资料字段：getUserById 已把 passwordHash 置空，
-        // 若整实体更新会把库中的密码哈希一并覆盖为空，导致该用户再也无法用密码登录
+        // 只写回资料字段，避免整实体 update 误覆盖 passwordHash
         userMapper.update(null, new LambdaUpdateWrapper<User>()
                 .eq(User::getId, userId)
                 .set(User::getNickName, user.getNickName())
@@ -90,9 +92,9 @@ public class UserServiceImpl implements UserService {
     @Override
     public String uploadAvatar(String userId, MultipartFile file) {
         String url = minioUtil.uploadAvatar(file, userId);
-        User user = getUserById(userId);
+        requireUser(userId);
         LocalDateTime now = LocalDateTime.now();
-        // 同样只更新头像字段，避免把已置空的密码哈希写回数据库
+        // 只更新头像字段，避免误覆盖 passwordHash
         userMapper.update(null, new LambdaUpdateWrapper<User>()
                 .eq(User::getId, userId)
                 .set(User::getAvatarUrl, url)

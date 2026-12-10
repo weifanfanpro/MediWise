@@ -1,17 +1,36 @@
 # ============================================================
-# 本地兜底配置
-# 业务配置全部在 Nacos：Data ID = mediwise.yaml（来源 back/nacos/mediwise.yaml）
-# 本文件只保留与 Nacos 无关的启动项
-# 依尼 Agent / 提示词 / RAG：见 classpath:agent/*.yaml，勿再往本文件追加
+# 本地启动配置（Boot 3.4 + SCA 2023.0.3.x）
+# 业务密钥/数据源等仍在 Nacos Data ID = mediwise.yaml
+# Agent 配置：Nacos mediwise-agent*.yaml + 本地 classpath 兜底
 # ============================================================
 server:
   port: ${SERVER_PORT:8080}
 
 spring:
+  application:
+    name: mediwise
   servlet:
     multipart:
       max-file-size: 10MB
       max-request-size: 20MB
+  cloud:
+    nacos:
+      server-addr: ${NACOS_ADDR:132.232.245.216:8848}
+      config:
+        namespace: ${NACOS_NAMESPACE:0618dcd5-ef7f-4c88-be18-119d626ef6ca}
+        group: DEFAULT_GROUP
+        file-extension: yaml
+        refresh-enabled: true
+      discovery:
+        enabled: false
+  # SCA 2023.0.1.3+ 必须显式 import，bootstrap 自动拼接 dataId 已失效
+  config:
+    import:
+      - optional:classpath:agent/mediwise-agent.yaml
+      - optional:classpath:agent/mediwise-agent-prompts.yaml
+      - optional:nacos:mediwise.yaml?group=DEFAULT_GROUP&refreshEnabled=true
+      - optional:nacos:mediwise-agent.yaml?group=DEFAULT_GROUP&refreshEnabled=true
+      - optional:nacos:mediwise-agent-prompts.yaml?group=DEFAULT_GROUP&refreshEnabled=true
 
 # MyBatis SQL 控制台输出（Nacos 未覆盖时本地生效）
 mybatis-plus:
@@ -21,21 +40,18 @@ mybatis-plus:
 # 提醒规则本地兜底（正式以 Nacos mediwise.yaml 为准）
 mediwise:
   reminder:
-    # 到点前进入可打卡窗口；闹钟仍准点响
     due-ahead-minutes: 30
-    # 到点后仍可打卡的宽限；超过视为逾期且不可打
     overdue-after-minutes: 30
     low-stock-days-threshold: 3
     history-default-days: 7
     missed-stats-cron: "0 5 0 * * ?"
-  # AI 本地兜底（正式以 Nacos 为准；Key/模型请在 Nacos 配置）
+  # AI 本地兜底（Key 在 Nacos）
   ai:
     deepseek-model: deepseek-flash
     deepseek-base-url: https://api.deepseek.com
     chat-completions-path: /chat/completions
     ocr-path: /v1/tools/ocr
     ocr-purpose: text_recognition
-    # 联网复查：DeepSeek POST /v1/tools/search
     search-path: /v1/tools/search
     search-count: 6
     search-timeout-ms: 60000
@@ -48,7 +64,6 @@ mediwise:
     recognize-daily-limit: 10
     recognize-rate-ttl-hours: 1
     recognize-max-images: 6
-  # 百度地图本地兜底（正式以 Nacos mediwise.yaml 为准；AK 请在 Nacos 配置）
   map:
     place-query: 药店
     place-scope: 2
@@ -56,8 +71,6 @@ mediwise:
     cache-minutes: 15
     place-search-url: "https://api.map.baidu.com/place/v2/search?query={query}&location={lat},{lng}&radius={radius}&scope={scope}&output=json&ak={ak}"
 
-# 本地开发日志：业务 debug + 请求映射
-# （Nacos 里若有同名 logging 配置会覆盖本段，请同步改 nacos/mediwise.yaml）
 logging:
   level:
     root: info
@@ -65,3 +78,4 @@ logging:
     com.mediwise.mapper: debug
     org.springframework.web: info
     org.springframework.web.servlet.DispatcherServlet: debug
+    com.alibaba.nacos: info

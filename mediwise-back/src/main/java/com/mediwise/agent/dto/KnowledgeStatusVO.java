@@ -5,6 +5,12 @@ import lombok.Data;
 
 import java.util.List;
 
+/**
+ * 依尼知识库 / RAG 运行状态（管理端探测与展示）。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Data
 @Builder
 public class KnowledgeStatusVO {

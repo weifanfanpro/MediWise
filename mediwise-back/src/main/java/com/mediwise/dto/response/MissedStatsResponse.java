@@ -5,6 +5,12 @@ import lombok.Data;
 
 import java.util.List;
 
+/**
+ * 漏服统计：风险分、依从率与按日明细。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Data
 @Builder
 public class MissedStatsResponse {

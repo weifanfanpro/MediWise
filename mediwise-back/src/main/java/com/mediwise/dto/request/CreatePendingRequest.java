@@ -6,6 +6,12 @@ import lombok.Data;
 
 import java.util.List;
 
+/**
+ * 家人代管：为对方药箱创建待激活药品及可选提醒草案。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Data
 public class CreatePendingRequest {
     @NotBlank(message = "ownerUserId不能为空")

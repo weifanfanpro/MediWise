@@ -6,6 +6,12 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 
+/**
+ * {@link StringRedisTemplate} 使用字符串序列化，供缓存与限流等场景。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Configuration
 public class RedisConfig {
 

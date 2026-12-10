@@ -5,6 +5,12 @@ import lombok.Data;
 
 import java.util.List;
 
+/**
+ * 首页看板：当日提醒列表、服药流水与汇总计数。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Data
 @Builder
 public class DashboardResponse {

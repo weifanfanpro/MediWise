@@ -1,5 +1,11 @@
 package com.mediwise.controller.app;
 
+/**
+ * App 公共药品库只读检索，前缀 {@code /api/app/medicine-library}。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.mediwise.common.result.R;
 import com.mediwise.entity.MedicineLibrary;

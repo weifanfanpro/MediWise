@@ -1,4 +1,4 @@
-package com.mediwise.config;
+package com.mediwise.interceptor;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mediwise.common.result.R;
@@ -32,7 +32,7 @@ import static com.mediwise.common.constant.AppConstants.REDIS_TOKEN_PREFIX;
  * 缺少请求头时仍返回 HTTP 401，便于网关/日志层直接识别未登录流量。</p>
  *
  * @author mediwise
- * @date 2026/12/08
+ * @date 2026/12/10
  */
 @Slf4j
 @Component

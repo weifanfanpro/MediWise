@@ -7,6 +7,9 @@ import java.util.List;
 
 /**
  * 扫药联网复查：搜索结果列表 + 可选结构化建议。
+ *
+ * @author mediwise
+ * @date 2026/12/10
  */
 @Data
 @Builder

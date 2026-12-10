@@ -5,7 +5,7 @@ import lombok.Getter;
 /**
  * 业务结果码。
  * <p>约定：0 为成功；1xxx 为会话类错误；2xxx 为参数类错误；3xxx 为业务规则错误；500 为系统错误。
- * 鉴权失败时 {@link com.mediwise.config.JwtInterceptor} 会据此返回
+ * 鉴权失败时 {@link com.mediwise.interceptor.JwtInterceptor} 会据此返回
  * {@link #UNAUTHORIZED} 或 {@link #TOKEN_EXPIRED}，客户端的网络层需能识别这两个码。</p>
  *
  * @author mediwise

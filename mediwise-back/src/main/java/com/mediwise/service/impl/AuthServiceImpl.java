@@ -30,7 +30,7 @@ import static com.mediwise.common.constant.AppConstants.REDIS_TOKEN_PREFIX;
  * 认证服务实现：App 账号密码登录。
  * <p>用户主键规则为 {@code app_<账号>}，由 users.account 唯一索引保证登录名唯一。</p>
  * <p>会话落地：JWT 只负责签名与过期，真正的「当前有效 token」存在 Redis
- * {@code auth:token:<用户主键>}，由 {@link com.mediwise.config.JwtInterceptor} 比对，
+ * {@code auth:token:<用户主键>}，由 {@link com.mediwise.interceptor.JwtInterceptor} 比对，
  * 所以重新登录会让旧设备上的 token 立即失效。</p>
  *
  * @author mediwise

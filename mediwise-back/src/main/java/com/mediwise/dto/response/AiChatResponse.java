@@ -3,6 +3,12 @@ package com.mediwise.dto.response;
 import lombok.Builder;
 import lombok.Data;
 
+/**
+ * AI 用药顾问单轮回复：会话信息、正文、深度思考与用药建议摘要。
+ *
+ * @author mediwise
+ * @date 2026/12/10
+ */
 @Data
 @Builder
 public class AiChatResponse {
@@ -11,6 +17,10 @@ public class AiChatResponse {
     private String content;
     private String reasoning;
     private Boolean deepThinking;
+    /** 本轮是否使用了知识库 RAG system prompt。 */
+    private Boolean knowledgeUsed;
+    /** 知识库命中条数（未使用知识库时为 null）。 */
+    private Integer knowledgeHitCount;
     private Suggestion suggestion;
 
     @Data

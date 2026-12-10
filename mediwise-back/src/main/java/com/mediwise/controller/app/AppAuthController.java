@@ -1,13 +1,13 @@
 package com.mediwise.controller.app;
 
 import com.mediwise.common.result.R;
+import com.mediwise.common.util.CurrentUser;
 import com.mediwise.common.util.JwtUtil;
 import com.mediwise.common.util.RedisUtil;
-import com.mediwise.config.JwtInterceptor;
 import com.mediwise.dto.request.AppPasswordLoginRequest;
 import com.mediwise.dto.request.AppRegisterRequest;
 import com.mediwise.dto.response.LoginResponse;
-import com.mediwise.entity.User;
+import com.mediwise.dto.response.UserProfileResponse;
 import com.mediwise.service.AuthService;
 import com.mediwise.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -73,7 +73,7 @@ public class AppAuthController {
      */
     @PostMapping("/refresh")
     public R<Map<String, Object>> refresh(HttpServletRequest request) {
-        String accountId = (String) request.getAttribute(JwtInterceptor.ATTR_USER_ID);
+        String accountId = CurrentUser.id(request);
         String token = authService.refreshToken(accountId);
         Map<String, Object> data = new HashMap<>(2);
         data.put("token", token);
@@ -90,22 +90,21 @@ public class AppAuthController {
      */
     @PostMapping("/logout")
     public R<Void> logout(HttpServletRequest request) {
-        String accountId = (String) request.getAttribute(JwtInterceptor.ATTR_USER_ID);
+        String accountId = CurrentUser.id(request);
         redisUtil.delete(REDIS_TOKEN_PREFIX + accountId);
         return R.ok();
     }
 
     /**
      * 当前登录用户信息。
-     * <p>入参出参均为 {@link User} 实体，其中 passwordHash 已由
-     * {@link com.mediwise.service.impl.UserServiceImpl#getUserById} 置空后返回，不会泄露到客户端。</p>
+     * <p>出参为 {@link UserProfileResponse}，不包含密码哈希。</p>
      *
      * @param request 当前请求，鉴权通过后带有用户主键属性
-     * @return 当前用户实体
+     * @return 当前用户资料
      */
     @GetMapping("/me")
-    public R<User> me(HttpServletRequest request) {
-        String accountId = (String) request.getAttribute(JwtInterceptor.ATTR_USER_ID);
+    public R<UserProfileResponse> me(HttpServletRequest request) {
+        String accountId = CurrentUser.id(request);
         return R.ok(userService.getUserById(accountId));
     }
 }
