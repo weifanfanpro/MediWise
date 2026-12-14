@@ -1,6 +1,7 @@
 package com.mediwise.dto.request;
 
 import lombok.Data;
+import java.time.LocalDate;
 
 /**
  * 更新药品档案业务字段（不含 id、时间戳；id 由路径参数写入）。
@@ -11,7 +12,13 @@ import lombok.Data;
 @Data
 public class UpdateMedicineRequest {
 
-    /** 药品名称 */
+    /** 药品商品名称 */
+    private String tradeName;
+
+    /** 药品通用名称 */
+    private String genericName;
+
+    /** 兼容旧版 App */
     private String name;
 
     /** 适应症 / 功效说明 */
@@ -46,4 +53,12 @@ public class UpdateMedicineRequest {
 
     /** 禁忌 */
     private String contraindications;
+
+    private String manufacturer;
+    private String approvalNumber;
+    private String category;
+    private Boolean isNationalDrug;
+    private String productionBatch;
+    private LocalDate productionDate;
+    private LocalDate expiryDate;
 }

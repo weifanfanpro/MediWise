@@ -87,6 +87,8 @@ data class PageResult<T>(
 /** 识别后的药品信息，对应后端 Medicine。 */
 data class MedicineInfo(
     @SerializedName("id") val id: Long = 0L,
+    @SerializedName("tradeName") val tradeName: String? = null,
+    @SerializedName("genericName") val genericName: String? = null,
     @SerializedName("name") val name: String = "",
     @SerializedName("indication") val indication: String? = null,
     @SerializedName("dosageSummary") val dosageSummary: String? = null,
@@ -98,7 +100,14 @@ data class MedicineInfo(
     @SerializedName("mealTiming") val mealTiming: String? = null,
     @SerializedName("suggestedSlots") val suggestedSlots: String? = null,
     @SerializedName("warnings") val warnings: String? = null,
-    @SerializedName("contraindications") val contraindications: String? = null
+    @SerializedName("contraindications") val contraindications: String? = null,
+    @SerializedName("manufacturer") val manufacturer: String? = null,
+    @SerializedName("approvalNumber") val approvalNumber: String? = null,
+    @SerializedName("category") val category: String? = null,
+    @SerializedName("isNationalDrug") val isNationalDrug: Boolean? = null,
+    @SerializedName("productionBatch") val productionBatch: String? = null,
+    @SerializedName("productionDate") val productionDate: String? = null,
+    @SerializedName("expiryDate") val expiryDate: String? = null
 )
 
 /** DeepSeek 网页搜索单条结果。 */

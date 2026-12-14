@@ -30,7 +30,9 @@ public final class MedicineConverter {
         }
         MedicineResponse dto = new MedicineResponse();
         dto.setId(entity.getId());
-        dto.setName(entity.getName());
+        dto.setTradeName(entity.getTradeName());
+        dto.setGenericName(entity.getGenericName());
+        dto.setName(entity.getTradeName());
         dto.setIndication(entity.getIndication());
         dto.setDosageSummary(entity.getDosageSummary());
         dto.setIsQuantifiable(entity.getIsQuantifiable());
@@ -42,6 +44,13 @@ public final class MedicineConverter {
         dto.setSuggestedSlots(entity.getSuggestedSlots());
         dto.setWarnings(entity.getWarnings());
         dto.setContraindications(entity.getContraindications());
+        dto.setManufacturer(entity.getManufacturer());
+        dto.setApprovalNumber(entity.getApprovalNumber());
+        dto.setCategory(entity.getCategory());
+        dto.setIsNationalDrug(entity.getIsNationalDrug());
+        dto.setProductionBatch(entity.getProductionBatch());
+        dto.setProductionDate(entity.getProductionDate());
+        dto.setExpiryDate(entity.getExpiryDate());
         dto.setLastScanAt(entity.getLastScanAt());
         dto.setCreatedAt(entity.getCreatedAt());
         dto.setUpdatedAt(entity.getUpdatedAt());

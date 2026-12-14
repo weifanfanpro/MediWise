@@ -493,6 +493,8 @@ private fun FieldSection(info: MedicineInfo) {
             )
             Spacer(Modifier.height(10.dp))
             ResultField("药品名称", displayOrUnknown(info.name))
+            ResultField("商品名称", displayOrUnknown(info.tradeName ?: info.name))
+            ResultField("通用名称", displayOrUnknown(info.genericName))
             ResultField("适应症", displayOrUnknown(info.indication))
             ResultField("用量概要", displayOrUnknown(info.dosageSummary))
             ResultField("每次用量", displayOrUnknown(info.doseText))
@@ -513,6 +515,20 @@ private fun FieldSection(info: MedicineInfo) {
             )
             ResultField("注意事项", displayOrUnknown(info.warnings), Danger)
             ResultField("禁忌", displayOrUnknown(info.contraindications), Danger)
+            ResultField("生产单位", displayOrUnknown(info.manufacturer))
+            ResultField("批准文号", displayOrUnknown(info.approvalNumber))
+            ResultField("分类", displayOrUnknown(info.category))
+            ResultField(
+                "是否国药",
+                when (info.isNationalDrug) {
+                    true -> "是"
+                    false -> "否"
+                    null -> "未识别"
+                }
+            )
+            ResultField("生产批号", displayOrUnknown(info.productionBatch))
+            ResultField("生产日期", displayOrUnknown(info.productionDate))
+            ResultField("有效期至", displayOrUnknown(info.expiryDate))
         }
     }
 }

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.common.exception.BizException;
 import com.mediwise.common.util.MinioUtil;
 import com.mediwise.common.util.RedisUtil;
+import com.mediwise.common.util.ApprovalNumberUtil;
 import com.mediwise.config.AiProperties;
 import com.mediwise.common.converter.MedicineConverter;
 import com.mediwise.dto.request.UpdateMedicineRequest;
@@ -142,7 +143,7 @@ public class MedicineServiceImpl implements MedicineService {
     public MedicineResponse getByName(String name) {
         Medicine medicine = medicineMapper.selectOne(
                 new LambdaQueryWrapper<Medicine>()
-                        .eq(Medicine::getName, name)
+                        .eq(Medicine::getTradeName, name)
                         .last("LIMIT 1"));
         return MedicineConverter.fromEntity(medicine);
     }
@@ -168,7 +169,8 @@ public class MedicineServiceImpl implements MedicineService {
     @Override
     public void update(Long id, UpdateMedicineRequest request) {
         Medicine existing = getEntityById(id);
-        existing.setName(request.getName());
+        existing.setTradeName(request.getTradeName() != null ? request.getTradeName() : request.getName());
+        existing.setGenericName(request.getGenericName());
         existing.setIndication(request.getIndication());
         existing.setDosageSummary(request.getDosageSummary());
         existing.setIsQuantifiable(request.getIsQuantifiable());
@@ -180,6 +182,13 @@ public class MedicineServiceImpl implements MedicineService {
         existing.setSuggestedSlots(request.getSuggestedSlots());
         existing.setWarnings(request.getWarnings());
         existing.setContraindications(request.getContraindications());
+        existing.setManufacturer(request.getManufacturer());
+        existing.setApprovalNumber(request.getApprovalNumber());
+        existing.setCategory(request.getCategory());
+        existing.setIsNationalDrug(request.getIsNationalDrug());
+        existing.setProductionBatch(request.getProductionBatch());
+        existing.setProductionDate(request.getProductionDate());
+        existing.setExpiryDate(request.getExpiryDate());
         existing.setUpdatedAt(LocalDateTime.now());
         medicineMapper.updateById(existing);
     }
@@ -190,7 +199,7 @@ public class MedicineServiceImpl implements MedicineService {
             throw new BizException("药品 ID 不能为空");
         }
         Medicine existing = getEntityById(medicine.getId());
-        existing.setName(medicine.getName());
+        existing.setTradeName(medicine.getTradeName());
         existing.setIndication(medicine.getIndication());
         existing.setDosageSummary(medicine.getDosageSummary());
         existing.setIsQuantifiable(medicine.getIsQuantifiable());
@@ -202,6 +211,14 @@ public class MedicineServiceImpl implements MedicineService {
         existing.setSuggestedSlots(medicine.getSuggestedSlots());
         existing.setWarnings(medicine.getWarnings());
         existing.setContraindications(medicine.getContraindications());
+        existing.setGenericName(medicine.getGenericName());
+        existing.setManufacturer(medicine.getManufacturer());
+        existing.setApprovalNumber(medicine.getApprovalNumber());
+        existing.setCategory(medicine.getCategory());
+        existing.setIsNationalDrug(medicine.getIsNationalDrug());
+        existing.setProductionBatch(medicine.getProductionBatch());
+        existing.setProductionDate(medicine.getProductionDate());
+        existing.setExpiryDate(medicine.getExpiryDate());
         existing.setUpdatedAt(LocalDateTime.now());
         medicineMapper.updateById(existing);
     }
@@ -228,7 +245,7 @@ public class MedicineServiceImpl implements MedicineService {
     public WebVerifyResponse webVerify(Long medicineId) {
         deepSeekMedicineClient.ensureConfigured();
         Medicine medicine = getEntityById(medicineId);
-        String rawName = medicine.getName();
+        String rawName = medicine.getTradeName();
         String name = rawName == null ? null : rawName.trim();
         if (name == null || name.isEmpty()) {
             throw new BizException("药品名称缺失，无法联网复查");

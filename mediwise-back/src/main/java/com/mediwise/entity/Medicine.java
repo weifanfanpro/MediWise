@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 
 /**
  * 用户扫药 / 手填产生的药品档案，对应表 {@code medicines}。
@@ -21,8 +22,11 @@ public class Medicine {
     @TableId(type = IdType.AUTO)
     private Long id;
 
-    /** 药品名称 */
-    private String name;
+    /** 药品商品名称 */
+    private String tradeName;
+
+    /** 药品通用名称 */
+    private String genericName;
 
     /** 适应症 / 功效 */
     private String indication;
@@ -56,6 +60,27 @@ public class Medicine {
 
     /** 禁忌 */
     private String contraindications;
+
+    /** 生产单位 */
+    private String manufacturer;
+
+    /** 批准文号 */
+    private String approvalNumber;
+
+    /** 分类（由批准文号字母推断） */
+    private String category;
+
+    /** 是否国药（由批准文号推断） */
+    private Boolean isNationalDrug;
+
+    /** 生产批号 */
+    private String productionBatch;
+
+    /** 生产日期 */
+    private LocalDate productionDate;
+
+    /** 有效期至；包装未直接标注时由生产日期与保质期计算 */
+    private LocalDate expiryDate;
 
     /** 最近一次扫药识别时间 */
     private LocalDateTime lastScanAt;

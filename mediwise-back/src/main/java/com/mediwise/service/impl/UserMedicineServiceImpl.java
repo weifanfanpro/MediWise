@@ -97,7 +97,7 @@ public class UserMedicineServiceImpl implements UserMedicineService {
      */
     private Medicine buildMedicineArchive(AddMedicineRequest request) {
         Medicine medicine = new Medicine();
-        medicine.setName(request.getName());
+        medicine.setTradeName(request.getName());
         medicine.setIndication(blankToNull(request.getIndication()));
         medicine.setDosageSummary(blankToNull(request.getDosageSummary()));
         medicine.setIsQuantifiable(request.getIsQuantifiable() != null && request.getIsQuantifiable());
@@ -185,7 +185,7 @@ public class UserMedicineServiceImpl implements UserMedicineService {
 
         // 同步 / 补建 medicines 药档
         Medicine archivePayload = new Medicine();
-        archivePayload.setName(name);
+        archivePayload.setTradeName(name);
         archivePayload.setIndication(blankToNull(request.getIndication()));
         archivePayload.setDosageSummary(blankToNull(request.getDosageSummary()));
         archivePayload.setIsQuantifiable(quantifiable);

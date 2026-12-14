@@ -179,8 +179,8 @@ public class AiChatServiceImpl implements AiChatService {
         Medicine consultMedicine = null;
         if (request.getConsultMedicineId() != null) {
             consultMedicine = medicineMapper.selectById(request.getConsultMedicineId());
-            if (consultMedicine != null && StringUtils.hasText(consultMedicine.getName())) {
-                drugNameHint = consultMedicine.getName();
+            if (consultMedicine != null && StringUtils.hasText(consultMedicine.getTradeName())) {
+                drugNameHint = consultMedicine.getTradeName();
             }
         }
 
@@ -206,7 +206,7 @@ public class AiChatServiceImpl implements AiChatService {
 
         if (consultMedicine != null) {
             String context = String.format("用户正在咨询药品：%s\n适应症：%s\n用量：%s\n禁忌：%s",
-                    consultMedicine.getName(), consultMedicine.getIndication(),
+                    consultMedicine.getTradeName(), consultMedicine.getIndication(),
                     consultMedicine.getDosageSummary(), consultMedicine.getContraindications());
             messages.add(JSONUtil.createObj().set("role", "system").set("content", context));
         }
@@ -324,8 +324,8 @@ public class AiChatServiceImpl implements AiChatService {
         Medicine consultMedicine = null;
         if (request.getConsultMedicineId() != null) {
             consultMedicine = medicineMapper.selectById(request.getConsultMedicineId());
-            if (consultMedicine != null && StringUtils.hasText(consultMedicine.getName())) {
-                drugNameHint = consultMedicine.getName();
+            if (consultMedicine != null && StringUtils.hasText(consultMedicine.getTradeName())) {
+                drugNameHint = consultMedicine.getTradeName();
             }
         }
 
@@ -352,7 +352,7 @@ public class AiChatServiceImpl implements AiChatService {
 
         if (consultMedicine != null) {
             String context = String.format("用户正在咨询药品：%s\n适应症：%s\n用量：%s\n禁忌：%s",
-                    consultMedicine.getName(), consultMedicine.getIndication(),
+                    consultMedicine.getTradeName(), consultMedicine.getIndication(),
                     consultMedicine.getDosageSummary(), consultMedicine.getContraindications());
             messages.add(JSONUtil.createObj().set("role", "system").set("content", context));
         }

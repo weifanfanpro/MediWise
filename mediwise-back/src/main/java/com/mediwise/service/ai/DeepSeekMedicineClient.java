@@ -7,6 +7,7 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.mediwise.agent.config.AgentPromptProperties;
 import com.mediwise.common.exception.BizException;
+import com.mediwise.common.util.ApprovalNumberUtil;
 import com.mediwise.config.AiProperties;
 import com.mediwise.dto.response.MedicineSuggestionVO;
 import com.mediwise.dto.response.WebSearchHitVO;
@@ -16,8 +17,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -294,10 +298,11 @@ public class DeepSeekMedicineClient {
 
     private Medicine mapMedicine(JSONObject medicineJson) {
         Medicine medicine = new Medicine();
-        medicine.setName(blankToNull(medicineJson.getStr("name")));
-        if (medicine.getName() == null) {
+        medicine.setTradeName(blankToNull(medicineJson.getStr("tradeName")));
+        if (medicine.getTradeName() == null) {
             throw new BizException("未能识别药品名称，请换更清晰的图片");
         }
+        medicine.setGenericName(blankToNull(medicineJson.getStr("genericName")));
         medicine.setIndication(blankToNull(medicineJson.getStr("indication")));
         medicine.setDosageSummary(blankToNull(medicineJson.getStr("dosageSummary")));
         medicine.setIsQuantifiable(medicineJson.getBool("isQuantifiable"));
@@ -309,7 +314,46 @@ public class DeepSeekMedicineClient {
         medicine.setMealTiming(blankToNull(medicineJson.getStr("mealTiming")));
         medicine.setWarnings(readTextOrJoinArray(medicineJson, "warnings"));
         medicine.setContraindications(readTextOrJoinArray(medicineJson, "contraindications"));
+        medicine.setManufacturer(blankToNull(medicineJson.getStr("manufacturer")));
+        medicine.setApprovalNumber(blankToNull(medicineJson.getStr("approvalNumber")));
+        medicine.setCategory(ApprovalNumberUtil.inferCategory(medicine.getApprovalNumber()));
+        medicine.setIsNationalDrug(ApprovalNumberUtil.isNationalDrug(medicine.getApprovalNumber()));
+        medicine.setProductionBatch(blankToNull(medicineJson.getStr("productionBatch")));
+        medicine.setProductionDate(parseDate(medicineJson.getStr("productionDate")));
+        medicine.setExpiryDate(parseDate(medicineJson.getStr("expiryDate")));
+        if (medicine.getExpiryDate() == null && medicine.getProductionDate() != null) {
+            medicine.setExpiryDate(calculateExpiry(
+                    medicine.getProductionDate(), medicineJson.getStr("shelfLifeText")));
+        }
         return medicine;
+    }
+
+    private LocalDate parseDate(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value.trim());
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    /** 仅根据明确的年/月/日保质期计算，不猜测缺失的单位或日期。 */
+    private LocalDate calculateExpiry(LocalDate productionDate, String shelfLifeText) {
+        if (!StringUtils.hasText(shelfLifeText)) {
+            return null;
+        }
+        Matcher matcher = Pattern.compile("(\\d+)\\s*(?:个)?(年|月|日|天)").matcher(shelfLifeText);
+        if (!matcher.find()) {
+            return null;
+        }
+        int amount = Integer.parseInt(matcher.group(1));
+        return switch (matcher.group(2)) {
+            case "年" -> productionDate.plusYears(amount);
+            case "月" -> productionDate.plusMonths(amount);
+            default -> productionDate.plusDays(amount);
+        };
     }
 
     private String readTextOrJoinArray(JSONObject json, String key) {
