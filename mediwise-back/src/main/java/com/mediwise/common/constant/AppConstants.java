@@ -76,4 +76,9 @@ public class AppConstants {
     // 管理员角色
     public static final String ROLE_SUPER_ADMIN = "super_admin";
     public static final String ROLE_OPERATOR = "operator";
+
+    /** 药品库 status：已写入依尼知识库 */
+    public static final String LIB_STATUS_IN_KB = "in_kb";
+    /** 药品库 status：尚未写入知识库 */
+    public static final String LIB_STATUS_NOT_IN_KB = "not_in_kb";
 }

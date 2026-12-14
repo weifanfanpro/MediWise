@@ -184,6 +184,12 @@ interface ApiService {
     @DELETE("api/app/ai-chat/sessions/{sessionId}")
     suspend fun deleteChatSession(@Path("sessionId") sessionId: Long): ApiResponse<Unit>
 
+    @PUT("api/app/ai-chat/sessions/{sessionId}/title")
+    suspend fun renameChatSession(
+        @Path("sessionId") sessionId: Long,
+        @Body body: Map<String, String>
+    ): ApiResponse<AiChatSession>
+
     // ========== 用户资料 ==========
 
     @PUT("api/app/user/profile")

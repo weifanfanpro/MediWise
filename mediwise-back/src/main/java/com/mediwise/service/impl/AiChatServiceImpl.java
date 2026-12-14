@@ -13,6 +13,7 @@ import com.mediwise.config.AiProperties;
 import com.mediwise.dto.request.AiChatSendRequest;
 import com.mediwise.dto.request.CheckReminderPlanRequest;
 import com.mediwise.dto.response.AiChatResponse;
+import com.mediwise.dto.response.WebSearchHitVO;
 import com.mediwise.entity.AiChatSession;
 import com.mediwise.entity.Medicine;
 import com.mediwise.entity.Reminder;
@@ -20,16 +21,30 @@ import com.mediwise.mapper.AiChatSessionMapper;
 import com.mediwise.mapper.MedicineMapper;
 import com.mediwise.mapper.ReminderMapper;
 import com.mediwise.service.AiChatService;
+import com.mediwise.service.ai.DeepSeekMedicineClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -54,13 +69,40 @@ public class AiChatServiceImpl implements AiChatService {
     private final AiProperties aiProperties;
     private final AgentPromptProperties promptProperties;
     private final AgentRagChatService agentRagChatService;
+    private final DeepSeekMedicineClient deepSeekMedicineClient;
+
+    /** 流式调用上游模型专用 HTTP 客户端与线程池。 */
+    private final HttpClient streamHttpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(15))
+            .build();
+    private final ExecutorService streamExecutor = Executors.newCachedThreadPool();
+
+    /** 历史会话列表缓存前缀（仅存摘要列，不含 messages 大字段）。 */
+    private static final String REDIS_CHAT_SESSIONS = "ai:chat:sessions:";
 
     @Override
     public List<AiChatSession> getSessions(String userId) {
-        return sessionMapper.selectList(
+        String cacheKey = REDIS_CHAT_SESSIONS + userId;
+        String cached = redisUtil.get(cacheKey);
+        if (StringUtils.hasText(cached)) {
+            try {
+                return JSONUtil.toList(cached, AiChatSession.class);
+            } catch (Exception ignore) {
+                redisUtil.delete(cacheKey);
+            }
+        }
+        List<AiChatSession> list = sessionMapper.selectList(
                 new LambdaQueryWrapper<AiChatSession>()
+                        .select(AiChatSession::getId, AiChatSession::getUserId,
+                                AiChatSession::getTitle, AiChatSession::getCreatedAt, AiChatSession::getUpdatedAt)
                         .eq(AiChatSession::getUserId, userId)
                         .orderByDesc(AiChatSession::getUpdatedAt));
+        redisUtil.set(cacheKey, JSONUtil.toJsonStr(list), 10, TimeUnit.MINUTES);
+        return list;
+    }
+
+    private void evictSessionsCache(String userId) {
+        redisUtil.delete(REDIS_CHAT_SESSIONS + userId);
     }
 
     @Override
@@ -81,6 +123,29 @@ public class AiChatServiceImpl implements AiChatService {
             throw new BizException("会话不存在");
         }
         sessionMapper.deleteById(sessionId);
+        evictSessionsCache(userId);
+    }
+
+    @Override
+    public AiChatSession renameSession(String userId, Long sessionId, String title) {
+        AiChatSession session = sessionMapper.selectById(sessionId);
+        if (session == null || !session.getUserId().equals(userId)) {
+            throw new BizException("会话不存在");
+        }
+        String trimmed = title == null ? "" : title.trim();
+        if (!StringUtils.hasText(trimmed)) {
+            throw new BizException("标题不能为空");
+        }
+        if (trimmed.length() > 40) {
+            trimmed = trimmed.substring(0, 40);
+        }
+        session.setTitle(trimmed);
+        session.setUpdatedAt(LocalDateTime.now());
+        sessionMapper.updateById(session);
+        evictSessionsCache(userId);
+        // 列表缓存只存摘要，详情 messages 不必回传
+        session.setMessages(null);
+        return session;
     }
 
     @Override
@@ -106,6 +171,7 @@ public class AiChatServiceImpl implements AiChatService {
             session.setCreatedAt(LocalDateTime.now());
             session.setUpdatedAt(LocalDateTime.now());
             sessionMapper.insert(session);
+            evictSessionsCache(userId);
         }
 
         // 咨询药品：先解析药名，供 RAG 过滤；字段摘要仍作为额外 system 上下文
@@ -145,22 +211,17 @@ public class AiChatServiceImpl implements AiChatService {
             messages.add(JSONUtil.createObj().set("role", "system").set("content", context));
         }
 
+        boolean deepThinking = Boolean.TRUE.equals(request.getDeepThinking());
+        boolean webSearch = Boolean.TRUE.equals(request.getWebSearch());
+
+        if (webSearch && isOfficialDeepSeek()) {
+            appendWebSearchContext(messages, request.getMessage());
+        }
+
         messages.add(JSONUtil.createObj().set("role", "user").set("content", request.getMessage()));
 
         // OpenAI 兼容 chat.completions
-        JSONObject body = JSONUtil.createObj();
-        body.set("model", aiProperties.getDeepseekModel());
-        body.set("messages", messages);
-        body.set("temperature", aiProperties.getChatTemperature());
-        body.set("stream", false);
-
-        // enable_search 仅百炼兼容态支持；官方 api.deepseek.com 无此参数
-        String baseUrl = aiProperties.getDeepseekBaseUrl();
-        if (Boolean.TRUE.equals(request.getWebSearch())
-                && baseUrl != null
-                && !baseUrl.contains("api.deepseek.com")) {
-            body.set("enable_search", true);
-        }
+        JSONObject body = buildChatRequestBody(messages, deepThinking, webSearch, false);
 
         String chatUrl = aiProperties.chatCompletionsUrl();
         String result;
@@ -200,7 +261,8 @@ public class AiChatServiceImpl implements AiChatService {
         }
 
         String content = message.getStr("content");
-        String reasoning = message.getStr("reasoning_content");
+        // 未开启深度思考时不返回思考过程，避免默认模型吐出的 reasoning_content 干扰前端
+        String reasoning = deepThinking ? message.getStr("reasoning_content") : null;
 
         JSONObject assistantMsg = JSONUtil.createObj().set("role", "assistant").set("content", content);
         messages.add(assistantMsg);
@@ -214,6 +276,7 @@ public class AiChatServiceImpl implements AiChatService {
         session.setMessages(msgArray.toString());
         session.setUpdatedAt(LocalDateTime.now());
         sessionMapper.updateById(session);
+        evictSessionsCache(userId);
 
         redisUtil.increment(rateKey);
         if (count == null) {
@@ -225,10 +288,478 @@ public class AiChatServiceImpl implements AiChatService {
                 .title(session.getTitle())
                 .content(content)
                 .reasoning(reasoning)
-                .deepThinking(Boolean.TRUE.equals(request.getDeepThinking()))
+                .deepThinking(deepThinking)
                 .knowledgeUsed(rag.used())
                 .knowledgeHitCount(rag.used() ? rag.hitCount() : null)
                 .build();
+    }
+
+    @Override
+    public SseEmitter sendStream(String userId, AiChatSendRequest request) {
+        String rateKey = REDIS_RATE_AI_CHAT + userId;
+        String count = redisUtil.get(rateKey);
+        int dailyRateLimit = Math.max(1, aiProperties.getDailyRateLimit());
+        if (count != null && Integer.parseInt(count) >= dailyRateLimit) {
+            throw new BizException("请求过于频繁，请稍后再试");
+        }
+
+        AiChatSession session;
+        if (request.getSessionId() != null) {
+            session = sessionMapper.selectById(request.getSessionId());
+            if (session == null || !session.getUserId().equals(userId)) {
+                throw new BizException("会话不存在");
+            }
+        } else {
+            session = new AiChatSession();
+            session.setUserId(userId);
+            session.setTitle(request.getMessage().substring(0, Math.min(request.getMessage().length(), 20)));
+            session.setMessages("[]");
+            session.setCreatedAt(LocalDateTime.now());
+            session.setUpdatedAt(LocalDateTime.now());
+            sessionMapper.insert(session);
+            evictSessionsCache(userId);
+        }
+
+        String drugNameHint = null;
+        Medicine consultMedicine = null;
+        if (request.getConsultMedicineId() != null) {
+            consultMedicine = medicineMapper.selectById(request.getConsultMedicineId());
+            if (consultMedicine != null && StringUtils.hasText(consultMedicine.getName())) {
+                drugNameHint = consultMedicine.getName();
+            }
+        }
+
+        boolean wantRag = !Boolean.FALSE.equals(request.getUseKnowledgeBase());
+        AgentRagChatService.AugmentResult rag = wantRag
+                ? agentRagChatService.tryAugment(request.getMessage(), drugNameHint)
+                : AgentRagChatService.AugmentResult.inactive();
+
+        List<JSONObject> messages = new ArrayList<>();
+        String fallbackSystem = StringUtils.hasText(promptProperties.getChatSystem())
+                ? promptProperties.getChatSystem()
+                : promptProperties.getPersona();
+        String systemContent = rag.used() ? rag.systemPrompt() : fallbackSystem;
+        messages.add(JSONUtil.createObj().set("role", "system").set("content", systemContent));
+
+        int existingCount = 0;
+        if (session.getMessages() != null) {
+            JSONArray existing = JSONUtil.parseArray(session.getMessages());
+            existingCount = existing.size();
+            for (int i = 0; i < existing.size(); i++) {
+                messages.add(existing.getJSONObject(i));
+            }
+        }
+
+        if (consultMedicine != null) {
+            String context = String.format("用户正在咨询药品：%s\n适应症：%s\n用量：%s\n禁忌：%s",
+                    consultMedicine.getName(), consultMedicine.getIndication(),
+                    consultMedicine.getDosageSummary(), consultMedicine.getContraindications());
+            messages.add(JSONUtil.createObj().set("role", "system").set("content", context));
+        }
+
+        boolean deepThinking = Boolean.TRUE.equals(request.getDeepThinking());
+        boolean webSearch = Boolean.TRUE.equals(request.getWebSearch());
+
+        if (webSearch && isOfficialDeepSeek()) {
+            appendWebSearchContext(messages, request.getMessage());
+        }
+
+        messages.add(JSONUtil.createObj().set("role", "user").set("content", request.getMessage()));
+
+        JSONObject body = buildChatRequestBody(messages, deepThinking, webSearch, true);
+
+        SseEmitter emitter = new SseEmitter(Math.max(120_000L, aiProperties.getChatTimeoutMs() + 30_000L));
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        emitter.onCompletion(() -> cancelled.set(true));
+        emitter.onTimeout(() -> cancelled.set(true));
+        emitter.onError(ex -> cancelled.set(true));
+
+        int reqMsgId = existingCount + 1;
+        int respMsgId = existingCount + 2;
+        AiChatSession finalSession = session;
+        String finalCount = count;
+
+        streamExecutor.execute(() -> runDeepSeekStream(
+                emitter, cancelled, finalSession, messages, body,
+                deepThinking, webSearch, reqMsgId, respMsgId, rateKey, finalCount
+        ));
+
+        return emitter;
+    }
+
+    /**
+     * 读取上游 OpenAI 兼容 SSE，转换为 DeepSeek 网页端协议格式下发给前端。
+     */
+    private void runDeepSeekStream(
+            SseEmitter emitter,
+            AtomicBoolean cancelled,
+            AiChatSession session,
+            List<JSONObject> messages,
+            JSONObject body,
+            boolean deepThinking,
+            boolean webSearch,
+            int reqMsgId,
+            int respMsgId,
+            String rateKey,
+            String rateCountBefore
+    ) {
+        StringBuilder fullContent = new StringBuilder();
+        int totalTokens = 0;
+        boolean responseInitialized = false;
+        String currentFragmentType = null; // "THINK" or "RESPONSE"
+        boolean appendPathSentForCurrentFragment = false;
+        int fragmentIdSeq = 0;
+
+        try {
+            double nowSec = System.currentTimeMillis() / 1000.0;
+            // 1. ready + update_session
+            sendEvent(emitter, cancelled, "ready", JSONUtil.createObj()
+                    .set("session_id", session.getId())
+                    .set("request_message_id", reqMsgId)
+                    .set("response_message_id", respMsgId)
+                    .set("model_type", deepThinking ? "reasoner" : "default")
+                    .toString());
+            sendEvent(emitter, cancelled, "update_session", JSONUtil.createObj()
+                    .set("updated_at", nowSec)
+                    .toString());
+
+            HttpRequest httpReq = HttpRequest.newBuilder()
+                    .uri(URI.create(aiProperties.chatCompletionsUrl()))
+                    .header("Authorization", "Bearer " + aiProperties.getDeepseekApiKey())
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "text/event-stream")
+                    .timeout(Duration.ofMillis(Math.max(60_000, aiProperties.getChatTimeoutMs())))
+                    .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
+                    .build();
+
+            HttpResponse<InputStream> resp = streamHttpClient.send(
+                    httpReq, HttpResponse.BodyHandlers.ofInputStream());
+
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                String errBody = new String(resp.body().readAllBytes(), StandardCharsets.UTF_8);
+                log.error("DeepSeek 流式 HTTP {} : {}", resp.statusCode(), errBody);
+                sendErrorAndClose(emitter, cancelled, "AI 服务异常（HTTP " + resp.statusCode() + "）");
+                return;
+            }
+
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(resp.body(), StandardCharsets.UTF_8))) {
+                String line;
+                while (!cancelled.get() && (line = reader.readLine()) != null) {
+                    if (!line.startsWith("data:")) continue;
+                    String payload = line.substring(5).trim();
+                    if (payload.isEmpty() || "[DONE]".equals(payload)) {
+                        if ("[DONE]".equals(payload)) break;
+                        continue;
+                    }
+
+                    JSONObject chunk;
+                    try {
+                        chunk = JSONUtil.parseObj(payload);
+                    } catch (Exception ignore) {
+                        continue;
+                    }
+
+                    JSONObject usage = chunk.getJSONObject("usage");
+                    if (usage != null && usage.containsKey("total_tokens")) {
+                        totalTokens = usage.getInt("total_tokens", totalTokens);
+                    }
+
+                    JSONArray choices = chunk.getJSONArray("choices");
+                    if (choices == null || choices.isEmpty()) continue;
+                    JSONObject delta = choices.getJSONObject(0).getJSONObject("delta");
+                    if (delta == null) continue;
+
+                    String reasoningDelta = deepThinking ? delta.getStr("reasoning_content") : null;
+                    String contentDelta = delta.getStr("content");
+
+                    // 优先处理思考增量
+                    if (reasoningDelta != null && !reasoningDelta.isEmpty()) {
+                        if (!responseInitialized) {
+                            fragmentIdSeq++;
+                            sendInitResponse(emitter, cancelled, respMsgId, reqMsgId,
+                                    deepThinking, webSearch, fragmentIdSeq, "THINK", reasoningDelta);
+                            responseInitialized = true;
+                            currentFragmentType = "THINK";
+                            appendPathSentForCurrentFragment = false;
+                        } else if (!"THINK".equals(currentFragmentType)) {
+                            fragmentIdSeq++;
+                            sendAppendFragment(emitter, cancelled, fragmentIdSeq, "THINK", reasoningDelta);
+                            currentFragmentType = "THINK";
+                            appendPathSentForCurrentFragment = false;
+                        } else {
+                            sendContentDelta(emitter, cancelled, reasoningDelta, appendPathSentForCurrentFragment);
+                            appendPathSentForCurrentFragment = true;
+                        }
+                    }
+
+                    // 处理正文增量
+                    if (contentDelta != null && !contentDelta.isEmpty()) {
+                        fullContent.append(contentDelta);
+                        if (!responseInitialized) {
+                            fragmentIdSeq++;
+                            sendInitResponse(emitter, cancelled, respMsgId, reqMsgId,
+                                    deepThinking, webSearch, fragmentIdSeq, "RESPONSE", contentDelta);
+                            responseInitialized = true;
+                            currentFragmentType = "RESPONSE";
+                            appendPathSentForCurrentFragment = false;
+                        } else if (!"RESPONSE".equals(currentFragmentType)) {
+                            fragmentIdSeq++;
+                            sendAppendFragment(emitter, cancelled, fragmentIdSeq, "RESPONSE", contentDelta);
+                            currentFragmentType = "RESPONSE";
+                            appendPathSentForCurrentFragment = false;
+                        } else {
+                            sendContentDelta(emitter, cancelled, contentDelta, appendPathSentForCurrentFragment);
+                            appendPathSentForCurrentFragment = true;
+                        }
+                    }
+                }
+            }
+
+            // 持久化已生成的正文（即使中途停止，只要有正文也保留）
+            if (!fullContent.isEmpty()) {
+                messages.add(JSONUtil.createObj().set("role", "assistant").set("content", fullContent.toString()));
+                JSONArray msgArray = JSONUtil.createArray();
+                for (JSONObject msg : messages) {
+                    if (!"system".equals(msg.getStr("role"))) {
+                        msgArray.add(msg);
+                    }
+                }
+                session.setMessages(msgArray.toString());
+                session.setUpdatedAt(LocalDateTime.now());
+                sessionMapper.updateById(session);
+                evictSessionsCache(session.getUserId());
+
+                redisUtil.increment(rateKey);
+                if (rateCountBefore == null) {
+                    redisUtil.expire(rateKey, 1, TimeUnit.MINUTES);
+                }
+            }
+
+            if (cancelled.get()) return;
+
+            // 结束批次事件（对齐 DeepSeek 协议）
+            JSONArray batch = JSONUtil.createArray()
+                    .put(JSONUtil.createObj().set("p", "accumulated_token_usage").set("v", totalTokens))
+                    .put(JSONUtil.createObj().set("p", "quasi_status").set("v", "FINISHED"));
+            sendData(emitter, cancelled, JSONUtil.createObj()
+                    .set("p", "response")
+                    .set("o", "BATCH")
+                    .set("v", batch)
+                    .toString());
+
+            double endSec = System.currentTimeMillis() / 1000.0;
+            sendEvent(emitter, cancelled, "update_chat_status", JSONUtil.createObj()
+                    .set("generated_at", endSec)
+                    .set("mute", JSONUtil.createObj())
+                    .set("quotas", JSONUtil.createArray())
+                    .toString());
+
+            sendData(emitter, cancelled, JSONUtil.createObj()
+                    .set("p", "response/status")
+                    .set("o", "SET")
+                    .set("v", "FINISHED")
+                    .toString());
+
+            sendEvent(emitter, cancelled, "update_session", JSONUtil.createObj()
+                    .set("updated_at", endSec)
+                    .toString());
+
+            sendEvent(emitter, cancelled, "title", JSONUtil.createObj()
+                    .set("content", session.getTitle())
+                    .toString());
+
+            sendEvent(emitter, cancelled, "close", JSONUtil.createObj()
+                    .set("click_behavior", "none")
+                    .set("auto_resume", false)
+                    .toString());
+
+            emitter.complete();
+        } catch (Exception e) {
+            if (!cancelled.get()) {
+                log.error("DeepSeek 流式输出异常: {}", e.getMessage(), e);
+                sendErrorAndClose(emitter, cancelled, "AI 服务异常：" + e.getMessage());
+            }
+        }
+    }
+
+    private void sendInitResponse(
+            SseEmitter emitter,
+            AtomicBoolean cancelled,
+            int respMsgId,
+            int reqMsgId,
+            boolean deepThinking,
+            boolean webSearch,
+            int fragmentId,
+            String fragmentType,
+            String firstContent
+    ) throws Exception {
+        JSONObject frag = JSONUtil.createObj()
+                .set("id", fragmentId)
+                .set("type", fragmentType)
+                .set("content", firstContent)
+                .set("references", JSONUtil.createArray())
+                .set("stage_id", fragmentId);
+        JSONObject responseObj = JSONUtil.createObj()
+                .set("message_id", respMsgId)
+                .set("parent_id", reqMsgId)
+                .set("model", aiProperties.getDeepseekModel())
+                .set("role", "ASSISTANT")
+                .set("thinking_enabled", deepThinking)
+                .set("status", "WIP")
+                .set("accumulated_token_usage", 0)
+                .set("inserted_at", System.currentTimeMillis() / 1000.0)
+                .set("search_enabled", webSearch)
+                .set("fragments", JSONUtil.createArray().put(frag))
+                .set("conversation_mode", "DEFAULT");
+        sendData(emitter, cancelled, JSONUtil.createObj()
+                .set("v", JSONUtil.createObj().set("response", responseObj))
+                .toString());
+    }
+
+    private void sendAppendFragment(
+            SseEmitter emitter,
+            AtomicBoolean cancelled,
+            int fragmentId,
+            String fragmentType,
+            String firstContent
+    ) throws Exception {
+        JSONObject frag = JSONUtil.createObj()
+                .set("id", fragmentId)
+                .set("type", fragmentType)
+                .set("content", firstContent)
+                .set("references", JSONUtil.createArray())
+                .set("stage_id", fragmentId);
+        sendData(emitter, cancelled, JSONUtil.createObj()
+                .set("p", "response/fragments")
+                .set("o", "APPEND")
+                .set("v", JSONUtil.createArray().put(frag))
+                .toString());
+    }
+
+    private void sendContentDelta(
+            SseEmitter emitter,
+            AtomicBoolean cancelled,
+            String delta,
+            boolean alreadySentPath
+    ) throws Exception {
+        JSONObject obj = alreadySentPath
+                ? JSONUtil.createObj().set("v", delta)
+                : JSONUtil.createObj()
+                        .set("p", "response/fragments/-1/content")
+                        .set("o", "APPEND")
+                        .set("v", delta);
+        sendData(emitter, cancelled, obj.toString());
+    }
+
+    private void sendEvent(SseEmitter emitter, AtomicBoolean cancelled, String name, String json) throws Exception {
+        if (cancelled.get()) return;
+        emitter.send(SseEmitter.event().name(name).data(json));
+    }
+
+    private void sendData(SseEmitter emitter, AtomicBoolean cancelled, String json) throws Exception {
+        if (cancelled.get()) return;
+        emitter.send(SseEmitter.event().data(json));
+    }
+
+    private boolean isOfficialDeepSeek() {
+        String baseUrl = aiProperties.getDeepseekBaseUrl();
+        return baseUrl != null && baseUrl.contains("api.deepseek.com");
+    }
+
+    /**
+     * 组装 Chat Completions 请求体，真正落实力度可控的深度思考与联网搜索开关。
+     */
+    private JSONObject buildChatRequestBody(
+            List<JSONObject> messages,
+            boolean deepThinking,
+            boolean webSearch,
+            boolean stream
+    ) {
+        String baseModel = aiProperties.getDeepseekModel();
+        String model = resolveModel(baseModel, deepThinking);
+
+        JSONObject body = JSONUtil.createObj();
+        body.set("model", model);
+        body.set("messages", messages);
+        body.set("stream", stream);
+
+        // deepseek-reasoner 不接受 temperature；其余模型正常传温度
+        if (!"deepseek-reasoner".equalsIgnoreCase(model)) {
+            body.set("temperature", aiProperties.getChatTemperature());
+        }
+
+        // 显式控制 thinking 开关（deepseek-flash / deepseek-chat / 兼容思考模型均支持）
+        if (!"deepseek-reasoner".equalsIgnoreCase(model)) {
+            body.set("thinking", JSONUtil.createObj().set("type", deepThinking ? "enabled" : "disabled"));
+        }
+
+        // 非官方（如百炼兼容态）通过 enable_search 触发内置联网；官方走 /v1/tools/search 注入上下文
+        if (webSearch && !isOfficialDeepSeek()) {
+            body.set("enable_search", true);
+        }
+        return body;
+    }
+
+    private String resolveModel(String baseModel, boolean deepThinking) {
+        if (!deepThinking) {
+            return baseModel;
+        }
+        String customReasoner = aiProperties.getDeepseekReasonerModel();
+        if (StringUtils.hasText(customReasoner)) {
+            return customReasoner.trim();
+        }
+        if ("deepseek-chat".equalsIgnoreCase(baseModel)) {
+            return "deepseek-reasoner";
+        }
+        return baseModel;
+    }
+
+    /**
+     * 官方 DeepSeek 开启联网搜索时，先调 /v1/tools/search 抓取网页摘要，作为 system 上下文注入。
+     */
+    private void appendWebSearchContext(List<JSONObject> messages, String userQuery) {
+        try {
+            List<WebSearchHitVO> hits = deepSeekMedicineClient.search(userQuery, userQuery);
+            if (hits == null || hits.isEmpty()) return;
+
+            StringBuilder sb = new StringBuilder("以下是针对用户问题实时联网检索到的参考资料，请优先结合这些信息作答，并注明信息来源：\n");
+            int limit = Math.min(hits.size(), 5);
+            for (int i = 0; i < limit; i++) {
+                WebSearchHitVO h = hits.get(i);
+                sb.append("[").append(i + 1).append("] ")
+                        .append(h.getTitle() == null ? "" : h.getTitle());
+                if (StringUtils.hasText(h.getSiteName())) {
+                    sb.append("（").append(h.getSiteName()).append("）");
+                }
+                if (StringUtils.hasText(h.getDate())) {
+                    sb.append(" ").append(h.getDate());
+                }
+                sb.append("\n");
+                String snippet = StringUtils.hasText(h.getSummary()) ? h.getSummary() : h.getSnippet();
+                if (StringUtils.hasText(snippet)) {
+                    sb.append(snippet).append("\n");
+                }
+            }
+            messages.add(JSONUtil.createObj().set("role", "system").set("content", sb.toString()));
+        } catch (Exception e) {
+            // 联网搜索失败时降级继续回答，不中断整轮对话
+            log.warn("对话联网搜索降级（{}）: {}", userQuery, e.getMessage());
+        }
+    }
+
+    private void sendErrorAndClose(SseEmitter emitter, AtomicBoolean cancelled, String message) {
+        try {
+            if (!cancelled.get()) {
+                sendEvent(emitter, cancelled, "error", JSONUtil.createObj().set("message", message).toString());
+                sendEvent(emitter, cancelled, "close", JSONUtil.createObj()
+                        .set("click_behavior", "none")
+                        .set("auto_resume", false)
+                        .toString());
+                emitter.complete();
+            }
+        } catch (Exception ignore) {
+        }
     }
 
     @Override

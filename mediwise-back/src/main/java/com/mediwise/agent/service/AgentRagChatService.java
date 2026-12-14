@@ -74,12 +74,14 @@ public class AgentRagChatService {
                 .similarityThreshold(rag.getSimilarityThreshold());
 
         if (StringUtils.hasText(drugNameHint)) {
-            builder.filterExpression("drug_name == '" + escapeFilter(drugNameHint.trim()) + "'");
+            String name = escapeFilter(drugNameHint.trim());
+            builder.filterExpression(
+                    "drug_name == '" + name + "' || trade_name == '" + name + "' || generic_name == '" + name + "'");
             List<Document> filtered = vectorStore.similaritySearch(builder.build());
             if (!filtered.isEmpty()) {
                 return filtered;
             }
-            // 药名 metadata 对不上时退回无过滤检索，避免「有库却 retrive 空」
+            // 药名 metadata 对不上时退回无过滤检索，避免「有库却 retrieve 空」
             log.debug("按药名过滤无命中，退回全库检索: drug={}", drugNameHint);
         }
 

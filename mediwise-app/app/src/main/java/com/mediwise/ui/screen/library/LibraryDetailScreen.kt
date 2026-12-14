@@ -106,17 +106,18 @@ class LibraryDetailViewModel(
         viewModelScope.launch {
             try {
                 medicineRepository.add(
-                    name = item.name,
-                    isQuantifiable = false,
-                    doseText = item.dosageSummary ?: item.ruleHint,
+                    name = item.displayName,
+                    isQuantifiable = item.isQuantifiable == true,
+                    doseText = item.doseText ?: item.dosageSummary,
+                    totalAmountText = item.totalAmountText,
                     indication = item.indication,
                     dosageSummary = item.dosageSummary,
                     usageMethod = item.usageMethod,
                     dailyFrequency = item.dailyFrequency,
                     mealTiming = item.mealTiming,
+                    suggestedSlots = item.suggestedSlots,
                     warnings = item.warnings,
-                    contraindications = item.contraindications,
-                    rule = item.ruleHint
+                    contraindications = item.contraindications
                 )
                 _state.update { it.copy(adding = false, toast = "已加入我的药箱", added = true) }
             } catch (e: UnauthorizedException) {
@@ -235,15 +236,20 @@ fun LibraryDetailScreen(
                                     Spacer(Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = item.name,
+                                            text = item.displayName,
                                             style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp),
                                             color = Color.White,
                                             fontWeight = FontWeight.Bold
                                         )
-                                        if (!item.category.isNullOrBlank()) {
+                                        val subtitle = listOfNotNull(
+                                            item.genericName?.takeIf { it.isNotBlank() && it != item.tradeName },
+                                            item.category?.takeIf { it.isNotBlank() },
+                                            if (item.isNationalDrug == true) "国药" else null
+                                        ).joinToString(" · ")
+                                        if (subtitle.isNotBlank()) {
                                             Spacer(Modifier.height(6.dp))
                                             Text(
-                                                text = item.category,
+                                                text = subtitle,
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = Color.White.copy(alpha = 0.9f)
                                             )
@@ -263,20 +269,31 @@ fun LibraryDetailScreen(
 
                         Spacer(Modifier.height(14.dp))
                         AppCard {
-                            DetailLine("适应症", item.indication)
-                            DetailLine("用法用量", item.dosageSummary ?: item.ruleHint)
-                            DetailLine("给药方式", usageLabel(item.usageMethod))
-                            DetailLine(
-                                "每日次数",
-                                item.dailyFrequency?.let { "$it 次" }
-                            )
-                            DetailLine("餐时", mealLabel(item.mealTiming))
+                            DetailLine("商品名称", item.tradeName)
+                            DetailLine("通用名称", item.genericName)
                             DetailLine("批准文号", item.approvalNumber)
+                            DetailLine("生产单位", item.manufacturer)
+                            DetailLine("适应症", item.indication)
+                            DetailLine("用法用量摘要", item.dosageSummary)
+                            DetailLine("每日次数", item.dailyFrequency?.let { "$it 次" })
+                            DetailLine("单次用量", item.doseText)
+                            DetailLine("药品总量", item.totalAmountText)
+                            DetailLine("用药方式", usageLabel(item.usageMethod))
+                            DetailLine("能否量化", when (item.isQuantifiable) {
+                                true -> "能"
+                                false -> "不能"
+                                null -> null
+                            })
+                            DetailLine("餐时", mealLabel(item.mealTiming))
+                            DetailLine("建议使用时段", item.suggestedSlots)
+                            DetailLine("分类", item.category)
+                            DetailLine("是否国药", when (item.isNationalDrug) {
+                                true -> "是"
+                                false -> "否"
+                                null -> null
+                            })
                             DetailLine("注意事项", item.warnings, danger = true)
                             DetailLine("禁忌", item.contraindications, danger = true)
-                            if (item.price != null && item.price > 0) {
-                                DetailLine("参考价", "¥${item.price}")
-                            }
                         }
 
                         Spacer(Modifier.height(20.dp))

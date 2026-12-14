@@ -10,6 +10,7 @@ import com.mediwise.common.result.R;
 import com.mediwise.common.util.CurrentUser;
 import com.mediwise.dto.request.AiChatSendRequest;
 import com.mediwise.dto.request.CheckReminderPlanRequest;
+import com.mediwise.dto.request.RenameAiChatSessionRequest;
 import com.mediwise.dto.response.AiChatResponse;
 import com.mediwise.entity.AiChatSession;
 import com.mediwise.service.AiChatService;
@@ -17,7 +18,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 
@@ -60,11 +63,26 @@ public class AiChatController {
         }
     }
 
+    @PutMapping("/sessions/{sessionId}/title")
+    public R<AiChatSession> renameSession(HttpServletRequest request,
+                                          @PathVariable Long sessionId,
+                                          @Valid @RequestBody RenameAiChatSessionRequest body) {
+        String userId = CurrentUser.id(request);
+        return R.ok(aiChatService.renameSession(userId, sessionId, body.getTitle()));
+    }
+
     @PostMapping("/send")
     public R<AiChatResponse> send(HttpServletRequest request,
                                    @Valid @RequestBody AiChatSendRequest sendRequest) {
         String userId = CurrentUser.id(request);
         return R.ok(aiChatService.send(userId, sendRequest));
+    }
+
+    @PostMapping(value = "/send-stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter sendStream(HttpServletRequest request,
+                                 @Valid @RequestBody AiChatSendRequest sendRequest) {
+        String userId = CurrentUser.id(request);
+        return aiChatService.sendStream(userId, sendRequest);
     }
 
     @PostMapping("/check-reminder")

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "mysql-mediwise": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@fhuang/mcp-mysql-server"
+      ],
+      "envFile": "${workspaceFolder}/.cursor/mcp.env"
+    }
+  }
+}

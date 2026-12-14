@@ -1,21 +1,21 @@
 <template>
-  <div class="page-container">
-    <div class="summary-row stagger-in">
-      <div class="mini-stat" v-for="s in summary" :key="s.label">
-        <span class="mini-stat-value" :style="{ color: s.color }">{{ s.value }}</span>
-        <span class="mini-stat-label">{{ s.label }}</span>
+  <div class="page-shell">
+    <div class="metric-strip">
+      <div class="metric-item" v-for="s in summary" :key="s.label">
+        <span class="metric-value">{{ s.value }}</span>
+        <span class="metric-label">{{ s.label }}</span>
       </div>
     </div>
 
     <DataTable
-      title="用户管理"
-      subtitle="管理注册用户账号"
+      title="用户列表"
+      subtitle="注册用户账号与会员状态"
       :columns="columns"
       :data="filteredUsers"
       :show-pagination="false"
     >
       <template #filters>
-        <input v-model="searchQuery" type="text" placeholder="搜索账号 / 昵称 / 手机号..." class="filter-input" />
+        <input v-model="searchQuery" type="text" placeholder="搜索账号 / 昵称 / 手机号…" class="filter-input" />
         <select v-model="statusFilter" class="filter-select">
           <option value="">全部状态</option>
           <option value="active">正常</option>
@@ -25,8 +25,8 @@
 
       <template #cell-nickName="{ row }">
         <div class="user-cell">
-          <div class="user-avatar" :style="{ background: getAvatarColor(row.nickName || row.account) }">{{ (row.nickName || row.account || '?')[0] }}</div>
-          <div class="user-info">
+          <div class="user-avatar">{{ (row.nickName || row.account || '?')[0] }}</div>
+          <div class="user-meta">
             <span class="user-name">{{ row.nickName || '未设置' }}</span>
             <span class="user-account">{{ row.account || row.id }}</span>
           </div>
@@ -74,10 +74,10 @@ const searchQuery = ref('')
 const statusFilter = ref('')
 
 const summary = computed(() => [
-  { label: '用户总数', value: users.value.length, color: '#0A6E5D' },
-  { label: '正常用户', value: users.value.filter(u => u.status === 'active').length, color: '#10B981' },
-  { label: '已禁用', value: users.value.filter(u => u.status === 'disabled').length, color: '#EF4444' },
-  { label: 'VIP用户', value: users.value.filter(u => u.memberLevel && u.memberLevel !== 'normal').length, color: '#8B5CF6' }
+  { label: '用户总数', value: users.value.length },
+  { label: '正常用户', value: users.value.filter(u => u.status === 'active').length },
+  { label: '已禁用', value: users.value.filter(u => u.status === 'disabled').length },
+  { label: '会员用户', value: users.value.filter(u => u.memberLevel && u.memberLevel !== 'normal').length }
 ])
 
 const columns = [
@@ -107,11 +107,6 @@ const filteredUsers = computed(() =>
   })
 )
 
-function getAvatarColor(name) {
-  const colors = ['#0A6E5D', '#3B82F6', '#E8A838', '#8B5CF6', '#EF4444', '#10B981']
-  return colors[((name || '').charCodeAt(0) || 0) % colors.length]
-}
-
 function genderLabel(g) {
   return { 0: '未知', 1: '男', 2: '女' }[g] || '未知'
 }
@@ -133,7 +128,6 @@ async function toggleStatus(row) {
   const action = row.status === 'active' ? '禁用' : '启用'
   if (!confirm(`确定${action}用户「${row.nickName || row.account || row.id}」？`)) return
   try {
-    // 与 App 登录态一致：active 可登录，disabled 禁止登录
     const newStatus = row.status === 'active' ? 'disabled' : 'active'
     await post(`/admin/users/${row.id}/status`, { status: newStatus })
     await loadUsers()
@@ -156,35 +150,34 @@ onMounted(loadUsers)
 </script>
 
 <style scoped>
-.page-container { display: flex; flex-direction: column; gap: 20px; }
-.summary-row { display: flex; gap: 14px; }
-.mini-stat { flex: 1; background: var(--bg-card); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 16px 20px; display: flex; flex-direction: column; gap: 2px; }
-.mini-stat-value { font-family: 'Outfit', sans-serif; font-size: 1.5rem; font-weight: 700; }
-.mini-stat-label { font-size: 0.82rem; color: var(--text-tertiary); }
-
 .user-cell { display: flex; align-items: center; gap: 10px; }
-.user-avatar { width: 34px; height: 34px; border-radius: 50%; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 0.88rem; flex-shrink: 0; }
-.user-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.user-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: var(--primary-dark);
+  background: var(--primary-ghost);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 0.88rem;
+  flex-shrink: 0;
+}
+.user-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .user-name { font-weight: 600; color: var(--text-primary); }
 .user-account { font-size: 0.75rem; color: var(--text-tertiary); }
 
-.level-badge { display: inline-block; padding: 3px 10px; border-radius: var(--radius-full); font-size: 0.78rem; font-weight: 500; background: rgba(59,130,246,0.1); color: #2563EB; }
-.level-badge.gold { background: rgba(232,168,56,0.1); color: #D97706; }
-.level-badge.diamond { background: rgba(139,92,246,0.1); color: #7C3AED; }
-.level-badge.silver { background: rgba(156,163,175,0.1); color: #6B7280; }
-
-.status-badge { display: inline-block; padding: 3px 10px; border-radius: var(--radius-full); font-size: 0.78rem; font-weight: 500; }
-.status-badge.active { background: rgba(16,185,129,0.1); color: #059669; }
-.status-badge.inactive { background: rgba(239,68,68,0.1); color: #DC2626; }
-
-.action-btns { display: flex; gap: 6px; }
-.icon-btn { width: 30px; height: 30px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); display: flex; align-items: center; justify-content: center; transition: all var(--duration-fast); }
-.icon-btn:hover { background: var(--bg-root); color: var(--primary); }
-.icon-btn.danger:hover { background: rgba(239,68,68,0.08); color: var(--danger); }
-.icon-btn svg { width: 16px; height: 16px; }
-
-.filter-input { padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.85rem; outline: none; background: var(--bg-card); min-width: 200px; transition: border-color var(--duration-fast); }
-.filter-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ghost); }
-.filter-select { padding: 8px 30px 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.85rem; outline: none; background: var(--bg-card); appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%239CA3AF'%3E%3Cpath fill-rule='evenodd' d='M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 16px; cursor: pointer; }
-.filter-select:focus { border-color: var(--primary); }
+.level-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  background: var(--primary-ghost);
+  color: var(--primary-dark);
+}
+.level-badge.gold { background: var(--accent-amber-soft); color: #B36F14; }
+.level-badge.diamond { background: rgba(27, 95, 168, 0.12); color: #1B5FA8; }
+.level-badge.silver { background: var(--bg-muted); color: #6B7280; }
 </style>

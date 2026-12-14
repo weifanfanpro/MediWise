@@ -112,8 +112,15 @@ fun MainScreen(
     var chatSettledOpen by rememberSaveable { mutableStateOf(false) }
     var revealOrigin by remember { mutableStateOf(Offset.Zero) }
     var chatTabCenter by remember { mutableStateOf(Offset.Zero) }
+    // 首页落稳后再预热咨询页，点击时不再首次拼装整页
+    var chatPrewarm by remember { mutableStateOf(false) }
 
     val container = MediWiseApplication.instance.container
+
+    LaunchedEffect(Unit) {
+        delay(700)
+        chatPrewarm = true
+    }
 
     val homeViewModel: HomeViewModel = viewModel(
         key = "home",
@@ -143,7 +150,7 @@ fun MainScreen(
     val chatViewModel: ChatViewModel = viewModel(
         key = "chat",
         factory = viewModelFactory {
-            initializer { ChatViewModel(container.apiService) }
+            initializer { ChatViewModel(container.apiService, container.chatPinStore, container.chatStreamClient) }
         }
     )
 
@@ -286,6 +293,7 @@ fun MainScreen(
         CircularRevealHost(
             visible = chatOpen,
             origin = revealOrigin,
+            prewarm = chatPrewarm,
             onSettled = { fullyShown ->
                 chatSettledOpen = fullyShown
             }

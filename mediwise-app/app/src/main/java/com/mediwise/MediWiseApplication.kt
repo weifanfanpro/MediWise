@@ -1,10 +1,12 @@
 package com.mediwise
 
 import android.app.Application
+import com.mediwise.data.local.ChatPinStore
 import com.mediwise.data.local.TokenStore
 import com.mediwise.data.local.ViewScopeStore
 import com.mediwise.data.remote.ApiClient
 import com.mediwise.data.remote.ApiService
+import com.mediwise.data.remote.ChatStreamClient
 import com.mediwise.data.repository.AddressRepository
 import com.mediwise.data.repository.AuthRepository
 import com.mediwise.data.repository.FamilyRepository
@@ -31,6 +33,9 @@ class AppContainer(application: Application) {
 
     val tokenStore: TokenStore = TokenStore(application)
 
+    /** 咨询会话本地置顶。 */
+    val chatPinStore: ChatPinStore = ChatPinStore(application)
+
     /** 家庭代看视角（我自己 / 某位家人）。需先于各 Repository 声明。 */
     val viewScopeStore: ViewScopeStore by lazy { ViewScopeStore(application) }
 
@@ -38,6 +43,9 @@ class AppContainer(application: Application) {
 
     /** 供轻量页面直接调用接口（无需独立仓库的只读查询）。 */
     val apiService: ApiService get() = api
+
+    /** AI 对话 SSE 流式客户端。 */
+    val chatStreamClient: ChatStreamClient by lazy { ChatStreamClient(tokenStore) }
 
     val authRepository: AuthRepository by lazy { AuthRepository(api, tokenStore) }
 

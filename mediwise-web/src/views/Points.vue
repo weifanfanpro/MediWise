@@ -1,24 +1,44 @@
 <template>
-  <div class="page-container">
-    <div class="adjust-card">
-      <h3>积分调整</h3>
-      <p class="card-desc">按 App 用户 ID 手动增减积分（与积分商城同一钱包）</p>
+  <div class="page-shell">
+    <div class="panel adjust-card">
+      <header class="adjust-head">
+        <h2>积分调整</h2>
+        <p>按 App 用户 ID 手动增减积分（与积分商城同一钱包）</p>
+      </header>
       <form class="adjust-form" @submit.prevent="submitAdjust">
         <div class="form-group">
-          <label>用户 ID</label>
-          <input v-model="form.userId" type="text" placeholder="如 app_zhangsan（用户管理里可复制）" class="form-input" />
+          <label for="points-uid">用户 ID</label>
+          <input
+            id="points-uid"
+            v-model="form.userId"
+            type="text"
+            placeholder="如 app_zhangsan（用户管理里可复制）"
+            class="form-input"
+          />
         </div>
         <div class="form-group">
-          <label>积分值</label>
-          <input v-model.number="form.points" type="number" placeholder="正数增加，负数扣除" class="form-input" />
+          <label for="points-val">积分值</label>
+          <input
+            id="points-val"
+            v-model.number="form.points"
+            type="number"
+            placeholder="正数增加，负数扣除"
+            class="form-input"
+          />
           <span class="form-hint">正数为增加积分，负数为扣除积分</span>
         </div>
         <div class="form-group">
-          <label>调整原因</label>
-          <input v-model="form.reason" type="text" placeholder="请输入调整原因" class="form-input" />
+          <label for="points-reason">调整原因</label>
+          <input
+            id="points-reason"
+            v-model="form.reason"
+            type="text"
+            placeholder="请输入调整原因"
+            class="form-input"
+          />
         </div>
         <button type="submit" class="btn btn-primary" :disabled="loading">
-          {{ loading ? '提交中...' : '提交调整' }}
+          {{ loading ? '提交中…' : '提交调整' }}
         </button>
       </form>
       <p v-if="message" class="msg" :class="messageType">{{ message }}</p>
@@ -75,31 +95,45 @@ async function submitAdjust() {
 </script>
 
 <style scoped>
-.page-container { display: flex; flex-direction: column; gap: 20px; }
-
 .adjust-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-lg);
-  padding: 32px;
-  max-width: 560px;
+  padding: 28px 30px;
+  max-width: 520px;
 }
-.adjust-card h3 { font-size: 1.2rem; font-weight: 600; margin-bottom: 4px; }
-.card-desc { font-size: 0.85rem; color: var(--text-tertiary); margin-bottom: 24px; }
+.adjust-head {
+  margin-bottom: 22px;
+}
+.adjust-head h2 {
+  margin: 0 0 4px;
+  font-size: 1.1rem;
+}
+.adjust-head p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-tertiary);
+}
 
-.adjust-form { display: flex; flex-direction: column; gap: 18px; }
-.form-group { display: flex; flex-direction: column; gap: 6px; }
-.form-group label { font-size: 0.85rem; font-weight: 600; color: var(--text-secondary); }
-.form-input { padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.9rem; outline: none; background: var(--bg-card); transition: border-color var(--duration-fast); }
-.form-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ghost); }
-.form-hint { font-size: 0.78rem; color: var(--text-tertiary); }
+.adjust-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.adjust-form .form-input {
+  padding: 10px 14px;
+  font-size: 0.9rem;
+}
 
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 20px; border-radius: var(--radius-sm); font-size: 0.9rem; font-weight: 500; border: none; transition: all var(--duration-fast); cursor: pointer; }
-.btn-primary { background: var(--primary); color: #fff; }
-.btn-primary:hover { background: var(--primary-dark); }
-.btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
-
-.msg { margin-top: 12px; padding: 10px 14px; border-radius: var(--radius-sm); font-size: 0.85rem; }
-.msg.success { background: rgba(16,185,129,0.1); color: #059669; }
-.msg.error { background: rgba(239,68,68,0.1); color: #DC2626; }
+.msg {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+}
+.msg.success {
+  background: var(--accent-soft);
+  color: #0F7A6E;
+}
+.msg.error {
+  background: rgba(224, 69, 69, 0.1);
+  color: #C03535;
+}
 </style>

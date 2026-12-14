@@ -1,31 +1,38 @@
 <template>
-  <div class="dashboard">
-    <div class="stats-grid stagger-in">
-      <div v-for="(stat, i) in stats" :key="stat.label" class="stat-card" :style="{ '--accent': stat.color }">
-        <div class="stat-icon-wrap" :style="{ background: stat.color + '12' }">
-          <svg v-if="stat.icon === 'users'" viewBox="0 0 24 24" fill="none" :stroke="stat.color" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-          <svg v-if="stat.icon === 'orders'" viewBox="0 0 24 24" fill="none" :stroke="stat.color" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
-          <svg v-if="stat.icon === 'products'" viewBox="0 0 24 24" fill="none" :stroke="stat.color" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-          <svg v-if="stat.icon === 'feedback'" viewBox="0 0 24 24" fill="none" :stroke="stat.color" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        </div>
-        <div class="stat-content">
-          <span class="stat-label">{{ stat.label }}</span>
-          <span class="stat-value">{{ animatedValues[i] ?? stat.value }}</span>
-        </div>
+  <div class="page-shell dashboard">
+    <section class="kpi-stage" style="perspective: 1200px">
+      <div class="kpi-deck">
+        <article
+          v-for="(stat, i) in stats"
+          :key="stat.label"
+          class="kpi-tile"
+          :style="{ '--i': i }"
+        >
+          <span class="kpi-label">{{ stat.label }}</span>
+          <span class="kpi-value">{{ animatedValues[i] ?? stat.value }}</span>
+        </article>
       </div>
-    </div>
+    </section>
 
-    <div class="quick-actions-card">
-      <h3>快捷操作</h3>
-      <div class="quick-actions-grid">
-        <button v-for="action in quickActions" :key="action.label" class="quick-action-btn" @click="$router.push(action.path)">
-          <div class="action-icon" :style="{ background: action.color + '15', color: action.color }">
-            <span v-html="action.icon"></span>
-          </div>
-          <span>{{ action.label }}</span>
+    <section class="panel quick-panel">
+      <header class="quick-head">
+        <h2>快捷入口</h2>
+        <p>常用管理操作</p>
+      </header>
+      <div class="quick-grid">
+        <button
+          v-for="action in quickActions"
+          :key="action.label"
+          type="button"
+          class="quick-item"
+          @click="$router.push(action.path)"
+        >
+          <span class="quick-icon" v-html="action.icon"></span>
+          <span class="quick-label">{{ action.label }}</span>
+          <span class="quick-arrow" aria-hidden="true">→</span>
         </button>
       </div>
-    </div>
+    </section>
   </div>
 </template>
 
@@ -37,17 +44,33 @@ const rawData = ref({ totalUsers: 0, totalOrders: 0, totalProducts: 0, totalFeed
 const animatedValues = reactive([0, 0, 0, 0])
 
 const stats = [
-  { label: '总用户数', key: 'totalUsers', icon: 'users', color: '#0A6E5D' },
-  { label: '总订单数', key: 'totalOrders', icon: 'orders', color: '#E8A838' },
-  { label: '总商品数', key: 'totalProducts', icon: 'products', color: '#3B82F6' },
-  { label: '总反馈数', key: 'totalFeedbacks', icon: 'feedback', color: '#8B5CF6' }
+  { label: '总用户数', key: 'totalUsers' },
+  { label: '总订单数', key: 'totalOrders' },
+  { label: '总商品数', key: 'totalProducts' },
+  { label: '总反馈数', key: 'totalFeedbacks' }
 ]
 
 const quickActions = [
-  { label: '药品库管理', path: '/drugs', color: '#0A6E5D', icon: '<svg viewBox="0 0 20 20" fill="currentColor" width="20" height="20"><path fill-rule="evenodd" d="M7 2a1 1 0 00-.707 1.707L7 4.414v3.758a1 1 0 01-.293.707l-4 4C.817 14.769 2.156 18 4.828 18h10.344c2.672 0 4.011-3.231 2.122-5.121l-4-4A1 1 0 0113 8.172V4.414l.707-.707A1 1 0 0013 2H7z" clip-rule="evenodd"/></svg>' },
-  { label: '依尼知识库', path: '/agent-knowledge', color: '#3B82F6', icon: '<svg viewBox="0 0 20 20" fill="currentColor" width="20" height="20"><path d="M10 2a6 6 0 00-6 6v1.5A2.5 2.5 0 002.5 12v1A2.5 2.5 0 005 15.5h.5V17a1 1 0 001 1h7a1 1 0 001-1v-1.5H15a2.5 2.5 0 002.5-2.5v-1A2.5 2.5 0 0015 9.5V8a6 6 0 00-5-5.916V2z"/></svg>' },
-  { label: '用户管理', path: '/users', color: '#E8A838', icon: '<svg viewBox="0 0 20 20" fill="currentColor" width="20" height="20"><path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zM17 6a3 3 0 11-6 0 3 3 0 016 0zM12.93 17c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z"/></svg>' },
-  { label: '用户反馈', path: '/feedback', color: '#8B5CF6', icon: '<svg viewBox="0 0 20 20" fill="currentColor" width="20" height="20"><path fill-rule="evenodd" d="M18 10c0 3.866-3.582 7-8 7a8.841 8.841 0 01-4.083-.98L2 17l1.338-3.123C2.493 12.767 2 11.434 2 10c0-3.866 3.582-7 8-7s8 3.134 8 7z" clip-rule="evenodd"/></svg>' }
+  {
+    label: '药品库管理',
+    path: '/drugs',
+    icon: '<svg viewBox="0 0 20 20" fill="currentColor" width="18" height="18"><path fill-rule="evenodd" d="M7 2a1 1 0 00-.707 1.707L7 4.414v3.758a1 1 0 01-.293.707l-4 4C.817 14.769 2.156 18 4.828 18h10.344c2.672 0 4.011-3.231 2.122-5.121l-4-4A1 1 0 0113 8.172V4.414l.707-.707A1 1 0 0013 2H7z" clip-rule="evenodd"/></svg>'
+  },
+  {
+    label: '依尼知识库',
+    path: '/agent-knowledge',
+    icon: '<svg viewBox="0 0 20 20" fill="currentColor" width="18" height="18"><path d="M10 2a6 6 0 00-6 6v1.5A2.5 2.5 0 002.5 12v1A2.5 2.5 0 005 15.5h.5V17a1 1 0 001 1h7a1 1 0 001-1v-1.5H15a2.5 2.5 0 002.5-2.5v-1A2.5 2.5 0 0015 9.5V8a6 6 0 00-5-5.916V2z"/></svg>'
+  },
+  {
+    label: '用户管理',
+    path: '/users',
+    icon: '<svg viewBox="0 0 20 20" fill="currentColor" width="18" height="18"><path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zM17 6a3 3 0 11-6 0 3 3 0 016 0zM12.93 17c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z"/></svg>'
+  },
+  {
+    label: '用户反馈',
+    path: '/feedback',
+    icon: '<svg viewBox="0 0 20 20" fill="currentColor" width="18" height="18"><path fill-rule="evenodd" d="M18 10c0 3.866-3.582 7-8 7a8.841 8.841 0 01-4.083-.98L2 17l1.338-3.123C2.493 12.767 2 11.434 2 10c0-3.866 3.582-7 8-7s8 3.134 8 7z" clip-rule="evenodd"/></svg>'
+  }
 ]
 
 onMounted(async () => {
@@ -56,7 +79,7 @@ onMounted(async () => {
     rawData.value = data
     stats.forEach((stat, i) => {
       const target = data[stat.key] || 0
-      const duration = 1000
+      const duration = 900
       const start = performance.now()
       function animate(now) {
         const elapsed = now - start
@@ -75,82 +98,151 @@ onMounted(async () => {
 
 <style scoped>
 .dashboard {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
+  gap: 22px;
 }
-.stats-grid {
+
+.kpi-stage {
+  transform-style: preserve-3d;
+}
+
+.kpi-deck {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 18px;
+  gap: 14px;
+  transform: rotateX(2deg);
+  transform-style: preserve-3d;
 }
-.stat-card {
-  background: var(--bg-card);
-  border-radius: var(--radius-lg);
+
+.kpi-tile {
+  position: relative;
+  background: linear-gradient(165deg, #FFFFFF 0%, #F3F8FD 100%);
   border: 1px solid var(--border-light);
-  padding: 22px;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  transition: all var(--duration-normal) var(--ease-out);
+  border-radius: var(--radius-lg);
+  padding: 22px 20px 20px;
+  box-shadow: var(--shadow-md), 0 1px 0 rgba(255,255,255,0.9) inset;
+  transform: translateZ(calc(8px + var(--i) * 2px));
+  transition: transform var(--duration-normal) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out);
+  overflow: hidden;
 }
-.stat-card:hover {
-  box-shadow: var(--shadow-md);
+.kpi-tile::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: linear-gradient(180deg, var(--primary-light), var(--primary-dark));
+}
+.kpi-tile:nth-child(2)::before {
+  background: linear-gradient(180deg, #4BC4B6, var(--accent));
+}
+.kpi-tile:nth-child(3)::before {
+  background: linear-gradient(180deg, #E8B35A, var(--accent-amber));
+}
+.kpi-tile:nth-child(4)::before {
+  background: linear-gradient(180deg, #7BB8E8, var(--primary));
+}
+.kpi-tile:hover {
+  transform: translateY(-3px) translateZ(18px);
+  box-shadow: var(--shadow-float);
+}
+.kpi-label {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--text-tertiary);
+  font-weight: 500;
+  margin-bottom: 8px;
+  padding-left: 6px;
+}
+.kpi-value {
+  display: block;
+  font-family: 'Outfit', sans-serif;
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.03em;
+  line-height: 1;
+  padding-left: 6px;
+}
+
+.quick-panel {
+  padding: 20px 22px 22px;
+}
+.quick-head {
+  margin-bottom: 14px;
+}
+.quick-head h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.quick-head p {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-tertiary);
+}
+
+.quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.quick-item {
+  display: grid;
+  grid-template-columns: 36px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: var(--text-primary);
+  transition:
+    border-color var(--duration-fast),
+    box-shadow var(--duration-fast),
+    transform var(--duration-fast);
+}
+.quick-item:hover {
+  border-color: var(--primary-light);
+  box-shadow: var(--shadow-sm);
   transform: translateY(-2px);
 }
-.stat-icon-wrap {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-md);
+.quick-item:active {
+  transform: translateY(0);
+}
+
+.quick-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--primary-ghost);
+  color: var(--primary-dark);
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
 }
-.stat-icon-wrap svg { width: 24px; height: 24px; }
-.stat-content { flex: 1; }
-.stat-label { display: block; font-size: 0.82rem; color: var(--text-tertiary); margin-bottom: 4px; }
-.stat-value { display: block; font-family: 'Outfit', sans-serif; font-size: 1.8rem; font-weight: 700; color: var(--text-primary); }
-
-.quick-actions-card {
-  background: var(--bg-card);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-light);
-  padding: 24px;
+.quick-icon :deep(svg) { width: 18px; height: 18px; }
+.quick-label { font-size: 0.9rem; font-weight: 500; }
+.quick-arrow {
+  color: var(--text-tertiary);
+  font-size: 0.95rem;
+  transition: color var(--duration-fast), transform var(--duration-fast);
 }
-.quick-actions-card h3 { font-size: 1rem; font-weight: 600; margin-bottom: 16px; }
-.quick-actions-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-.quick-action-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 16px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-  background: var(--bg-card);
-  font-size: 0.9rem;
-  font-weight: 500;
-  color: var(--text-primary);
-  transition: all var(--duration-fast) var(--ease-out);
-  cursor: pointer;
-}
-.quick-action-btn:hover {
-  border-color: var(--primary);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
-}
-.action-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
+.quick-item:hover .quick-arrow {
+  color: var(--primary);
+  transform: translateX(3px);
 }
 
-@media (max-width: 1200px) {
-  .stats-grid { grid-template-columns: repeat(2, 1fr); }
-  .quick-actions-grid { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 1100px) {
+  .kpi-deck { grid-template-columns: repeat(2, 1fr); transform: none; }
+  .kpi-tile { transform: none; }
+  .kpi-tile:hover { transform: translateY(-2px); }
+}
+@media (max-width: 640px) {
+  .kpi-deck, .quick-grid { grid-template-columns: 1fr; }
 }
 </style>

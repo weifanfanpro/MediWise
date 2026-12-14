@@ -49,22 +49,31 @@ data class CreatePendingRequest(
 /** 药品库条目，对应后端 MedicineLibrary。 */
 data class MedicineLibraryItem(
     @SerializedName("id") val id: Long,
-    @SerializedName("name") val name: String = "",
+    @SerializedName("tradeName") val tradeName: String = "",
+    @SerializedName("genericName") val genericName: String? = null,
+    @SerializedName("approvalNumber") val approvalNumber: String? = null,
+    @SerializedName("manufacturer") val manufacturer: String? = null,
     @SerializedName("indication") val indication: String? = null,
     @SerializedName("dosageSummary") val dosageSummary: String? = null,
-    @SerializedName("ruleHint") val ruleHint: String? = null,
-    @SerializedName("usageMethod") val usageMethod: String? = null,
-    @SerializedName("mealTiming") val mealTiming: String? = null,
     @SerializedName("dailyFrequency") val dailyFrequency: Int? = null,
+    @SerializedName("doseText") val doseText: String? = null,
+    @SerializedName("totalAmountText") val totalAmountText: String? = null,
+    @SerializedName("usageMethod") val usageMethod: String? = null,
+    @SerializedName("isQuantifiable") val isQuantifiable: Boolean? = null,
+    @SerializedName("mealTiming") val mealTiming: String? = null,
+    @SerializedName("suggestedSlots") val suggestedSlots: String? = null,
     @SerializedName("warnings") val warnings: String? = null,
     @SerializedName("contraindications") val contraindications: String? = null,
-    @SerializedName("manufacturer") val manufacturer: String? = null,
-    @SerializedName("approvalNumber") val approvalNumber: String? = null,
     @SerializedName("category") val category: String? = null,
-    @SerializedName("price") val price: Double? = null,
-    @SerializedName("stock") val stock: Int? = null,
+    @SerializedName("isNationalDrug") val isNationalDrug: Boolean? = null,
     @SerializedName("status") val status: String? = null
-)
+) {
+    /** 列表/详情展示名：优先商品名，其次通用名。 */
+    val displayName: String
+        get() = tradeName.takeIf { it.isNotBlank() }
+            ?: genericName?.takeIf { it.isNotBlank() }
+            ?: "未命名药品"
+}
 
 /** MyBatis-Plus 分页结构。 */
 data class PageResult<T>(

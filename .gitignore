@@ -41,6 +41,8 @@ temp/
 *.keystore
 credentials.json
 secrets/
+# 项目 MCP 真实连接（含库密码）；提交 mcp.json + mcp.env.example 即可
+.cursor/mcp.env
 
 # ---------- Java / Maven（mediwise-back） ----------
 mediwise-back/target/

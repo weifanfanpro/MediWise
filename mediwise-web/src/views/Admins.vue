@@ -1,15 +1,15 @@
 <template>
-  <div class="page-container">
-    <div class="summary-row stagger-in">
-      <div class="mini-stat" v-for="s in summary" :key="s.label">
-        <span class="mini-stat-value" :style="{ color: s.color }">{{ s.value }}</span>
-        <span class="mini-stat-label">{{ s.label }}</span>
+  <div class="page-shell">
+    <div class="metric-strip">
+      <div class="metric-item" v-for="s in summary" :key="s.label">
+        <span class="metric-value">{{ s.value }}</span>
+        <span class="metric-label">{{ s.label }}</span>
       </div>
     </div>
 
     <DataTable
-      title="管理员管理"
-      subtitle="管理系统管理员账号"
+      title="管理员列表"
+      subtitle="系统管理员账号与角色"
       :columns="columns"
       :data="admins"
       :show-pagination="false"
@@ -23,7 +23,7 @@
 
       <template #cell-username="{ row }">
         <div class="admin-cell">
-          <div class="admin-avatar" :style="{ background: getAvatarColor(row.username) }">{{ (row.username || '?')[0] }}</div>
+          <div class="admin-avatar">{{ (row.username || '?')[0] }}</div>
           <span class="admin-name">{{ row.username }}</span>
         </div>
       </template>
@@ -105,10 +105,10 @@ const showModal = ref(false)
 const form = ref({ username: '', password: '', role: 'ROLE_OPERATOR' })
 
 const summary = computed(() => [
-  { label: '管理员总数', value: admins.value.length, color: '#0A6E5D' },
-  { label: '正常状态', value: admins.value.filter(a => a.status === 'enabled').length, color: '#10B981' },
-  { label: '已禁用', value: admins.value.filter(a => a.status === 'disabled').length, color: '#EF4444' },
-  { label: '角色类型', value: new Set(admins.value.map(a => a.role)).size, color: '#3B82F6' }
+  { label: '管理员总数', value: admins.value.length },
+  { label: '正常状态', value: admins.value.filter(a => a.status === 'enabled').length },
+  { label: '已禁用', value: admins.value.filter(a => a.status === 'disabled').length },
+  { label: '角色类型', value: new Set(admins.value.map(a => a.role)).size }
 ])
 
 const columns = [
@@ -119,10 +119,6 @@ const columns = [
   { key: 'actions', label: '操作', width: '80px' }
 ]
 
-function getAvatarColor(name) {
-  const colors = ['#0A6E5D', '#3B82F6', '#E8A838', '#8B5CF6', '#EF4444']
-  return colors[(name || '').charCodeAt(0) % colors.length]
-}
 function roleClass(r) {
   const map = { ROLE_SUPER_ADMIN: 'super', ROLE_OPERATOR: 'ops', ROLE_CS: 'cs', ROLE_TECH: 'tech', ROLE_FINANCE: 'fin' }
   return map[r] || ''
@@ -185,59 +181,32 @@ onMounted(loadAdmins)
 </script>
 
 <style scoped>
-.page-container { display: flex; flex-direction: column; gap: 20px; }
-.summary-row { display: flex; gap: 14px; }
-.mini-stat { flex: 1; background: var(--bg-card); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 16px 20px; display: flex; flex-direction: column; gap: 2px; }
-.mini-stat-value { font-family: 'Outfit', sans-serif; font-size: 1.5rem; font-weight: 700; }
-.mini-stat-label { font-size: 0.82rem; color: var(--text-tertiary); }
-
 .admin-cell { display: flex; align-items: center; gap: 12px; }
-.admin-avatar { width: 38px; height: 38px; border-radius: 50%; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 0.95rem; flex-shrink: 0; }
+.admin-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  color: var(--primary-dark);
+  background: var(--primary-ghost);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 0.9rem;
+  flex-shrink: 0;
+}
 .admin-name { font-weight: 600; color: var(--text-primary); }
 
-.role-badge { display: inline-block; padding: 3px 10px; border-radius: var(--radius-full); font-size: 0.78rem; font-weight: 500; }
-.role-badge.super { background: rgba(139,92,246,0.1); color: #7C3AED; }
-.role-badge.ops { background: rgba(59,130,246,0.1); color: #2563EB; }
-.role-badge.cs { background: rgba(16,185,129,0.1); color: #059669; }
-.role-badge.tech { background: rgba(245,158,11,0.1); color: #D97706; }
-.role-badge.fin { background: rgba(239,68,68,0.1); color: #DC2626; }
-
-.status-badge { display: inline-block; padding: 3px 10px; border-radius: var(--radius-full); font-size: 0.78rem; font-weight: 500; }
-.status-badge.active { background: rgba(16,185,129,0.1); color: #059669; }
-.status-badge.inactive { background: rgba(239,68,68,0.1); color: #DC2626; }
-
-.action-btns { display: flex; gap: 6px; }
-.icon-btn { width: 30px; height: 30px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); display: flex; align-items: center; justify-content: center; transition: all var(--duration-fast); }
-.icon-btn:hover { background: var(--bg-root); color: var(--primary); }
-.icon-btn.danger:hover { background: rgba(239,68,68,0.08); color: var(--danger); }
-.icon-btn svg { width: 16px; height: 16px; }
-
-.btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: var(--radius-sm); font-size: 0.85rem; font-weight: 500; border: none; transition: all var(--duration-fast); cursor: pointer; }
-.btn-primary { background: var(--primary); color: #fff; }
-.btn-primary:hover { background: var(--primary-dark); box-shadow: 0 4px 12px rgba(10,110,93,0.25); }
-.btn-ghost { background: transparent; color: var(--text-secondary); }
-.btn-ghost:hover { background: var(--bg-root); }
-
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.form-group { display: flex; flex-direction: column; gap: 6px; }
-.form-group.full { grid-column: 1 / -1; }
-.form-group label { font-size: 0.82rem; font-weight: 600; color: var(--text-secondary); }
-.form-input { padding: 9px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.88rem; outline: none; background: var(--bg-card); transition: border-color var(--duration-fast); }
-.form-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ghost); }
-
-.modal-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.4); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; }
-.modal { background: var(--bg-card); border-radius: var(--radius-xl); width: 480px; max-height: 85vh; overflow: auto; box-shadow: var(--shadow-xl); }
-.modal-header { display: flex; align-items: center; justify-content: space-between; padding: 20px 24px; border-bottom: 1px solid var(--border-light); }
-.modal-header h3 { font-size: 1.1rem; font-weight: 600; }
-.modal-close { width: 32px; height: 32px; border: none; background: var(--bg-root); border-radius: 8px; font-size: 1.2rem; color: var(--text-tertiary); display: flex; align-items: center; justify-content: center; }
-.modal-close:hover { background: var(--danger); color: #fff; }
-.modal-body { padding: 24px; }
-.modal-footer { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 24px; border-top: 1px solid var(--border-light); }
-
-.modal-enter-active { transition: all 0.25s var(--ease-spring); }
-.modal-leave-active { transition: all 0.2s var(--ease-out); }
-.modal-enter-from { opacity: 0; }
-.modal-leave-to { opacity: 0; }
-.modal-enter-from .modal { transform: scale(0.92) translateY(16px); }
-.modal-leave-to .modal { transform: scale(0.96); }
+.role-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+.role-badge.super { background: rgba(27, 95, 168, 0.14); color: #1B5FA8; }
+.role-badge.ops { background: var(--primary-ghost); color: var(--primary-dark); }
+.role-badge.cs { background: var(--accent-soft); color: #0F7A6E; }
+.role-badge.tech { background: var(--accent-amber-soft); color: #B36F14; }
+.role-badge.fin { background: rgba(224, 69, 69, 0.1); color: #C03535; }
 </style>

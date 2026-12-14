@@ -1,0 +1,10 @@
+﻿./gradlew : Exception in thread "main" java.lang.RuntimeException: Timeout of 120000 reached waiting for exclusive acce
+ss to file: C:\Users\73037\AppData\Local\Temp\cursor-sandbox-cache\2d0dcebdc36537e4126d78a59fb18bf1\gradle\wrapper\dist
+s\gradle-9.6.0-bin\42k10rwplmzkhuboz9kdazi7s\gradle-9.6.0-bin.zip
+所在位置 行:1 字符: 48
++ ... op\ZYZL\mediwise-app"; ./gradlew :app:compileDebugKotlin 2>&1 | Out-F ...
++                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Exception in th...e-9.6.0-bin.zip:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+	at org.gradle.wrapper.GradleWrapperMain.main(SourceFile:71)

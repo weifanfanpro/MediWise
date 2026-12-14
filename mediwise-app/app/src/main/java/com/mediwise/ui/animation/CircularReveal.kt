@@ -33,34 +33,43 @@ import kotlin.math.hypot
 import kotlin.math.max
 
 /**
- * 从 [origin] 圆心做圆形揭示（深浅主题切换同款水波扩散）。
+ * 从 [origin] 圆心做圆形水波揭示（水波略快于内容 + 轻微缩放入场）。
  *
- * @param visible   目标显隐；true 扩散铺满，false 向圆心收起
- * @param origin    扩散圆心（与本层同坐标系）
- * @param onSettled 动画落稳：true=完全展开，false=完全收起
+ * 卡顿治理：
+ * - [prewarm] 后在**同一内容槽**屏外预组合，点击只改裁剪/透明度，不销毁重建；
+ * - 打开过后内容常驻，收起同样只做圆形动画。
  */
 @Composable
 fun CircularRevealHost(
     visible: Boolean,
     origin: Offset,
     modifier: Modifier = Modifier,
+    /** 首页空闲后置 true，提前组合内容，消除点击首帧卡顿 */
+    prewarm: Boolean = false,
     onSettled: (fullyShown: Boolean) -> Unit = {},
     content: @Composable () -> Unit
 ) {
     val progress = remember { Animatable(0f) }
+    var primed by remember { mutableStateOf(false) }
+    var contentAlive by remember { mutableStateOf(false) }
     val density = LocalDensity.current
     val rippleWidthPx = with(density) { 56.dp.toPx() }
-    var primed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(prewarm) {
+        if (prewarm) contentAlive = true
+    }
 
     LaunchedEffect(visible) {
-        // 进程恢复时若已是展开态，直接对齐，避免再播一次扩散
         if (!primed) {
             progress.snapTo(if (visible) 1f else 0f)
+            if (visible) contentAlive = true
             primed = true
             onSettled(visible)
             return@LaunchedEffect
         }
+
         val target = if (visible) 1f else 0f
+        if (visible) contentAlive = true
         if (progress.value == target) {
             onSettled(visible)
             return@LaunchedEffect
@@ -75,31 +84,40 @@ fun CircularRevealHost(
         onSettled(visible)
     }
 
-    val p = progress.value
-    if (p <= 0.001f && !visible) return
+    if (!contentAlive) return
 
-    // 水波略快于内容，更像液体推开
+    val p = progress.value
+    val showing = p > 0.001f || visible
     val waterP = (p * 1.08f).coerceAtMost(1f)
     val contentP = ((p - 0.04f) / 0.96f).coerceIn(0f, 1f)
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (contentP > 0.001f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val s = 0.94f + 0.06f * contentP
-                        scaleX = s
-                        scaleY = s
-                        alpha = (0.55f + 0.45f * contentP).coerceIn(0f, 1f)
+        // 单一内容槽：预热 / 展开 / 收起都复用同一棵组合树
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (!showing) {
+                        Modifier.graphicsLayer {
+                            alpha = 0f
+                            translationX = -10_000f
+                        }
+                    } else {
+                        Modifier
+                            .graphicsLayer {
+                                val s = 0.94f + 0.06f * contentP
+                                scaleX = s
+                                scaleY = s
+                                alpha = (0.55f + 0.45f * contentP).coerceIn(0f, 1f)
+                            }
+                            .clip(CircularRevealShape(origin, contentP.coerceAtLeast(0.001f)))
                     }
-                    .clip(CircularRevealShape(origin, contentP))
-            ) {
-                content()
-            }
+                )
+        ) {
+            content()
         }
 
-        if (waterP in 0.02f..0.98f) {
+        if (showing && waterP in 0.02f..0.98f) {
             Canvas(Modifier.fillMaxSize()) {
                 val maxRadius = maxDistanceToCorners(origin, size).coerceAtLeast(1f)
                 val r = maxRadius * waterP

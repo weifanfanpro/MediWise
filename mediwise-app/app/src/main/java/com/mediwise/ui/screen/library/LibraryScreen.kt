@@ -267,7 +267,7 @@ private fun LibraryCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onOpen)
-                .semantics { contentDescription = "查看 ${item.name} 详情" },
+                .semantics { contentDescription = "查看 ${item.displayName} 详情" },
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -278,7 +278,7 @@ private fun LibraryCard(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = item.name.take(1),
+                    text = item.displayName.take(1),
                     style = MaterialTheme.typography.titleSmall,
                     color = Color.White,
                     fontWeight = FontWeight.Bold
@@ -288,7 +288,7 @@ private fun LibraryCard(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = item.name,
+                        text = item.displayName,
                         style = MaterialTheme.typography.titleSmall,
                         color = TextPrimary,
                         fontWeight = FontWeight.SemiBold,
@@ -302,9 +302,9 @@ private fun LibraryCard(
                     }
                 }
                 Spacer(Modifier.height(2.dp))
-                val summary = item.indication?.takeIf { it.isNotBlank() }
-                    ?: item.dosageSummary?.takeIf { it.isNotBlank() }
-                    ?: item.ruleHint
+                val summary = item.genericName?.takeIf { it.isNotBlank() && it != item.tradeName }
+                    ?: item.indication?.takeIf { it.isNotBlank() }
+                    ?: item.dosageSummary
                 if (!summary.isNullOrBlank()) {
                     Text(
                         text = summary,

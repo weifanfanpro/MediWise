@@ -1,17 +1,18 @@
 <template>
-  <div class="data-table-wrapper">
-    <div class="table-header" v-if="title || $slots.actions">
-      <div class="table-title-area">
-        <h3 class="table-title" v-if="title">{{ title }}</h3>
-        <span class="table-subtitle" v-if="subtitle">{{ subtitle }}</span>
+  <div class="data-table-wrapper panel">
+    <div class="table-toolbar" v-if="title || subtitle || $slots.actions || $slots.filters">
+      <div class="toolbar-main" v-if="title || subtitle || $slots.actions">
+        <div class="table-title-area" v-if="title || subtitle">
+          <h3 class="table-title" v-if="title">{{ title }}</h3>
+          <span class="table-subtitle" v-if="subtitle">{{ subtitle }}</span>
+        </div>
+        <div class="table-actions">
+          <slot name="actions" />
+        </div>
       </div>
-      <div class="table-actions">
-        <slot name="actions" />
+      <div class="table-filters" v-if="$slots.filters">
+        <slot name="filters" />
       </div>
-    </div>
-
-    <div class="table-filters" v-if="$slots.filters">
-      <slot name="filters" />
     </div>
 
     <div class="table-scroll">
@@ -34,7 +35,10 @@
           <tr v-if="!data.length">
             <td :colspan="columns.length" class="empty-cell">
               <div class="empty-state">
-                <svg viewBox="0 0 48 48" fill="none" class="empty-icon"><circle cx="24" cy="24" r="20" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"/><path d="M18 24h12M24 18v12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                <svg viewBox="0 0 48 48" fill="none" class="empty-icon" aria-hidden="true">
+                  <circle cx="24" cy="24" r="20" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 4"/>
+                  <path d="M18 24h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
                 <p>暂无数据</p>
               </div>
             </td>
@@ -46,17 +50,18 @@
     <div class="table-footer" v-if="showPagination">
       <span class="pagination-info">共 {{ total || data.length }} 条记录</span>
       <div class="pagination">
-        <button class="page-btn" :disabled="currentPage <= 1" @click="$emit('page-change', currentPage - 1)">
+        <button type="button" class="page-btn" :disabled="currentPage <= 1" @click="$emit('page-change', currentPage - 1)">
           <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
         </button>
         <button
           v-for="p in displayedPages"
           :key="p"
+          type="button"
           class="page-btn"
           :class="{ active: p === currentPage }"
           @click="$emit('page-change', p)"
         >{{ p }}</button>
-        <button class="page-btn" :disabled="currentPage >= totalPages" @click="$emit('page-change', currentPage + 1)">
+        <button type="button" class="page-btn" :disabled="currentPage >= totalPages" @click="$emit('page-change', currentPage + 1)">
           <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd"/></svg>
         </button>
       </div>
@@ -80,7 +85,7 @@ const props = defineProps({
 
 defineEmits(['page-change'])
 
-const totalPages = computed(() => Math.ceil((props.total || props.data.length) / props.pageSize))
+const totalPages = computed(() => Math.ceil((props.total || props.data.length) / props.pageSize) || 1)
 const displayedPages = computed(() => {
   const pages = []
   const start = Math.max(1, props.currentPage - 2)
@@ -97,28 +102,37 @@ function getCellClass(col, value) {
 
 <style scoped>
 .data-table-wrapper {
-  background: var(--bg-card);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-light);
   overflow: hidden;
 }
 
-.table-header {
+.table-toolbar {
+  border-bottom: 1px solid var(--border-light);
+}
+.toolbar-main {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 20px 24px;
-  border-bottom: 1px solid var(--border-light);
+  gap: 16px;
+  padding: 16px 20px 12px;
 }
-.table-title { font-size: 1rem; font-weight: 600; }
-.table-subtitle { font-size: 0.8rem; color: var(--text-tertiary); margin-top: 2px; }
-.table-actions { display: flex; gap: 8px; }
+.table-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 0;
+}
+.table-subtitle {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+  font-weight: 400;
+}
+.table-actions { display: flex; gap: 8px; flex-shrink: 0; }
 
 .table-filters {
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--border-light);
+  padding: 0 20px 14px;
   display: flex;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
   align-items: center;
 }
@@ -130,21 +144,21 @@ function getCellClass(col, value) {
   border-collapse: collapse;
   font-size: 0.88rem;
 }
-.data-table thead { background: var(--bg-root); }
+.data-table thead { background: var(--bg-muted); }
 .data-table th {
-  padding: 12px 20px;
+  padding: 10px 18px;
   text-align: left;
   font-weight: 600;
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   color: var(--text-tertiary);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.03em;
   white-space: nowrap;
 }
 .data-table td {
-  padding: 14px 20px;
+  padding: 12px 18px;
   border-bottom: 1px solid var(--border-light);
   color: var(--text-secondary);
+  vertical-align: middle;
 }
 .table-row { transition: background var(--duration-fast); }
 .table-row:hover { background: var(--primary-ghost); }
@@ -153,50 +167,53 @@ function getCellClass(col, value) {
 .status-tag {
   display: inline-block;
   padding: 3px 10px;
-  border-radius: var(--radius-full);
+  border-radius: 6px;
   font-size: 0.78rem;
   font-weight: 500;
 }
-.status-tag.success { background: rgba(16,185,129,0.1); color: #059669; }
-.status-tag.warning { background: rgba(245,158,11,0.1); color: #D97706; }
-.status-tag.danger { background: rgba(239,68,68,0.1); color: #DC2626; }
-.status-tag.info { background: rgba(59,130,246,0.1); color: #2563EB; }
-.status-tag.default { background: var(--bg-root); color: var(--text-secondary); }
+.status-tag.success { background: var(--accent-soft); color: #0F7A6E; }
+.status-tag.warning { background: var(--accent-amber-soft); color: #B36F14; }
+.status-tag.danger { background: rgba(224, 69, 69, 0.1); color: #C03535; }
+.status-tag.info { background: var(--primary-ghost); color: var(--primary-dark); }
+.status-tag.default { background: var(--bg-muted); color: var(--text-secondary); }
 
 .empty-cell { padding: 48px 20px !important; }
 .empty-state {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   color: var(--text-tertiary);
 }
-.empty-icon { width: 48px; height: 48px; }
-.empty-state p { font-size: 0.9rem; }
+.empty-icon { width: 40px; height: 40px; opacity: 0.7; }
+.empty-state p { font-size: 0.88rem; }
 
 .table-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 24px;
+  padding: 12px 20px;
   border-top: 1px solid var(--border-light);
 }
-.pagination-info { font-size: 0.82rem; color: var(--text-tertiary); }
+.pagination-info { font-size: 0.8rem; color: var(--text-tertiary); }
 .pagination { display: flex; gap: 4px; }
 .page-btn {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border: 1px solid var(--border);
   background: var(--bg-card);
   border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   color: var(--text-secondary);
   transition: all var(--duration-fast);
 }
-.page-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+.page-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
 .page-btn.active {
   background: var(--primary);
   border-color: var(--primary);

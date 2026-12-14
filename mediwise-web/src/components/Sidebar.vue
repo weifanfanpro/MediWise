@@ -1,20 +1,26 @@
 <template>
   <aside class="sidebar" :class="{ collapsed: appStore.sidebarCollapsed }">
-    <!-- Logo -->
     <div class="sidebar-logo">
-      <div class="logo-icon">
+      <div class="logo-mark" aria-hidden="true">
         <svg viewBox="0 0 32 32" fill="none">
           <rect width="32" height="32" rx="8" fill="url(#logoGrad)"/>
-          <path d="M10 16h12M16 10v12" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
-          <defs><linearGradient id="logoGrad" x1="0" y1="0" x2="32" y2="32"><stop stop-color="#14A085"/><stop offset="1" stop-color="#0A6E5D"/></linearGradient></defs>
+          <path d="M10 16h12M16 10v12" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+          <defs>
+            <linearGradient id="logoGrad" x1="0" y1="0" x2="32" y2="32">
+              <stop stop-color="#5BA3E0"/>
+              <stop offset="1" stop-color="#1B5FA8"/>
+            </linearGradient>
+          </defs>
         </svg>
       </div>
       <transition name="fade">
-        <span v-if="!appStore.sidebarCollapsed" class="logo-text">智药助理</span>
+        <div v-if="!appStore.sidebarCollapsed" class="logo-copy">
+          <span class="logo-text">智药助理</span>
+          <span class="logo-sub">管理端</span>
+        </div>
       </transition>
     </div>
 
-    <!-- Navigation -->
     <nav class="sidebar-nav">
       <router-link
         v-for="item in navItems"
@@ -30,14 +36,13 @@
       </router-link>
     </nav>
 
-    <!-- Bottom -->
     <div class="sidebar-bottom">
-      <div class="nav-item" @click="appStore.toggleSidebar">
+      <button type="button" class="nav-item collapse-btn" @click="appStore.toggleSidebar">
         <div class="nav-icon" v-html="collapseIcon"></div>
         <transition name="fade">
           <span v-if="!appStore.sidebarCollapsed" class="nav-label">收起菜单</span>
         </transition>
-      </div>
+      </button>
     </div>
   </aside>
 </template>
@@ -105,7 +110,7 @@ const collapseIcon = computed(() =>
 
 <style scoped>
 .sidebar {
-  width: 240px;
+  width: 232px;
   height: 100vh;
   background: var(--bg-sidebar);
   display: flex;
@@ -114,6 +119,8 @@ const collapseIcon = computed(() =>
   position: relative;
   z-index: 100;
   overflow: hidden;
+  border-right: 1px solid rgba(255, 255, 255, 0.04);
+  flex-shrink: 0;
 }
 .sidebar.collapsed { width: 72px; }
 
@@ -121,22 +128,34 @@ const collapseIcon = computed(() =>
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 20px 20px 28px;
+  padding: 22px 18px 24px;
+  min-height: 76px;
 }
-.logo-icon { flex-shrink: 0; }
-.logo-icon svg { width: 32px; height: 32px; }
+.logo-mark { flex-shrink: 0; }
+.logo-mark svg { width: 32px; height: 32px; display: block; filter: drop-shadow(0 4px 10px rgba(47, 127, 209, 0.35)); }
+.logo-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
 .logo-text {
   font-family: 'Outfit', sans-serif;
-  font-size: 1.15rem;
+  font-size: 1.05rem;
   font-weight: 700;
   color: #fff;
   white-space: nowrap;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.02em;
+}
+.logo-sub {
+  font-size: 0.7rem;
+  color: var(--text-sidebar);
+  letter-spacing: 0.04em;
 }
 
 .sidebar-nav {
   flex: 1;
-  padding: 0 12px;
+  padding: 0 10px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -150,10 +169,15 @@ const collapseIcon = computed(() =>
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   color: var(--text-sidebar);
-  transition: all var(--duration-fast) var(--ease-out);
+  transition: background var(--duration-fast), color var(--duration-fast);
   cursor: pointer;
   position: relative;
   white-space: nowrap;
+  border: none;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  font: inherit;
 }
 .nav-item:hover {
   background: var(--bg-sidebar-hover);
@@ -166,23 +190,25 @@ const collapseIcon = computed(() =>
 .nav-item.active::before {
   content: '';
   position: absolute;
-  left: -12px;
+  left: -10px;
   top: 50%;
   transform: translateY(-50%);
   width: 3px;
-  height: 20px;
+  height: 18px;
   background: var(--primary-light);
   border-radius: 0 3px 3px 0;
+  box-shadow: 0 0 10px rgba(91, 163, 224, 0.55);
 }
 
 .nav-icon { flex-shrink: 0; width: 20px; height: 20px; }
 .nav-icon :deep(svg) { width: 20px; height: 20px; }
-.nav-label { font-size: 0.9rem; font-weight: 500; }
+.nav-label { font-size: 0.88rem; font-weight: 500; }
 
 .sidebar-bottom {
-  padding: 12px;
-  border-top: 1px solid rgba(255,255,255,0.06);
+  padding: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
+.collapse-btn { margin: 0; }
 
 .fade-enter-active { transition: opacity 0.15s; }
 .fade-leave-active { transition: opacity 0.1s; }

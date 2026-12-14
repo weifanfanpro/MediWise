@@ -4,6 +4,7 @@ import com.mediwise.dto.request.AiChatSendRequest;
 import com.mediwise.dto.request.CheckReminderPlanRequest;
 import com.mediwise.dto.response.AiChatResponse;
 import com.mediwise.entity.AiChatSession;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 
@@ -41,13 +42,32 @@ public interface AiChatService {
     void deleteSession(String userId, Long sessionId);
 
     /**
-     * 发送对话消息。
+     * 重命名会话标题。
+     *
+     * @param userId    当前用户
+     * @param sessionId 会话 id
+     * @param title     新标题
+     * @return 更新后的会话摘要
+     */
+    AiChatSession renameSession(String userId, Long sessionId, String title);
+
+    /**
+     * 发送对话消息（非流式）。
      *
      * @param userId  当前用户
      * @param request 消息体
      * @return AI 回复
      */
     AiChatResponse send(String userId, AiChatSendRequest request);
+
+    /**
+     * 发送对话消息（SSE 流式，DeepSeek 协议格式）。
+     *
+     * @param userId  当前用户
+     * @param request 消息体
+     * @return SSE 发射器
+     */
+    SseEmitter sendStream(String userId, AiChatSendRequest request);
 
     /**
      * 针对单条提醒的 AI 复查。

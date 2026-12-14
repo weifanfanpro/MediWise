@@ -1,21 +1,21 @@
 <template>
-  <div class="page-container">
-    <div class="summary-row stagger-in">
-      <div class="mini-stat" v-for="s in summary" :key="s.label">
-        <span class="mini-stat-value" :style="{ color: s.color }">{{ s.value }}</span>
-        <span class="mini-stat-label">{{ s.label }}</span>
+  <div class="page-shell">
+    <div class="metric-strip metric-strip-2">
+      <div class="metric-item" v-for="s in summary" :key="s.label">
+        <span class="metric-value">{{ s.value }}</span>
+        <span class="metric-label">{{ s.label }}</span>
       </div>
     </div>
 
     <DataTable
-      title="用户反馈"
-      subtitle="查看 App 用户提交的反馈内容"
+      title="反馈列表"
+      subtitle="App 用户提交的反馈内容"
       :columns="columns"
       :data="filteredFeedback"
       :show-pagination="false"
     >
       <template #filters>
-        <input v-model="searchQuery" type="text" placeholder="搜索内容 / 昵称 / 用户ID..." class="filter-input" />
+        <input v-model="searchQuery" type="text" placeholder="搜索内容 / 昵称 / 用户ID…" class="filter-input" />
       </template>
 
       <template #cell-content="{ row }">
@@ -77,8 +77,8 @@ const detailModal = ref(false)
 const selectedFeedback = ref(null)
 
 const summary = computed(() => [
-  { label: '总反馈', value: feedback.value.length, color: '#0A6E5D' },
-  { label: '今日', value: feedback.value.filter(f => isToday(f.createdAt) || isToday(f.date)).length, color: '#3B82F6' }
+  { label: '总反馈', value: feedback.value.length },
+  { label: '今日', value: feedback.value.filter(f => isToday(f.createdAt) || isToday(f.date)).length }
 ])
 
 const columns = [
@@ -131,47 +131,38 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.page-container { display: flex; flex-direction: column; gap: 20px; }
-.summary-row { display: flex; gap: 14px; }
-.mini-stat { flex: 1; background: var(--bg-card); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 16px 20px; display: flex; flex-direction: column; gap: 2px; }
-.mini-stat-value { font-family: 'Outfit', sans-serif; font-size: 1.5rem; font-weight: 700; }
-.mini-stat-label { font-size: 0.82rem; color: var(--text-tertiary); }
-
-.filter-input { padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.85rem; outline: none; background: var(--bg-card); min-width: 240px; }
-.filter-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ghost); }
+.metric-strip-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
 
 .feedback-title-cell { display: flex; flex-direction: column; gap: 2px; }
-.feedback-title { font-weight: 600; color: var(--text-primary); cursor: pointer; }
-.feedback-title:hover { color: var(--primary); }
+.feedback-title {
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.feedback-title:hover { color: var(--primary-dark); }
 .feedback-id { font-size: 0.75rem; color: var(--text-tertiary); }
-
-.icon-btn { width: 30px; height: 30px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); display: flex; align-items: center; justify-content: center; cursor: pointer; }
-.icon-btn:hover { background: var(--bg-root); color: var(--primary); }
-.icon-btn svg { width: 16px; height: 16px; }
-
-.btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: var(--radius-sm); font-size: 0.85rem; font-weight: 500; border: none; cursor: pointer; }
-.btn-ghost { background: transparent; color: var(--text-secondary); }
-.btn-ghost:hover { background: var(--bg-root); }
-
-.modal-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.4); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; }
-.modal { background: var(--bg-card); border-radius: var(--radius-xl); width: 480px; max-height: 85vh; overflow: auto; box-shadow: var(--shadow-xl); }
-.modal.modal-lg { width: 600px; }
-.modal-header { display: flex; align-items: center; justify-content: space-between; padding: 20px 24px; border-bottom: 1px solid var(--border-light); }
-.modal-header h3 { font-size: 1.1rem; font-weight: 600; margin: 0; }
-.modal-close { width: 32px; height: 32px; border: none; background: var(--bg-root); border-radius: 8px; font-size: 1.2rem; color: var(--text-tertiary); cursor: pointer; }
-.modal-close:hover { background: var(--danger); color: #fff; }
-.modal-body { padding: 24px; }
-.modal-footer { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 24px; border-top: 1px solid var(--border-light); }
 
 .detail-meta { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .detail-user { display: flex; align-items: center; gap: 10px; }
-.user-avatar-sm { width: 36px; height: 36px; border-radius: 50%; background: rgba(10,110,93,0.12); color: #0A6E5D; display: flex; align-items: center; justify-content: center; font-weight: 600; }
+.user-avatar-sm {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--primary-ghost);
+  color: var(--primary-dark);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+}
 .detail-user-name { display: block; font-weight: 600; }
 .detail-time { display: block; font-size: 0.78rem; color: var(--text-tertiary); margin-top: 2px; }
-.detail-content { margin: 0; white-space: pre-wrap; line-height: 1.6; color: var(--text-primary); }
-
-.modal-enter-active { transition: all 0.25s var(--ease-spring); }
-.modal-leave-active { transition: all 0.2s var(--ease-out); }
-.modal-enter-from, .modal-leave-to { opacity: 0; }
-.modal-enter-from .modal { transform: scale(0.92) translateY(16px); }
+.detail-content {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  color: var(--text-primary);
+}
 </style>

@@ -10,11 +10,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 管理端药品资料库维护：增删改、上下架。
- * <p>此为公共药品库唯一写入入口；App 用户不可写入。</p>
+ * 管理端药品库维护。
+ * <p>{@code status} 表示是否已进知识库，由知识库入库标记，不再提供上下架开关。</p>
  *
  * @author mediwise
- * @date 2026/12/10
+ * @date 2026/12/11
  */
 @RestController
 @RequestMapping("/api/admin/medicine-library")
@@ -34,10 +34,14 @@ public class AdminMedicineLibraryController {
         return R.ok();
     }
 
-    @PostMapping("/{id}/status")
-    public R<Void> updateStatus(@PathVariable Long id,
-                                @RequestBody Map<String, String> body) {
-        medicineLibraryService.updateStatus(id, body.get("status"));
+    /**
+     * 手动纠正「是否在知识库」标记（一般由知识入库自动写入）。
+     */
+    @PostMapping("/{id}/knowledge-flag")
+    public R<Void> markKnowledge(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        Object raw = body.get("inKb");
+        boolean inKb = raw instanceof Boolean ? (Boolean) raw : Boolean.parseBoolean(String.valueOf(raw));
+        medicineLibraryService.markKnowledgeBase(id, inKb);
         return R.ok();
     }
 

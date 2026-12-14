@@ -100,17 +100,18 @@ class LibraryViewModel(
             try {
                 // 药品库条目无 medicines.id；带齐字段由后端新建档案并入箱
                 medicineRepository.add(
-                    name = item.name,
-                    isQuantifiable = false,
-                    doseText = item.dosageSummary ?: item.ruleHint,
+                    name = item.displayName,
+                    isQuantifiable = item.isQuantifiable == true,
+                    doseText = item.doseText ?: item.dosageSummary,
+                    totalAmountText = item.totalAmountText,
                     indication = item.indication,
                     dosageSummary = item.dosageSummary,
                     usageMethod = item.usageMethod,
                     dailyFrequency = item.dailyFrequency,
                     mealTiming = item.mealTiming,
+                    suggestedSlots = item.suggestedSlots,
                     warnings = item.warnings,
-                    contraindications = item.contraindications,
-                    rule = item.ruleHint
+                    contraindications = item.contraindications
                 )
                 _state.update { it.copy(addingId = null, toast = "已加入我的药箱") }
             } catch (e: UnauthorizedException) {

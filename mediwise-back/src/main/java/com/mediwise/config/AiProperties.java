@@ -21,6 +21,13 @@ public class AiProperties {
     /** 对话 / 结构化用的模型（OCR 接口不需要模型名）。 */
     private String deepseekModel = "deepseek-flash";
 
+    /**
+     * 深度思考专用模型（可选）。
+     * 留空时：若 deepseekModel 为 deepseek-chat 则自动切 deepseek-reasoner，
+     * 其余模型沿用 deepseekModel 并通过 thinking 参数控制开关。
+     */
+    private String deepseekReasonerModel = "";
+
     /** API 根地址，官方 https://api.deepseek.com */
     private String deepseekBaseUrl = "https://api.deepseek.com";
 

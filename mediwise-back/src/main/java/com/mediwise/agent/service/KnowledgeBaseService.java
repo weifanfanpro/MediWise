@@ -6,6 +6,8 @@ import com.mediwise.agent.dto.KnowledgeIngestRequest;
 import com.mediwise.agent.dto.KnowledgeSearchRequest;
 import com.mediwise.agent.dto.KnowledgeStatusVO;
 import com.mediwise.common.exception.BizException;
+import com.mediwise.common.util.ApprovalNumberUtil;
+import com.mediwise.service.MedicineLibraryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
@@ -23,11 +25,11 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * 依尼药品知识库：状态探测 + 文本入库 + 管理端相似度试检索。
- * <p>用户对话检索拼 Prompt 见 {@link AgentRagChatService}；本类侧重运维入库与探测。</p>
+ * 依尼药品知识库：状态探测 + 结构化入库 + 管理端相似度试检索。
+ * <p>入库字段与药品库对齐；若带 {@code libraryId}，成功后标记药品库 status=in_kb。</p>
  *
  * @author mediwise
- * @date 2026/12/10
+ * @date 2026/12/11
  */
 @Slf4j
 @Service
@@ -37,6 +39,7 @@ public class KnowledgeBaseService {
     private final AgentProperties agentProperties;
     private final AgentPromptProperties promptProperties;
     private final QdrantProbeService qdrantProbeService;
+    private final MedicineLibraryService medicineLibraryService;
     /** RAG 关闭时这些 Bean 不存在，用 ObjectProvider 避免强依赖。 */
     private final ObjectProvider<VectorStore> vectorStoreProvider;
     private final ObjectProvider<TokenTextSplitter> textSplitterProvider;
@@ -62,6 +65,12 @@ public class KnowledgeBaseService {
 
     public Map<String, Object> ingestText(KnowledgeIngestRequest request) {
         ensureAgentEnabled();
+        normalizeRequest(request);
+        String body = buildIngestBody(request);
+        if (!StringUtils.hasText(body)) {
+            throw new BizException("请至少填写商品名/通用名及一项药品资料或补充正文");
+        }
+
         VectorStore vectorStore = requireVectorStore();
         TokenTextSplitter splitter = textSplitterProvider.getIfAvailable();
         if (splitter == null) {
@@ -71,19 +80,31 @@ public class KnowledgeBaseService {
         String docId = StringUtils.hasText(request.getDocId())
                 ? request.getDocId()
                 : UUID.randomUUID().toString().replace("-", "");
-        String prefix = buildChunkPrefix(request);
-        Document seed = new Document(prefix + request.getContent().trim(), buildMetadata(request, docId));
+        Document seed = new Document(body, buildMetadata(request, docId));
         List<Document> chunks = splitter.apply(List.of(seed));
-        // 切分后补齐 metadata（部分 splitter 会丢字段）
         chunks = chunks.stream()
                 .map(d -> new Document(d.getText(), mergeMeta(d.getMetadata(), buildMetadata(request, docId))))
                 .collect(Collectors.toList());
         vectorStore.add(chunks);
-        log.info("依尼知识库入库：docId={}, chunks={}, drug={}", docId, chunks.size(), request.getDrugName());
-        return Map.of(
-                "docId", docId,
-                "chunkCount", chunks.size(),
-                "collection", agentProperties.getRag().getCollectionName());
+
+        // 关联药品库：标记已进知识库，便于后续双向联动
+        if (request.getLibraryId() != null) {
+            medicineLibraryService.markKnowledgeBase(request.getLibraryId(), true);
+        }
+
+        String display = displayName(request);
+        log.info("依尼知识库入库：docId={}, chunks={}, drug={}, libraryId={}",
+                docId, chunks.size(), display, request.getLibraryId());
+        Map<String, Object> result = new HashMap<>();
+        result.put("docId", docId);
+        result.put("chunkCount", chunks.size());
+        result.put("collection", agentProperties.getRag().getCollectionName());
+        result.put("displayName", display);
+        if (request.getLibraryId() != null) {
+            result.put("libraryId", request.getLibraryId());
+            result.put("libraryMarkedInKb", true);
+        }
+        return result;
     }
 
     public List<Map<String, Object>> search(KnowledgeSearchRequest request) {
@@ -98,8 +119,10 @@ public class KnowledgeBaseService {
                 .topK(topK)
                 .similarityThreshold(agentProperties.getRag().getSimilarityThreshold());
         if (StringUtils.hasText(request.getDrugName())) {
-            // Spring AI filter 表达式：metadata 字段名与入库时一致
-            builder.filterExpression("drug_name == '" + escapeFilter(request.getDrugName()) + "'");
+            String name = escapeFilter(request.getDrugName().trim());
+            // 兼容旧 metadata.drug_name 与新 trade_name / generic_name
+            builder.filterExpression(
+                    "drug_name == '" + name + "' || trade_name == '" + name + "' || generic_name == '" + name + "'");
         }
         List<Document> docs = vectorStore.similaritySearch(builder.build());
         return docs.stream().map(d -> {
@@ -133,34 +156,114 @@ public class KnowledgeBaseService {
         return store;
     }
 
-    private static String buildChunkPrefix(KnowledgeIngestRequest request) {
-        StringBuilder sb = new StringBuilder();
-        if (StringUtils.hasText(request.getDrugName())) {
-            sb.append("【药名】").append(request.getDrugName().trim());
+    private static void normalizeRequest(KnowledgeIngestRequest request) {
+        if (request.getIsNationalDrug() == null) {
+            request.setIsNationalDrug(ApprovalNumberUtil.isNationalDrug(request.getApprovalNumber()));
         }
-        if (StringUtils.hasText(request.getSection())) {
+        if (!StringUtils.hasText(request.getCategory())) {
+            request.setCategory(ApprovalNumberUtil.inferCategory(request.getApprovalNumber()));
+        }
+        if (!StringUtils.hasText(request.getSource())) {
+            request.setSource("manual");
+        }
+    }
+
+    /**
+     * 将结构化字段拼成可切分正文，供 Embedding；extraContent 追加在末尾。
+     */
+    private static String buildIngestBody(KnowledgeIngestRequest r) {
+        StringBuilder sb = new StringBuilder();
+        appendLine(sb, "商品名称", r.getTradeName());
+        appendLine(sb, "通用名称", r.getGenericName());
+        appendLine(sb, "批准文号", r.getApprovalNumber());
+        appendLine(sb, "生产单位", r.getManufacturer());
+        appendLine(sb, "分类", r.getCategory());
+        if (r.getIsNationalDrug() != null) {
+            appendLine(sb, "是否国药", Boolean.TRUE.equals(r.getIsNationalDrug()) ? "是" : "否");
+        }
+        appendLine(sb, "适应症", r.getIndication());
+        appendLine(sb, "用法用量摘要", r.getDosageSummary());
+        if (r.getDailyFrequency() != null) {
+            appendLine(sb, "每日次数", r.getDailyFrequency() + " 次");
+        }
+        appendLine(sb, "单次用量", r.getDoseText());
+        appendLine(sb, "药品总量", r.getTotalAmountText());
+        appendLine(sb, "用药方式", r.getUsageMethod());
+        if (r.getIsQuantifiable() != null) {
+            appendLine(sb, "能否量化", Boolean.TRUE.equals(r.getIsQuantifiable()) ? "能" : "不能");
+        }
+        appendLine(sb, "餐时", r.getMealTiming());
+        appendLine(sb, "建议使用时段", r.getSuggestedSlots());
+        appendLine(sb, "注意事项", r.getWarnings());
+        appendLine(sb, "禁忌", r.getContraindications());
+        if (StringUtils.hasText(r.getExtraContent())) {
             if (!sb.isEmpty()) {
-                sb.append("｜");
+                sb.append('\n');
             }
-            sb.append("【章节】").append(request.getSection().trim());
+            sb.append(r.getExtraContent().trim());
+        }
+        return sb.toString().trim();
+    }
+
+    private static void appendLine(StringBuilder sb, String label, String value) {
+        if (!StringUtils.hasText(value)) {
+            return;
         }
         if (!sb.isEmpty()) {
             sb.append('\n');
         }
-        return sb.toString();
+        sb.append("【").append(label).append("】").append(value.trim());
     }
 
-    private static Map<String, Object> buildMetadata(KnowledgeIngestRequest request, String docId) {
+    private static Map<String, Object> buildMetadata(KnowledgeIngestRequest r, String docId) {
         Map<String, Object> meta = new HashMap<>();
         meta.put("doc_id", docId);
-        if (StringUtils.hasText(request.getDrugName())) {
-            meta.put("drug_name", request.getDrugName().trim());
+        meta.put("source", StringUtils.hasText(r.getSource()) ? r.getSource() : "manual");
+        putMeta(meta, "trade_name", r.getTradeName());
+        putMeta(meta, "generic_name", r.getGenericName());
+        // 兼容旧检索 / RAG 药名过滤
+        putMeta(meta, "drug_name", displayName(r));
+        putMeta(meta, "approval_number", r.getApprovalNumber());
+        putMeta(meta, "manufacturer", r.getManufacturer());
+        putMeta(meta, "category", r.getCategory());
+        putMeta(meta, "indication", r.getIndication());
+        putMeta(meta, "dosage_summary", r.getDosageSummary());
+        putMeta(meta, "dose_text", r.getDoseText());
+        putMeta(meta, "total_amount_text", r.getTotalAmountText());
+        putMeta(meta, "usage_method", r.getUsageMethod());
+        putMeta(meta, "meal_timing", r.getMealTiming());
+        putMeta(meta, "suggested_slots", r.getSuggestedSlots());
+        putMeta(meta, "warnings", r.getWarnings());
+        putMeta(meta, "contraindications", r.getContraindications());
+        if (r.getDailyFrequency() != null) {
+            meta.put("daily_frequency", r.getDailyFrequency());
         }
-        if (StringUtils.hasText(request.getSection())) {
-            meta.put("section", request.getSection().trim());
+        if (r.getIsQuantifiable() != null) {
+            meta.put("is_quantifiable", r.getIsQuantifiable());
         }
-        meta.put("source", StringUtils.hasText(request.getSource()) ? request.getSource() : "manual");
+        if (r.getIsNationalDrug() != null) {
+            meta.put("is_national_drug", r.getIsNationalDrug());
+        }
+        if (r.getLibraryId() != null) {
+            meta.put("library_id", r.getLibraryId());
+        }
         return meta;
+    }
+
+    private static void putMeta(Map<String, Object> meta, String key, String value) {
+        if (StringUtils.hasText(value)) {
+            meta.put(key, value.trim());
+        }
+    }
+
+    private static String displayName(KnowledgeIngestRequest r) {
+        if (StringUtils.hasText(r.getTradeName())) {
+            return r.getTradeName().trim();
+        }
+        if (StringUtils.hasText(r.getGenericName())) {
+            return r.getGenericName().trim();
+        }
+        return "";
     }
 
     private static Map<String, Object> mergeMeta(Map<String, Object> left, Map<String, Object> right) {

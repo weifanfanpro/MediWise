@@ -4,12 +4,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.mediwise.data.local.ChatPinStore
 import com.mediwise.data.model.AiChatMessageDto
 import com.mediwise.data.model.AiChatSendRequest
 import com.mediwise.data.model.AiChatSession
 import com.mediwise.data.remote.ApiService
+import com.mediwise.data.remote.ChatStreamClient
+import com.mediwise.data.remote.ChatStreamEvent
 import com.mediwise.data.remote.UnauthorizedException
 import com.mediwise.data.remote.apiCall
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +40,7 @@ data class ChatUiState(
     val deepThinking: Boolean = false,
     val webSearch: Boolean = false,
     val sessions: List<AiChatSession> = emptyList(),
+    val pinnedIds: Set<Long> = emptySet(),
     val sessionsLoading: Boolean = false,
     val showHistory: Boolean = false,
     val toast: String? = null,
@@ -46,15 +51,22 @@ data class ChatUiState(
 }
 
 /**
- * 依尼用药咨询：会话发送 + 历史会话管理。
- * 后端 ai-chat 接口为非流式。
+ * 依尼用药咨询：会话发送 + 历史侧栏（搜索 / 置顶 / 批量删除）。
  */
-class ChatViewModel(private val api: ApiService) : ViewModel() {
+class ChatViewModel(
+    private val api: ApiService,
+    private val pinStore: ChatPinStore,
+    private val streamClient: ChatStreamClient
+) : ViewModel() {
 
     private val gson = Gson()
+    private var streamJob: Job? = null
 
     private val _state = MutableStateFlow(
-        ChatUiState(messages = listOf(welcomeMessage()))
+        ChatUiState(
+            messages = listOf(welcomeMessage()),
+            pinnedIds = pinStore.getPinnedIds()
+        )
     )
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
@@ -74,6 +86,7 @@ class ChatViewModel(private val api: ApiService) : ViewModel() {
     fun closeHistory() = _state.update { it.copy(showHistory = false) }
 
     fun newChat() {
+        stopGenerating()
         _state.update {
             it.copy(
                 messages = listOf(welcomeMessage()),
@@ -86,6 +99,22 @@ class ChatViewModel(private val api: ApiService) : ViewModel() {
         }
     }
 
+    /** 主动停止流式生成：取消协程即刻断流，已输出的内容保留在消息列表。 */
+    fun stopGenerating() {
+        streamJob?.cancel()
+        streamJob = null
+        _state.update { state ->
+            // 若还没收到任何正文/思考，清理掉空的占位气泡
+            val cleaned = state.messages.filterNot {
+                it.role == ChatMessage.Role.ASSISTANT &&
+                    it.content.isBlank() &&
+                    it.reasoning.isNullOrBlank() &&
+                    !it.isError
+            }
+            state.copy(sending = false, messages = cleaned)
+        }
+    }
+
     fun sendQuickPrompt(text: String) {
         _state.update { it.copy(input = text) }
         send()
@@ -95,54 +124,88 @@ class ChatViewModel(private val api: ApiService) : ViewModel() {
         val s = _state.value
         if (!s.canSend) return
         val text = s.input.trim()
+        val assistantMsgId = java.util.UUID.randomUUID().toString()
 
         _state.update {
             it.copy(
-                messages = it.messages + ChatMessage(role = ChatMessage.Role.USER, content = text),
+                messages = it.messages +
+                    ChatMessage(role = ChatMessage.Role.USER, content = text) +
+                    ChatMessage(id = assistantMsgId, role = ChatMessage.Role.ASSISTANT, content = ""),
                 input = "",
                 sending = true
             )
         }
 
-        viewModelScope.launch {
-            try {
-                val resp = apiCall {
-                    api.sendChat(
-                        AiChatSendRequest(
-                            sessionId = s.sessionId,
-                            message = text,
-                            deepThinking = s.deepThinking,
-                            webSearch = s.webSearch
-                        )
-                    )
-                }
-                val content = resp.content?.takeIf { it.isNotBlank() } ?: "抱歉，我没有理解你的问题。"
-                _state.update {
-                    it.copy(
-                        sending = false,
-                        sessionId = resp.sessionId ?: it.sessionId,
-                        sessionTitle = resp.title ?: it.sessionTitle,
-                        messages = it.messages + ChatMessage(
-                            role = ChatMessage.Role.ASSISTANT,
-                            content = content,
-                            reasoning = resp.reasoning?.takeIf { r -> r.isNotBlank() }
-                        )
-                    )
-                }
-            } catch (e: UnauthorizedException) {
-                _state.update { it.copy(sending = false, unauthorized = true) }
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        sending = false,
-                        messages = it.messages + ChatMessage(
-                            role = ChatMessage.Role.ASSISTANT,
-                            content = "请求失败：${e.message ?: "请稍后重试"}",
-                            isError = true
-                        )
-                    )
+        streamJob?.cancel()
+        streamJob = viewModelScope.launch {
+            val req = AiChatSendRequest(
+                sessionId = s.sessionId,
+                message = text,
+                deepThinking = s.deepThinking,
+                webSearch = s.webSearch
+            )
+            streamClient.stream(req).collect { event ->
+                when (event) {
+                    is ChatStreamEvent.Ready -> {
+                        if (event.sessionId != null) {
+                            _state.update { it.copy(sessionId = event.sessionId) }
+                        }
+                    }
+                    is ChatStreamEvent.ThinkDelta -> {
+                        _state.update { state ->
+                            state.copy(
+                                messages = state.messages.map { m ->
+                                    if (m.id == assistantMsgId) {
+                                        m.copy(reasoning = (m.reasoning ?: "") + event.text)
+                                    } else m
+                                }
+                            )
+                        }
+                    }
+                    is ChatStreamEvent.ContentDelta -> {
+                        _state.update { state ->
+                            state.copy(
+                                messages = state.messages.map { m ->
+                                    if (m.id == assistantMsgId) {
+                                        m.copy(content = m.content + event.text)
+                                    } else m
+                                }
+                            )
+                        }
+                    }
+                    is ChatStreamEvent.Title -> {
+                        _state.update { it.copy(sessionTitle = event.title) }
+                    }
+                    is ChatStreamEvent.Unauthorized -> {
+                        _state.update { it.copy(sending = false, unauthorized = true) }
+                    }
+                    is ChatStreamEvent.Error -> {
+                        _state.update { state ->
+                            state.copy(
+                                sending = false,
+                                messages = state.messages.map { m ->
+                                    if (m.id == assistantMsgId && m.content.isBlank()) {
+                                        m.copy(content = "请求失败：${event.message}", isError = true)
+                                    } else m
+                                }
+                            )
+                        }
+                    }
+                    is ChatStreamEvent.Finished -> {
+                        _state.update { state ->
+                            val updated = state.messages.map { m ->
+                                if (m.id == assistantMsgId && m.content.isBlank() && !m.isError) {
+                                    m.copy(content = "抱歉，我没有理解你的问题。")
+                                } else m
+                            }
+                            state.copy(sending = false, messages = updated)
+                        }
+                    }
                 }
             }
+            // 流正常结束兜底复位 sending
+            _state.update { if (it.sending) it.copy(sending = false) else it }
+            streamJob = null
         }
     }
 
@@ -154,6 +217,7 @@ class ChatViewModel(private val api: ApiService) : ViewModel() {
                 _state.update {
                     it.copy(
                         sessions = list.sortedByDescending { s -> s.updatedAt ?: s.createdAt },
+                        pinnedIds = pinStore.getPinnedIds(),
                         sessionsLoading = false
                     )
                 }
@@ -198,11 +262,45 @@ class ChatViewModel(private val api: ApiService) : ViewModel() {
     }
 
     fun deleteSession(sessionId: Long) {
+        deleteSessions(setOf(sessionId))
+    }
+
+    /** 重命名历史会话；若正在查看该会话，同步顶栏标题。 */
+    fun renameSession(sessionId: Long, title: String) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return
         viewModelScope.launch {
             try {
-                apiCall { api.deleteChatSession(sessionId) }
+                val updated = apiCall {
+                    api.renameChatSession(sessionId, mapOf("title" to trimmed.take(40)))
+                }
+                val newTitle = updated.title?.takeIf { it.isNotBlank() } ?: trimmed
                 _state.update { state ->
-                    val cleared = if (state.sessionId == sessionId) {
+                    state.copy(
+                        sessions = state.sessions.map {
+                            if (it.id == sessionId) it.copy(title = newTitle) else it
+                        },
+                        sessionTitle = if (state.sessionId == sessionId) newTitle else state.sessionTitle,
+                        toast = "已重命名"
+                    )
+                }
+            } catch (e: UnauthorizedException) {
+                _state.update { it.copy(unauthorized = true) }
+            } catch (e: Exception) {
+                _state.update { it.copy(toast = e.message ?: "重命名失败") }
+            }
+        }
+    }
+
+    /** 批量删除；同时清掉本地置顶标记。 */
+    fun deleteSessions(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                ids.forEach { id -> apiCall { api.deleteChatSession(id) } }
+                pinStore.unpin(ids)
+                _state.update { state ->
+                    val cleared = if (state.sessionId != null && state.sessionId in ids) {
                         state.copy(
                             sessionId = null,
                             sessionTitle = null,
@@ -210,8 +308,9 @@ class ChatViewModel(private val api: ApiService) : ViewModel() {
                         )
                     } else state
                     cleared.copy(
-                        sessions = cleared.sessions.filterNot { it.id == sessionId },
-                        toast = "已删除会话"
+                        sessions = cleared.sessions.filterNot { it.id in ids },
+                        pinnedIds = pinStore.getPinnedIds(),
+                        toast = if (ids.size == 1) "已删除会话" else "已删除 ${ids.size} 个会话"
                     )
                 }
             } catch (e: UnauthorizedException) {
@@ -220,6 +319,22 @@ class ChatViewModel(private val api: ApiService) : ViewModel() {
                 _state.update { it.copy(toast = e.message ?: "删除失败") }
             }
         }
+    }
+
+    /**
+     * 管理模式底部「置顶」：
+     * - 若选中项尚未全部置顶 → 置顶；
+     * - 若已全部置顶 → 取消置顶。
+     */
+    fun pinOrUnpinSessions(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        val current = pinStore.getPinnedIds()
+        if (ids.all { it in current }) {
+            pinStore.unpin(ids)
+        } else {
+            pinStore.pin(ids)
+        }
+        _state.update { it.copy(pinnedIds = pinStore.getPinnedIds()) }
     }
 
     private fun parseMessages(raw: String?): List<ChatMessage> {

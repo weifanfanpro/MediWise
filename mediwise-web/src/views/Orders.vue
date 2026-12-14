@@ -1,21 +1,21 @@
 <template>
-  <div class="page-container">
-    <div class="summary-row stagger-in">
-      <div class="mini-stat" v-for="s in summary" :key="s.label">
-        <span class="mini-stat-value" :style="{ color: s.color }">{{ s.value }}</span>
-        <span class="mini-stat-label">{{ s.label }}</span>
+  <div class="page-shell">
+    <div class="metric-strip">
+      <div class="metric-item" v-for="s in summary" :key="s.label">
+        <span class="metric-value">{{ s.value }}</span>
+        <span class="metric-label">{{ s.label }}</span>
       </div>
     </div>
 
     <DataTable
-      title="订单管理"
-      subtitle="管理积分商城订单（状态与 App 一致）"
+      title="订单列表"
+      subtitle="积分商城订单（状态与 App 一致）"
       :columns="columns"
       :data="filteredOrders"
       :show-pagination="false"
     >
       <template #filters>
-        <input v-model="searchQuery" type="text" placeholder="搜索订单号 / 用户ID..." class="filter-input" />
+        <input v-model="searchQuery" type="text" placeholder="搜索订单号 / 用户ID…" class="filter-input" />
         <select v-model="statusFilter" class="filter-select">
           <option value="">全部状态</option>
           <option v-for="s in statusList" :key="s.value" :value="s.value">{{ s.label }}</option>
@@ -58,10 +58,10 @@ const statusList = [
 ]
 
 const summary = computed(() => [
-  { label: '总订单', value: orders.value.length, color: '#0A6E5D' },
-  { label: '已创建', value: orders.value.filter(o => o.status === 'created').length, color: '#F59E0B' },
-  { label: '配送中', value: orders.value.filter(o => o.status === 'shipping').length, color: '#3B82F6' },
-  { label: '已送达', value: orders.value.filter(o => o.status === 'delivered').length, color: '#10B981' }
+  { label: '总订单', value: orders.value.length },
+  { label: '已创建', value: orders.value.filter(o => o.status === 'created').length },
+  { label: '配送中', value: orders.value.filter(o => o.status === 'shipping').length },
+  { label: '已送达', value: orders.value.filter(o => o.status === 'delivered').length }
 ])
 
 const columns = [
@@ -134,25 +134,3 @@ async function advanceOrder(row) {
 
 onMounted(loadOrders)
 </script>
-
-<style scoped>
-.page-container { display: flex; flex-direction: column; gap: 20px; }
-.summary-row { display: flex; gap: 14px; }
-.mini-stat { flex: 1; background: var(--bg-card); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 16px 20px; display: flex; flex-direction: column; gap: 2px; }
-.mini-stat-value { font-family: 'Outfit', sans-serif; font-size: 1.5rem; font-weight: 700; }
-.mini-stat-label { font-size: 0.82rem; color: var(--text-tertiary); }
-
-.btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: var(--radius-sm); font-size: 0.85rem; font-weight: 500; border: none; cursor: pointer; }
-.btn-sm { padding: 6px 12px; font-size: 0.78rem; }
-.btn-primary { background: var(--primary); color: #fff; }
-.btn-primary:hover { background: var(--primary-dark); }
-
-.filter-input { padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.85rem; outline: none; background: var(--bg-card); min-width: 200px; }
-.filter-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-ghost); }
-.filter-select { padding: 8px 30px 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.85rem; outline: none; background: var(--bg-card); appearance: none; cursor: pointer; }
-
-.status-badge { display: inline-block; padding: 3px 10px; border-radius: var(--radius-full); font-size: 0.78rem; font-weight: 500; }
-.status-badge.warning { background: rgba(245,158,11,0.12); color: #D97706; }
-.status-badge.info { background: rgba(59,130,246,0.12); color: #2563EB; }
-.status-badge.success { background: rgba(16,185,129,0.1); color: #059669; }
-</style>
