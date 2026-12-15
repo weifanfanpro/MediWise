@@ -492,7 +492,6 @@ private fun FieldSection(info: MedicineInfo) {
                 color = TextPrimary
             )
             Spacer(Modifier.height(10.dp))
-            ResultField("药品名称", displayOrUnknown(info.name))
             ResultField("商品名称", displayOrUnknown(info.tradeName ?: info.name))
             ResultField("通用名称", displayOrUnknown(info.genericName))
             ResultField("适应症", displayOrUnknown(info.indication))
@@ -504,7 +503,8 @@ private fun FieldSection(info: MedicineInfo) {
                 "每日次数",
                 info.dailyFrequency?.takeIf { it > 0 }?.let { "${it}次" } ?: "未识别"
             )
-            ResultField("服药时机", mealTimingLabel(info.mealTiming))
+            ResultField("餐食", mealTimingLabel(info.mealTiming))
+            ResultField("建议使用时段", displayOrUnknown(info.suggestedSlots))
             ResultField(
                 "可计量",
                 when (info.isQuantifiable) {

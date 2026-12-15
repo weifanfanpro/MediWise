@@ -298,7 +298,8 @@ public class DeepSeekMedicineClient {
 
     private Medicine mapMedicine(JSONObject medicineJson) {
         Medicine medicine = new Medicine();
-        medicine.setTradeName(blankToNull(medicineJson.getStr("tradeName")));
+        // 兼容旧提示词仍返回 name 的场景，避免 Nacos 配置尚未刷新时识别失败。
+        medicine.setTradeName(blankToNull(medicineJson.getStr("tradeName", medicineJson.getStr("name"))));
         if (medicine.getTradeName() == null) {
             throw new BizException("未能识别药品名称，请换更清晰的图片");
         }
@@ -306,12 +307,13 @@ public class DeepSeekMedicineClient {
         medicine.setIndication(blankToNull(medicineJson.getStr("indication")));
         medicine.setDosageSummary(blankToNull(medicineJson.getStr("dosageSummary")));
         medicine.setIsQuantifiable(medicineJson.getBool("isQuantifiable"));
-        medicine.setDoseText(blankToNull(medicineJson.getStr("doseText")));
+        medicine.setDoseText(cleanDoseText(medicineJson.getStr("doseText")));
         medicine.setTotalAmountText(blankToNull(medicineJson.getStr("totalAmountText")));
         medicine.setUsageMethod(blankToNull(medicineJson.getStr("usageMethod")));
         Integer freq = medicineJson.getInt("dailyFrequency");
         medicine.setDailyFrequency(freq != null && freq > 0 ? freq : null);
         medicine.setMealTiming(blankToNull(medicineJson.getStr("mealTiming")));
+        medicine.setSuggestedSlots(blankToNull(medicineJson.getStr("suggestedSlots")));
         medicine.setWarnings(readTextOrJoinArray(medicineJson, "warnings"));
         medicine.setContraindications(readTextOrJoinArray(medicineJson, "contraindications"));
         medicine.setManufacturer(blankToNull(medicineJson.getStr("manufacturer")));
@@ -326,6 +328,26 @@ public class DeepSeekMedicineClient {
                     medicine.getProductionDate(), medicineJson.getStr("shelfLifeText")));
         }
         return medicine;
+    }
+
+    /** 兜底剔除单次用量中混入的频次和疗程信息。 */
+    private String cleanDoseText(String value) {
+        String text = blankToNull(value);
+        if (text == null) {
+            return null;
+        }
+        List<String> parts = Pattern.compile("[，,；;]")
+                .splitAsStream(text)
+                .map(String::trim)
+                .filter(StringUtils::hasText)
+                .filter(part -> !part.matches(".*(每[日天]|一[日天]|每天|每日).{0,5}次.*"))
+                .filter(part -> !part.matches(".*[\\d一二三四五六七八九十两]+[日天].{0,5}(为|作|算).{0,3}疗程.*"))
+                .filter(part -> !part.matches(".*[\\d一二三四五六七八九十两]+天.{0,3}疗程.*"))
+                .toList();
+        if (parts.isEmpty()) {
+            return null;
+        }
+        return String.join("；", parts);
     }
 
     private LocalDate parseDate(String value) {

@@ -1,6 +1,0 @@
-[mcp_servers.mysql-mediwise]
-command = "npx"
-args = [
-    "-y",
-    "@fhuang/mcp-mysql-server",
-]
