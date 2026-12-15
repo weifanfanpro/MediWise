@@ -1,5 +1,10 @@
 package com.mediwise.ui.screen.scan
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,9 +50,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -86,6 +94,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val ENTER_MS = 420
+private const val ENTER_STAGGER_MS = 70
 
 /** 待识别图片：预览模型 + 压缩后字节。 */
 data class PendingScanImage(
@@ -215,6 +226,7 @@ fun ScanScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scrollState = rememberScrollState()
+    val enterState = remember { MutableTransitionState(false).apply { targetState = true } }
 
     val multiPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_SCAN_IMAGES)
@@ -250,133 +262,162 @@ fun ScanScreen(
             .fillMaxSize()
             .background(AppBackground)
     ) {
+        // 与首页一致的顶部渐变 + 右上氛围光斑，营造轻盈悬浮底色
+        ScanAtmosphere()
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp)
         ) {
-            AppHeader(title = "扫药", subtitle = "识别完成后将进入结果页核对与联网复查")
+            EnterItem(enterState, 0) {
+                AppHeader(title = "扫药", subtitle = "识别完成后将进入结果页核对与联网复查")
+            }
 
-            ScanPreviewArea(
-                state = state,
-                onTapCamera = onOpenCamera,
-                onRemove = viewModel::removeImage,
-                onAddMore = {
-                    if (state.pendingImages.size < MAX_SCAN_IMAGES) onOpenCamera()
-                }
-            )
+            EnterItem(enterState, 1) {
+                ScanPreviewArea(
+                    state = state,
+                    onTapCamera = onOpenCamera,
+                    onRemove = viewModel::removeImage,
+                    onAddMore = {
+                        if (state.pendingImages.size < MAX_SCAN_IMAGES) onOpenCamera()
+                    }
+                )
+            }
 
             Spacer(Modifier.height(14.dp))
 
-            if (state.pendingImages.isNotEmpty()) {
-                Button(
-                    onClick = viewModel::recognizePending,
-                    enabled = state.canRecognize,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .semantics { contentDescription = "开始识别" },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Brand)
-                ) {
-                    if (state.recognizing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = Color.White
+            EnterItem(enterState, 2) {
+                Column {
+                    if (state.pendingImages.isNotEmpty()) {
+                        Button(
+                            onClick = viewModel::recognizePending,
+                            enabled = state.canRecognize,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .semantics { contentDescription = "开始识别" },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Brand),
+                            elevation = ButtonDefaults.buttonElevation(
+                                defaultElevation = 6.dp,
+                                pressedElevation = 2.dp
+                            )
+                        ) {
+                            if (state.recognizing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("识别中…", style = MaterialTheme.typography.labelLarge)
+                            } else {
+                                Text(
+                                    "开始识别（${state.pendingImages.size} 张）",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+
+                    Button(
+                        onClick = onOpenCamera,
+                        enabled = !state.recognizing && state.pendingImages.size < MAX_SCAN_IMAGES,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .semantics { contentDescription = "拍照识别药品" },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (state.pendingImages.isEmpty()) Brand else BrandLight
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 5.dp,
+                            pressedElevation = 2.dp
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CameraAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text("识别中…", style = MaterialTheme.typography.labelLarge)
-                    } else {
                         Text(
-                            "开始识别（${state.pendingImages.size} 张）",
+                            if (state.pendingImages.isEmpty()) "拍照识别" else "继续拍照",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
             }
 
-            Button(
-                onClick = onOpenCamera,
-                enabled = !state.recognizing && state.pendingImages.size < MAX_SCAN_IMAGES,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .semantics { contentDescription = "拍照识别药品" },
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.pendingImages.isEmpty()) Brand else BrandLight
-                ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.CameraAlt,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    if (state.pendingImages.isEmpty()) "拍照识别" else "继续拍照",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            EnterItem(enterState, 3) {
+                Column {
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "其他方式",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextSecondary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 2.dp, bottom = 8.dp)
+                    )
 
-            Spacer(Modifier.height(14.dp))
-
-            Text(
-                text = "其他方式",
-                style = MaterialTheme.typography.titleSmall,
-                color = TextSecondary,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 2.dp, bottom = 8.dp)
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                EntryTile(
-                    title = "相册多选",
-                    subtitle = "一次最多${MAX_SCAN_IMAGES}张",
-                    icon = Icons.Filled.PhotoLibrary,
-                    enabled = !state.recognizing && state.pendingImages.size < MAX_SCAN_IMAGES,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        multiPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        EntryTile(
+                            title = "相册多选",
+                            subtitle = "一次最多${MAX_SCAN_IMAGES}张",
+                            icon = Icons.Filled.PhotoLibrary,
+                            enabled = !state.recognizing && state.pendingImages.size < MAX_SCAN_IMAGES,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                multiPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
                         )
-                    }
-                )
-                EntryTile(
-                    title = "药品库",
-                    subtitle = "检索后加入药箱",
-                    icon = Icons.Filled.MedicalServices,
-                    enabled = true,
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenLibrary
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-            ManualEntryBanner(
-                enabled = !state.recognizing,
-                onClick = onOpenManualAdd
-            )
-
-            state.error?.let { err ->
-                Spacer(Modifier.height(14.dp))
-                AppCard {
-                    Text(err, style = MaterialTheme.typography.bodyMedium, color = Danger)
-                    TextButton(onClick = viewModel::reset, modifier = Modifier.height(40.dp)) {
-                        Text("重新选择", color = Brand, style = MaterialTheme.typography.labelMedium)
+                        EntryTile(
+                            title = "药品库",
+                            subtitle = "检索后加入药箱",
+                            icon = Icons.Filled.MedicalServices,
+                            enabled = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenLibrary
+                        )
                     }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            TipsCard()
-            Spacer(Modifier.height(28.dp))
+            EnterItem(enterState, 4) {
+                Column {
+                    Spacer(Modifier.height(12.dp))
+                    ManualEntryBanner(
+                        enabled = !state.recognizing,
+                        onClick = onOpenManualAdd
+                    )
+
+                    state.error?.let { err ->
+                        Spacer(Modifier.height(14.dp))
+                        AppCard {
+                            Text(err, style = MaterialTheme.typography.bodyMedium, color = Danger)
+                            TextButton(onClick = viewModel::reset, modifier = Modifier.height(40.dp)) {
+                                Text("重新选择", color = Brand, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            EnterItem(enterState, 5) {
+                Column {
+                    Spacer(Modifier.height(16.dp))
+                    TipsCard()
+                    Spacer(Modifier.height(28.dp))
+                }
+            }
         }
 
         state.toast?.let { msg ->
@@ -406,6 +447,12 @@ private fun ScanPreviewArea(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .shadow(
+                elevation = 14.dp,
+                shape = shape,
+                ambientColor = Brand.copy(alpha = 0.10f),
+                spotColor = Brand.copy(alpha = 0.18f)
+            )
             .aspectRatio(1.35f)
             .clip(shape)
             .background(
@@ -584,6 +631,12 @@ private fun EntryTile(
 ) {
     Column(
         modifier = modifier
+            .shadow(
+                elevation = 6.dp,
+                shape = RoundedCornerShape(18.dp),
+                ambientColor = Brand.copy(alpha = 0.07f),
+                spotColor = Brand.copy(alpha = 0.12f)
+            )
             .clip(RoundedCornerShape(18.dp))
             .background(Color.White)
             .clickable(enabled = enabled, onClick = onClick)
@@ -612,6 +665,12 @@ private fun ManualEntryBanner(enabled: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .shadow(
+                elevation = 4.dp,
+                shape = RoundedCornerShape(18.dp),
+                ambientColor = Brand.copy(alpha = 0.06f),
+                spotColor = Brand.copy(alpha = 0.10f)
+            )
             .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.horizontalGradient(
@@ -647,8 +706,14 @@ private fun TipsCard() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .shadow(
+                elevation = 3.dp,
+                shape = RoundedCornerShape(14.dp),
+                ambientColor = Brand.copy(alpha = 0.05f),
+                spotColor = Brand.copy(alpha = 0.08f)
+            )
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.7f))
+            .background(Color.White.copy(alpha = 0.85f))
             .padding(14.dp),
         verticalAlignment = Alignment.Top
     ) {
@@ -660,5 +725,52 @@ private fun TipsCard() {
             color = TextTertiary,
             textAlign = TextAlign.Start
         )
+    }
+}
+
+/** 与首页一致的柔和氛围：顶部浅蓝渐变 + 右上径向光斑，让卡片有“浮起”的空间感。 */
+@Composable
+private fun ScanAtmosphere() {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(BrandLighter.copy(alpha = 0.28f), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .size(240.dp)
+                .align(Alignment.TopEnd)
+                .offset(x = 80.dp, y = (-70).dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(listOf(BrandLight.copy(alpha = 0.28f), Color.Transparent))
+                )
+        )
+    }
+}
+
+/** 与首页一致的分区错落上滑入场（淡入 + 轻微上浮）。 */
+@Composable
+private fun EnterItem(
+    enterState: MutableTransitionState<Boolean>,
+    index: Int,
+    content: @Composable () -> Unit
+) {
+    AnimatedVisibility(
+        visibleState = enterState,
+        enter = fadeIn(
+            animationSpec = tween(ENTER_MS, delayMillis = index * ENTER_STAGGER_MS)
+        ) + slideInVertically(
+            animationSpec = tween(ENTER_MS, delayMillis = index * ENTER_STAGGER_MS),
+            initialOffsetY = { it / 10 }
+        )
+    ) {
+        content()
     }
 }
