@@ -5,8 +5,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * 百度地图 Place API 等可调参数。
- * <p>配置前缀 {@code mediwise.map}，写在 Nacos {@code mediwise.yaml}
- *（或本地 application.yml），避免 AK、检索词、半径、缓存等写死在代码里。</p>
+ * <p>配置前缀 {@code mediwise.map}，只从 Nacos {@code mediwise.yaml} 读取，
+ * 避免 AK、检索词、半径、缓存等写死在代码或本地 application.yml。</p>
  *
  * @author mediwise
  * @date 2026/12/08

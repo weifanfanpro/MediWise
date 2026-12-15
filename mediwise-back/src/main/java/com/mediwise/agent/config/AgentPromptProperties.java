@@ -4,8 +4,8 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * AI / 依尼全部提示词，对应 {@code agent/mediwise-agent-prompts.yaml}
- *（Nacos Data ID：mediwise-agent-prompts.yaml）。
+ * AI / 依尼全部提示词，仅从 Nacos 加载
+ *（Data ID：{@code mediwise-agent-prompts.yaml}；本地草稿见 {@code mediwise-back/nacos/}）。
  *
  * @author mediwise
  * @date 2026/12/10

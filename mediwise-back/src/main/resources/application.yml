@@ -1,9 +1,10 @@
 # ============================================================
-# 本地启动配置（Boot 3.4 + SCA 2023.0.3.x）
-# 业务：Nacos mediwise.yaml（数据源 / Redis / JWT / 提醒 / 地图等）
-# AI / Agent：Nacos + classpath
+# 启动引导（Boot 3.4 + SCA 2023.0.3.x）
+# 业务 / AI / 提示词一律只从 Nacos 拉取，本文件不放业务兜底：
+#   mediwise.yaml               → 数据源 / Redis / JWT / 提醒 / 地图等
 #   mediwise-agent.yaml         → 连接、模型、RAG、Embedding、DeepSeek
 #   mediwise-agent-prompts.yaml → 全部提示词
+# 本地草稿目录：mediwise-back/nacos/（不入库，仅用于编辑后发布）
 # ============================================================
 server:
   port: ${SERVER_PORT:8080}
@@ -11,10 +12,6 @@ server:
 spring:
   application:
     name: mediwise
-  servlet:
-    multipart:
-      max-file-size: 10MB
-      max-request-size: 20MB
   cloud:
     nacos:
       server-addr: ${NACOS_ADDR:132.232.245.216:8848}
@@ -25,40 +22,9 @@ spring:
         refresh-enabled: true
       discovery:
         enabled: false
-  # SCA 2023.0.1.3+ 必须显式 import，bootstrap 自动拼接 dataId 已失效
+  # 去掉 optional：Nacos 不可达或配置缺失时直接启动失败
   config:
     import:
-      - optional:classpath:agent/mediwise-agent.yaml
-      - optional:classpath:agent/mediwise-agent-prompts.yaml
-      - optional:nacos:mediwise.yaml?group=DEFAULT_GROUP&refreshEnabled=true
-      - optional:nacos:mediwise-agent.yaml?group=DEFAULT_GROUP&refreshEnabled=true
-      - optional:nacos:mediwise-agent-prompts.yaml?group=DEFAULT_GROUP&refreshEnabled=true
-
-# MyBatis SQL 控制台输出（Nacos 未覆盖时本地生效）
-mybatis-plus:
-  configuration:
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
-
-# 提醒规则 / 地图本地兜底（正式以 Nacos mediwise.yaml 为准；AI 不在此文件）
-mediwise:
-  reminder:
-    due-ahead-minutes: 30
-    overdue-after-minutes: 30
-    low-stock-days-threshold: 3
-    history-default-days: 7
-    missed-stats-cron: "0 5 0 * * ?"
-  map:
-    place-query: 药店
-    place-scope: 2
-    default-radius-meters: 3000
-    cache-minutes: 15
-    place-search-url: "https://api.map.baidu.com/place/v2/search?query={query}&location={lat},{lng}&radius={radius}&scope={scope}&output=json&ak={ak}"
-
-logging:
-  level:
-    root: info
-    com.mediwise: debug
-    com.mediwise.mapper: debug
-    org.springframework.web: info
-    org.springframework.web.servlet.DispatcherServlet: debug
-    com.alibaba.nacos: info
+      - nacos:mediwise.yaml?group=DEFAULT_GROUP&refreshEnabled=true
+      - nacos:mediwise-agent.yaml?group=DEFAULT_GROUP&refreshEnabled=true
+      - nacos:mediwise-agent-prompts.yaml?group=DEFAULT_GROUP&refreshEnabled=true

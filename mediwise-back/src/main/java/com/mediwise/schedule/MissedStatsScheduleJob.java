@@ -38,7 +38,7 @@ public class MissedStatsScheduleJob {
 
     /**
      * 汇总所有有提醒用户的本周漏服统计并落库。
-     * cron 来自 Nacos / 本地配置，修改后需重启（或配合 SchedulingConfigurer 热更新）。
+     * cron 来自 Nacos mediwise.yaml，修改后需重启（或配合 SchedulingConfigurer 热更新）。
      */
     @Scheduled(cron = "${mediwise.reminder.missed-stats-cron:0 5 0 * * ?}")
     public void aggregateWeeklyMissedStats() {

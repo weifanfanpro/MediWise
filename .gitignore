@@ -48,10 +48,9 @@ secrets/
 mediwise-back/target/
 **/target/
 !.mvn/wrapper/maven-wrapper.jar
-# 本地 Nacos / SQL / Agent 配置（含密钥与提示词，整目录不入库）
+# 本地 Nacos 草稿 / SQL（含密钥与提示词，整目录不入库；运行时只认 Nacos）
 mediwise-back/nacos/
 mediwise-back/sql/
-mediwise-back/src/main/resources/agent/
 
 
 # ---------- Android / Gradle（mediwise-app） ----------

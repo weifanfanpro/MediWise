@@ -5,8 +5,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * 用药提醒与看板相关的可调规则。
- * <p>配置前缀 {@code mediwise.reminder}，写在 Nacos {@code mediwise.yaml}
- *（或本地 application.yml）中，避免在业务代码里写死分钟数、天数、cron。</p>
+ * <p>配置前缀 {@code mediwise.reminder}，只从 Nacos {@code mediwise.yaml} 读取，
+ * 避免在业务代码或本地 application.yml 写死分钟数、天数、cron。</p>
  *
  * <pre>
  * 状态窗口示意（到点时刻 = 0）：
