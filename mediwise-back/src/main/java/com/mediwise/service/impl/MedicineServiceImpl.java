@@ -245,18 +245,22 @@ public class MedicineServiceImpl implements MedicineService {
     public WebVerifyResponse webVerify(Long medicineId) {
         deepSeekMedicineClient.ensureConfigured();
         Medicine medicine = getEntityById(medicineId);
-        String rawName = medicine.getTradeName();
-        String name = rawName == null ? null : rawName.trim();
-        if (name == null || name.isEmpty()) {
+        String tradeName = medicine.getTradeName();
+        String genericName = medicine.getGenericName();
+        String searchName = genericName != null && !genericName.isBlank()
+                ? genericName.trim()
+                : (tradeName == null ? null : tradeName.trim());
+        if (searchName == null || searchName.isEmpty()) {
             throw new BizException("药品名称缺失，无法联网复查");
         }
 
         // 搜索词控制在 128 字符内（DeepSeek 限制）
-        String query = truncateQuery("药品 " + name + " 说明书 用法用量 适应症 注意事项", 128);
-        List<WebSearchHitVO> hits = deepSeekMedicineClient.search(query, name);
+        // 优先通用名检索，避免品牌词（如 999）过于宽泛导致搜到无关网页。
+        String query = truncateQuery("药品 " + searchName + " 说明书 用法用量 适应症 注意事项 生产单位 批准文号", 128);
+        List<WebSearchHitVO> hits = deepSeekMedicineClient.search(query, searchName);
         MedicineSuggestionVO suggestion = null;
         if (!hits.isEmpty()) {
-            suggestion = deepSeekMedicineClient.suggestFromHits(name, hits);
+            suggestion = deepSeekMedicineClient.suggestFromHits(tradeName, genericName, hits);
         }
 
         return WebVerifyResponse.builder()

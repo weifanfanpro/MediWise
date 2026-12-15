@@ -12,6 +12,9 @@ import lombok.Data;
 @Data
 @Builder
 public class MedicineSuggestionVO {
+    private String tradeName;
+    private String genericName;
+    /** 兼容旧版 App，值与 tradeName 相同 */
     private String name;
     private String indication;
     private String dosageSummary;
@@ -23,4 +26,12 @@ public class MedicineSuggestionVO {
     private String mealTiming;
     private String warnings;
     private String contraindications;
+    private String suggestedSlots;
+    private String manufacturer;
+    private String approvalNumber;
+    private String category;
+    private Boolean isNationalDrug;
+    private String productionBatch;
+    private String productionDate;
+    private String expiryDate;
 }

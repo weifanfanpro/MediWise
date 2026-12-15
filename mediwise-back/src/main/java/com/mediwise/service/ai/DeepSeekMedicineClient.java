@@ -225,9 +225,12 @@ public class DeepSeekMedicineClient {
     }
 
     /** 用搜索摘要调用 Chat Completions 整理建议字段。 */
-    public MedicineSuggestionVO suggestFromHits(String medicineName, List<WebSearchHitVO> hits) {
+    public MedicineSuggestionVO suggestFromHits(String tradeName, String genericName,
+                                                List<WebSearchHitVO> hits) {
         StringBuilder sb = new StringBuilder();
-        sb.append("药名：").append(medicineName).append("\n\n搜索摘要：\n");
+        sb.append("商品名：").append(tradeName == null ? "" : tradeName)
+                .append("\n通用名：").append(genericName == null ? "" : genericName)
+                .append("\n\n搜索摘要：\n");
         int limit = Math.min(hits.size(), 5);
         for (int i = 0; i < limit; i++) {
             WebSearchHitVO hit = hits.get(i);
@@ -277,18 +280,30 @@ public class DeepSeekMedicineClient {
                 return null;
             }
             JSONObject obj = JSONUtil.parseObj(stripMarkdownFence(content));
+            String trade = blankToNull(obj.getStr("tradeName", obj.getStr("name")));
+            String approvalNumber = blankToNull(obj.getStr("approvalNumber"));
             return MedicineSuggestionVO.builder()
-                    .name(blankToNull(obj.getStr("name")))
+                    .tradeName(trade)
+                    .genericName(blankToNull(obj.getStr("genericName")))
+                    .name(trade)
                     .indication(blankToNull(obj.getStr("indication")))
                     .dosageSummary(blankToNull(obj.getStr("dosageSummary")))
                     .isQuantifiable(obj.getBool("isQuantifiable"))
-                    .doseText(blankToNull(obj.getStr("doseText")))
+                    .doseText(cleanDoseText(obj.getStr("doseText")))
                     .totalAmountText(blankToNull(obj.getStr("totalAmountText")))
                     .usageMethod(blankToNull(obj.getStr("usageMethod")))
                     .dailyFrequency(obj.getInt("dailyFrequency"))
                     .mealTiming(blankToNull(obj.getStr("mealTiming")))
+                    .suggestedSlots(blankToNull(obj.getStr("suggestedSlots")))
                     .warnings(readTextOrJoinArray(obj, "warnings"))
                     .contraindications(readTextOrJoinArray(obj, "contraindications"))
+                    .manufacturer(blankToNull(obj.getStr("manufacturer")))
+                    .approvalNumber(approvalNumber)
+                    .category(ApprovalNumberUtil.inferCategory(approvalNumber))
+                    .isNationalDrug(ApprovalNumberUtil.isNationalDrug(approvalNumber))
+                    .productionBatch(blankToNull(obj.getStr("productionBatch")))
+                    .productionDate(blankToNull(obj.getStr("productionDate")))
+                    .expiryDate(blankToNull(obj.getStr("expiryDate")))
                     .build();
         } catch (Exception e) {
             log.warn("联网复查结构化异常，仍返回搜索列表", e);

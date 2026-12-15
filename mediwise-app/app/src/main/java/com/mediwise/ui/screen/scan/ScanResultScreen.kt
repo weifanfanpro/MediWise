@@ -677,8 +677,8 @@ private fun WebVerifySection(
                             )
                         }
                         Spacer(Modifier.height(8.dp))
-                        // 与提示词固定 11 字段对齐，未识别显示「未识别」
-                        ResultField("药品名称", displayOrUnknown(it.name))
+                        ResultField("商品名称", displayOrUnknown(it.tradeName ?: it.name))
+                        ResultField("通用名称", displayOrUnknown(it.genericName))
                         ResultField("适应症", displayOrUnknown(it.indication))
                         ResultField("用量概要", displayOrUnknown(it.dosageSummary))
                         ResultField(
@@ -696,9 +696,16 @@ private fun WebVerifySection(
                             "每日次数",
                             it.dailyFrequency?.takeIf { n -> n > 0 }?.let { n -> "${n}次" } ?: "未识别"
                         )
-                        ResultField("服药时机", mealTimingLabel(it.mealTiming))
+                        ResultField("餐食", mealTimingLabel(it.mealTiming))
+                        ResultField("建议使用时段", displayOrUnknown(it.suggestedSlots))
                         ResultField("注意事项", displayOrUnknown(it.warnings), Warning)
                         ResultField("禁忌", displayOrUnknown(it.contraindications), Danger)
+                        ResultField("生产单位", displayOrUnknown(it.manufacturer))
+                        ResultField("批准文号", displayOrUnknown(it.approvalNumber))
+                        ResultField("分类", displayOrUnknown(it.category))
+                        ResultField("生产批号", displayOrUnknown(it.productionBatch))
+                        ResultField("生产日期", displayOrUnknown(it.productionDate))
+                        ResultField("有效期至", displayOrUnknown(it.expiryDate))
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = onApply,

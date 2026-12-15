@@ -132,6 +132,8 @@ data class WebVerifyResult(
 
 /** 联网建议字段（与扫药字段对齐，不含 id）。 */
 data class MedicineSuggestion(
+    @SerializedName("tradeName") val tradeName: String? = null,
+    @SerializedName("genericName") val genericName: String? = null,
     @SerializedName("name") val name: String? = null,
     @SerializedName("indication") val indication: String? = null,
     @SerializedName("dosageSummary") val dosageSummary: String? = null,
@@ -142,12 +144,26 @@ data class MedicineSuggestion(
     @SerializedName("dailyFrequency") val dailyFrequency: Int? = null,
     @SerializedName("mealTiming") val mealTiming: String? = null,
     @SerializedName("warnings") val warnings: String? = null,
-    @SerializedName("contraindications") val contraindications: String? = null
+    @SerializedName("contraindications") val contraindications: String? = null,
+    @SerializedName("suggestedSlots") val suggestedSlots: String? = null,
+    @SerializedName("manufacturer") val manufacturer: String? = null,
+    @SerializedName("approvalNumber") val approvalNumber: String? = null,
+    @SerializedName("category") val category: String? = null,
+    @SerializedName("isNationalDrug") val isNationalDrug: Boolean? = null,
+    @SerializedName("productionBatch") val productionBatch: String? = null,
+    @SerializedName("productionDate") val productionDate: String? = null,
+    @SerializedName("expiryDate") val expiryDate: String? = null
 )
 
 /** 将联网建议合并进当前识别结果（建议为 null 的字段保留原值）。 */
 fun MedicineInfo.applySuggestion(s: MedicineSuggestion): MedicineInfo = copy(
-    name = s.name?.takeIf { it.isNotBlank() } ?: name,
+    tradeName = s.tradeName?.takeIf { it.isNotBlank() }
+        ?: s.name?.takeIf { it.isNotBlank() }
+        ?: tradeName,
+    name = s.tradeName?.takeIf { it.isNotBlank() }
+        ?: s.name?.takeIf { it.isNotBlank() }
+        ?: name,
+    genericName = s.genericName ?: genericName,
     indication = s.indication ?: indication,
     dosageSummary = s.dosageSummary ?: dosageSummary,
     isQuantifiable = s.isQuantifiable ?: isQuantifiable,
@@ -157,7 +173,15 @@ fun MedicineInfo.applySuggestion(s: MedicineSuggestion): MedicineInfo = copy(
     dailyFrequency = s.dailyFrequency ?: dailyFrequency,
     mealTiming = s.mealTiming ?: mealTiming,
     warnings = s.warnings ?: warnings,
-    contraindications = s.contraindications ?: contraindications
+    contraindications = s.contraindications ?: contraindications,
+    suggestedSlots = s.suggestedSlots ?: suggestedSlots,
+    manufacturer = s.manufacturer ?: manufacturer,
+    approvalNumber = s.approvalNumber ?: approvalNumber,
+    category = s.category ?: category,
+    isNationalDrug = s.isNationalDrug ?: isNationalDrug,
+    productionBatch = s.productionBatch ?: productionBatch,
+    productionDate = s.productionDate ?: productionDate,
+    expiryDate = s.expiryDate ?: expiryDate
 )
 
 /** 附近药店。后端返回 List<Map>，字段按常见键名兜底。 */
