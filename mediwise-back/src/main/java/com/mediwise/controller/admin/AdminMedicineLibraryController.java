@@ -4,8 +4,13 @@ import com.mediwise.common.result.R;
 import com.mediwise.entity.MedicineLibrary;
 import com.mediwise.service.MedicineLibraryService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -49,5 +54,28 @@ public class AdminMedicineLibraryController {
     public R<Void> delete(@PathVariable Long id) {
         medicineLibraryService.delete(id);
         return R.ok();
+    }
+
+    /** Excel 批量导入药品库。 */
+    @PostMapping("/import")
+    public R<Map<String, Object>> importExcel(@RequestParam("file") MultipartFile file) {
+        return R.ok(medicineLibraryService.importExcel(file));
+    }
+
+    /** 下载 CSV 模板（Excel 可直接打开）。 */
+    @GetMapping("/import-template")
+    public ResponseEntity<byte[]> importTemplate() {
+        String csv = "商品名称,通用名称,批准文号,生产单位,分类,是否国药,适应症,用法用量摘要,每日次数,单次用量,药品总量,用药方式,能否量化,餐时,建议使用时段,注意事项,禁忌\n"
+                + "感康,复方氨酚烷胺片,国药准字H200xxxxx,示例药业,化学药品,是,感冒发热,口服一次1片一日3次,3,一次1片,24片,oral,能,after,\"morning,noon,evening\",过敏者慎用,对本品过敏者禁用\n";
+        byte[] bytes = csv.getBytes(StandardCharsets.UTF_8);
+        // Excel 识别 UTF-8：加 BOM
+        byte[] bom = new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
+        byte[] out = new byte[bom.length + bytes.length];
+        System.arraycopy(bom, 0, out, 0, bom.length);
+        System.arraycopy(bytes, 0, out, bom.length, bytes.length);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=medicine-library-template.csv")
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(out);
     }
 }

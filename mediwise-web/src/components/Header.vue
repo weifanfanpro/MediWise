@@ -40,11 +40,11 @@ const showDropdown = ref(false)
 
 const roleLabel = computed(() => {
   const map = {
-    ROLE_SUPER_ADMIN: '超级管理员',
-    ROLE_OPERATOR: '运营管理员',
-    ROLE_CS: '客服管理员',
-    ROLE_TECH: '技术管理员',
-    ROLE_FINANCE: '财务管理员'
+    super_admin: '超级管理员',
+    operator: '运营管理员',
+    cs: '客服管理员',
+    tech: '技术管理员',
+    finance: '财务管理员'
   }
   return map[appStore.role] || '管理员'
 })

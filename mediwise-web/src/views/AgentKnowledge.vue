@@ -15,62 +15,44 @@
     <p v-if="statusError" class="error-text">{{ statusError }}</p>
 
     <DataTable
-      title="本会话录入"
-      subtitle="字段与药品库一致；可选关联药品库条目，入库后自动标记「已进知识库」"
+      title="知识库文档"
+      subtitle="展示向量库全部已录入文档"
       :columns="columns"
-      :data="recentLogs"
+      :data="docRows"
       :show-pagination="false"
     >
       <template #actions>
+        <button class="btn btn-secondary" :disabled="loadingDocs" @click="loadDocs">
+          {{ loadingDocs ? '刷新中…' : '刷新列表' }}
+        </button>
         <button class="btn btn-primary" @click="openAdd">
           <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16"><path d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"/></svg>
           录入知识
         </button>
       </template>
 
-      <template #cell-result="{ row }">
-        <span class="status-badge" :class="row.ok ? 'active' : 'inactive'">{{ row.ok ? '已保存' : '失败' }}</span>
+      <template #filters>
+        <input v-model="searchQuery" type="text" placeholder="搜索商品名 / 通用名 / 批准文号…" class="filter-input" />
+      </template>
+
+      <template #cell-libraryId="{ value }">
+        <span>{{ value != null ? `ID ${value}` : '-' }}</span>
+      </template>
+
+      <template #cell-source="{ value }">
+        <span class="source-tag">{{ sourceLabel(value) }}</span>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <div class="action-btns">
+          <button class="icon-btn danger" title="从知识库删除" :disabled="deletingId === row.docId" @click="deleteDoc(row)">
+            <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9z" clip-rule="evenodd"/></svg>
+          </button>
+        </div>
       </template>
     </DataTable>
-
-    <section class="panel probe-card">
-      <header class="probe-head">
-        <h2>试问效果</h2>
-        <p>模拟用户提问，查看知识库命中内容（不调用大模型回答）</p>
-      </header>
-      <div class="probe-row">
-        <input
-          v-model="searchQuery"
-          type="text"
-          class="filter-input grow"
-          placeholder="例如：阿莫西林饭前还是饭后吃？"
-          @keyup.enter="runSearch"
-        />
-        <input
-          v-model="searchDrug"
-          type="text"
-          class="filter-input narrow"
-          placeholder="限定药名（可选）"
-        />
-        <button class="btn btn-primary" :disabled="searching || !searchQuery.trim()" @click="runSearch">
-          {{ searching ? '查询中…' : '试问' }}
-        </button>
-      </div>
-      <p v-if="searchMsg" class="hint-text">{{ searchMsg }}</p>
-      <div v-if="hits.length" class="hits-list">
-        <div class="hit" v-for="(h, i) in hits" :key="i">
-          <div class="hit-meta">
-            第 {{ i + 1 }} 条
-            <template v-if="h.metadata?.trade_name || h.metadata?.drug_name">
-              · {{ h.metadata.trade_name || h.metadata.drug_name }}
-            </template>
-            <template v-if="h.metadata?.generic_name"> · {{ h.metadata.generic_name }}</template>
-            <template v-if="h.score != null"> · 相关度 {{ formatScore(h.score) }}</template>
-          </div>
-          <pre class="hit-body">{{ h.content }}</pre>
-        </div>
-      </div>
-    </section>
+    <p v-if="saveHint" class="hint-text">{{ saveHint }}</p>
+    <p v-if="docsError" class="error-text">{{ docsError }}</p>
 
     <Teleport to="body">
       <transition name="modal">
@@ -82,9 +64,17 @@
             </div>
             <div class="modal-body">
               <p class="modal-tip">
-                填写字段与「药品库」相同。系统会拼成结构化文本写入向量库；若关联了药品库条目，成功后会标记为已进知识库。
+                填写字段与「药品库」相同。系统会拼成结构化文本写入向量库；若关联了药品库条目或勾选「同时录入药品库」，成功后会同步药品库标记。
               </p>
               <div class="form-grid">
+                <div class="form-group full sync-row">
+                  <label class="sync-toggle">
+                    <input v-model="syncToLibrary" type="checkbox" :disabled="form.libraryId != null" />
+                    <span>同时录入药品库</span>
+                  </label>
+                  <span class="sync-hint" v-if="form.libraryId != null">已关联药品库条目，无需再勾选</span>
+                  <span class="sync-hint" v-else>勾选后会先新增药品库再写入知识库</span>
+                </div>
                 <div class="form-group full">
                   <label>关联药品库（可选）</label>
                   <select v-model="form.libraryId" class="form-input" @change="onPickLibrary">
@@ -104,8 +94,14 @@
                   <input v-model="form.genericName" type="text" class="form-input" placeholder="例如：复方氨酚烷胺片" />
                 </div>
                 <div class="form-group">
-                  <label>批准文号</label>
-                  <input v-model="form.approvalNumber" type="text" class="form-input" placeholder="国药准字H…" @blur="onApprovalBlur" />
+                  <label>批准文号 <span class="required">*</span></label>
+                  <input
+                    v-model="form.approvalNumber"
+                    type="text"
+                    class="form-input"
+                    placeholder="国药准字H…"
+                    @input="syncFromApproval"
+                  />
                 </div>
                 <div class="form-group">
                   <label>生产单位</label>
@@ -113,17 +109,11 @@
                 </div>
                 <div class="form-group">
                   <label>分类</label>
-                  <select v-model="form.category" class="form-input">
-                    <option value="">未指定</option>
-                    <option v-for="c in categoryOptions" :key="c" :value="c">{{ c }}</option>
-                  </select>
+                  <input :value="form.category || '根据批准文号自动识别'" type="text" class="form-input" disabled />
                 </div>
                 <div class="form-group">
                   <label>是否国药</label>
-                  <select v-model="form.isNationalDrug" class="form-input">
-                    <option :value="true">是</option>
-                    <option :value="false">否</option>
-                  </select>
+                  <input :value="form.isNationalDrug ? '是' : '否'" type="text" class="form-input" disabled />
                 </div>
                 <div class="form-group full">
                   <label>适应症</label>
@@ -210,9 +200,9 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import DataTable from '../components/DataTable.vue'
 import SuggestedSlotsPicker from '../components/SuggestedSlotsPicker.vue'
-import { get, post } from '../utils/request'
+import { get, post, del } from '../utils/request'
+import { confirmDialog, alertDialog, toast } from '../utils/dialog'
 
-const categoryOptions = ['化学药品', '中成药', '生物制品', '进口药品', '保健药品', '体外诊断试剂', '药用辅料', '其他']
 const usageOptions = [
   { value: 'oral', label: '口服' },
   { value: 'topical', label: '外用' },
@@ -231,6 +221,9 @@ const status = ref(null)
 const statusError = ref('')
 const loadingStatus = ref(false)
 const libraryOptions = ref([])
+
+/** 列表上方开关：录入时是否同步新建药品库 */
+const syncToLibrary = ref(false)
 
 const showModal = ref(false)
 const emptyForm = {
@@ -259,20 +252,31 @@ const ingesting = ref(false)
 const ingestMsg = ref('')
 const ingestFailed = ref(false)
 
+const saveHint = ref('')
+const docs = ref([])
+const loadingDocs = ref(false)
+const docsError = ref('')
 const searchQuery = ref('')
-const searchDrug = ref('')
-const searching = ref(false)
-const searchMsg = ref('')
-const hits = ref([])
-const recentLogs = ref([])
+const deletingId = ref('')
 
 const columns = [
-  { key: 'time', label: '时间', width: '100px' },
-  { key: 'drugName', label: '药品' },
-  { key: 'chunkCount', label: '分段数', width: '80px' },
-  { key: 'linked', label: '关联药品库', width: '110px' },
-  { key: 'result', label: '状态', width: '80px' }
+  { key: 'displayName', label: '药品', width: '180px' },
+  { key: 'approvalNumber', label: '批准文号', width: '150px' },
+  { key: 'chunkCount', label: '块数', width: '70px' },
+  { key: 'libraryId', label: '关联药品库', width: '110px' },
+  { key: 'source', label: '来源', width: '100px' },
+  { key: 'docId', label: '文档 ID' },
+  { key: 'actions', label: '操作', width: '72px' }
 ]
+
+const docRows = computed(() => {
+  const q = searchQuery.value.trim()
+  if (!q) return docs.value
+  return docs.value.filter(d =>
+    [d.displayName, d.tradeName, d.genericName, d.approvalNumber, d.docId]
+      .some(v => (v || '').includes(q))
+  )
+})
 
 const ready = computed(() => {
   const s = status.value
@@ -286,7 +290,7 @@ const statusTitle = computed(() => {
 const statusDesc = computed(() => {
   const s = status.value
   if (!s) return '请稍候'
-  if (ready.value) return '可按药品库同套字段录入；关联药品库后会同步「已进知识库」标记'
+  if (ready.value) return '列表为向量库全量文档；录入时可选择是否同步写入药品库'
   const reasons = []
   if (!s.agentEnabled) reasons.push('Agent 未开启')
   if (!s.ragEnabled) reasons.push('知识检索未开启')
@@ -295,13 +299,21 @@ const statusDesc = computed(() => {
   return reasons.length ? `原因：${reasons.join('、')}` : '请检查服务配置后刷新'
 })
 
-function onApprovalBlur() {
+function sourceLabel(v) {
+  if (v === 'library_batch') return '药品库批量'
+  if (v === 'manual') return '手动录入'
+  if (v === 'library') return '药品库'
+  return v || '-'
+}
+
+function syncFromApproval() {
   const text = form.approvalNumber || ''
   form.isNationalDrug = text.includes('国药准字')
   const m = text.match(/国药准字\s*([A-Za-z])/i)
   if (m) {
-    const cat = letterCategory[m[1].toUpperCase()]
-    if (cat) form.category = cat
+    form.category = letterCategory[m[1].toUpperCase()] || '其他'
+  } else {
+    form.category = text.trim() ? '其他' : ''
   }
 }
 
@@ -330,6 +342,7 @@ function onPickLibrary() {
     category: row.category || '',
     isNationalDrug: !!row.isNationalDrug
   })
+  syncFromApproval()
 }
 
 function openAdd() {
@@ -357,11 +370,55 @@ async function loadStatus() {
   }
 }
 
+async function loadDocs() {
+  loadingDocs.value = true
+  docsError.value = ''
+  try {
+    const list = (await get('/admin/agent/knowledge/docs', null, { timeout: 60000 })) || []
+    docs.value = list.map(d => ({
+      ...d,
+      id: d.docId,
+      displayName: d.displayName || d.tradeName || d.genericName || d.docId,
+      approvalNumber: d.approvalNumber || '-',
+      chunkCount: d.chunkCount ?? 0
+    }))
+  } catch (e) {
+    docsError.value = e.message || '文档列表拉取失败'
+    docs.value = []
+  } finally {
+    loadingDocs.value = false
+  }
+}
+
 async function loadLibraries() {
   try {
     libraryOptions.value = (await get('/admin/medicine-library/list')) || []
   } catch (e) {
     console.error(e)
+  }
+}
+
+async function deleteDoc(row) {
+  const name = row.displayName || row.tradeName || row.docId
+  const ok = await confirmDialog(`确定从知识库删除「${name}」？此操作不可恢复。`, {
+    title: '删除知识文档',
+    tone: 'danger',
+    confirmText: '删除'
+  })
+  if (!ok) return
+  deletingId.value = row.docId
+  saveHint.value = ''
+  try {
+    const res = await del('/admin/agent/knowledge/docs', { docId: row.docId })
+    saveHint.value = `已删除「${name}」`
+      + (res?.deleted ? `（${res.deleted} 段）` : '')
+      + (res?.libraryUnmarked ? '，并已将关联药品库改回「未进知识库」' : '')
+    toast('已从知识库删除', { tone: 'success' })
+    await loadDocs()
+  } catch (e) {
+    await alertDialog('删除失败: ' + (e.message || '未知错误'), { title: '删除失败', tone: 'danger' })
+  } finally {
+    deletingId.value = ''
   }
 }
 
@@ -371,15 +428,23 @@ async function saveKnowledge() {
     ingestFailed.value = true
     return
   }
+  if (!form.approvalNumber?.trim()) {
+    ingestMsg.value = '请填写批准文号'
+    ingestFailed.value = true
+    return
+  }
+  syncFromApproval()
   ingesting.value = true
   ingestMsg.value = ''
   ingestFailed.value = false
   try {
+    const wantSync = syncToLibrary.value && form.libraryId == null
     const payload = {
       libraryId: form.libraryId || undefined,
+      syncToLibrary: wantSync || undefined,
       tradeName: form.tradeName?.trim() || undefined,
       genericName: form.genericName?.trim() || undefined,
-      approvalNumber: form.approvalNumber?.trim() || undefined,
+      approvalNumber: form.approvalNumber.trim(),
       manufacturer: form.manufacturer?.trim() || undefined,
       indication: form.indication?.trim() || undefined,
       dosageSummary: form.dosageSummary?.trim() || undefined,
@@ -398,23 +463,12 @@ async function saveKnowledge() {
       source: 'manual'
     }
     const res = await post('/admin/agent/knowledge/ingest/text', payload, { timeout: 120000 })
-    const now = new Date()
-    const time = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`
     const name = res.displayName || form.tradeName || form.genericName
-    recentLogs.value = [
-      {
-        time,
-        drugName: name,
-        chunkCount: res.chunkCount,
-        linked: form.libraryId ? `ID ${form.libraryId}` : '-',
-        ok: true
-      },
-      ...recentLogs.value
-    ].slice(0, 50)
     showModal.value = false
-    searchMsg.value = `已保存「${name}」，分成 ${res.chunkCount} 段`
-      + (res.libraryMarkedInKb ? '，并已标记药品库为「已进知识库」' : '')
-    await loadStatus()
+    saveHint.value = `已保存「${name}」（整药一条，含禁忌等全字段）`
+      + (res.libraryMarkedInKb ? '，并已同步药品库「已进知识库」' : '')
+      + (wantSync ? '（已同时写入药品库）' : '')
+    await Promise.all([loadStatus(), loadDocs()])
   } catch (e) {
     ingestFailed.value = true
     ingestMsg.value = e.message || '保存失败'
@@ -423,37 +477,9 @@ async function saveKnowledge() {
   }
 }
 
-async function runSearch() {
-  if (!searchQuery.value.trim()) return
-  searching.value = true
-  searchMsg.value = ''
-  hits.value = []
-  try {
-    hits.value = await post(
-      '/admin/agent/knowledge/search',
-      {
-        query: searchQuery.value.trim(),
-        drugName: searchDrug.value.trim() || undefined
-      },
-      { timeout: 60000 }
-    ) || []
-    searchMsg.value = hits.value.length
-      ? `找到 ${hits.value.length} 段相关内容`
-      : '没有找到相关内容，可换个问法或先录入知识'
-  } catch (e) {
-    searchMsg.value = e.message || '试问失败'
-  } finally {
-    searching.value = false
-  }
-}
-
-function formatScore(v) {
-  if (v == null) return '-'
-  return Number(v).toFixed(2)
-}
-
 onMounted(() => {
   loadStatus()
+  loadDocs()
   loadLibraries()
 })
 </script>
@@ -485,27 +511,33 @@ onMounted(() => {
 .status-title { margin: 0; font-size: 0.95rem; font-weight: 600; color: var(--text-primary); }
 .status-desc { margin: 4px 0 0; font-size: 0.82rem; color: var(--text-tertiary); line-height: 1.4; }
 
-.filter-input.grow { flex: 1; min-width: 200px; }
-.filter-input.narrow { width: 160px; min-width: 120px; flex: 0 0 auto; }
-.hint-text { font-size: 13px; color: var(--text-secondary); margin: 8px 0 0; }
-.hint-text.error, .error-text { color: #C03535; margin: 0; }
+.sync-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  margin-right: 4px;
+}
+.sync-toggle input { width: 15px; height: 15px; accent-color: var(--primary); }
+.sync-row {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.sync-hint { font-size: 0.78rem; color: var(--text-tertiary); font-weight: 400; }
 
-.probe-card { padding: 18px 20px; }
-.probe-head h2 { margin: 0; font-size: 1rem; font-weight: 600; }
-.probe-head p { margin: 6px 0 0; font-size: 0.82rem; color: var(--text-tertiary); }
-.probe-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; align-items: center; }
-.hits-list { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
-.hit {
-  border: 1px solid var(--border-light);
-  border-radius: 10px;
-  padding: 10px 12px;
-  background: var(--bg-muted);
+.source-tag {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
 }
-.hit-meta { font-size: 12px; color: var(--text-tertiary); margin-bottom: 6px; }
-.hit-body {
-  margin: 0; white-space: pre-wrap; font-size: 13px; line-height: 1.5;
-  font-family: inherit; color: var(--text-primary);
-}
+
+.hint-text { font-size: 13px; color: var(--text-secondary); margin: 0; }
+.hint-text.error, .error-text { color: #C03535; margin: 0; }
 
 .modal-tip {
   margin: 0 0 18px; padding: 12px 14px; border-radius: 10px;
@@ -518,18 +550,14 @@ onMounted(() => {
 .form-group label { font-size: 0.82rem; font-weight: 600; color: var(--text-secondary); }
 .required { color: #EF4444; }
 .form-input.textarea { resize: vertical; min-height: 64px; }
-
-.status-badge {
-  display: inline-block; padding: 3px 10px; border-radius: var(--radius-full);
-  font-size: 0.78rem; font-weight: 500;
+.form-input:disabled {
+  background: var(--bg-muted, #f1f5f9);
+  color: var(--text-secondary);
+  cursor: not-allowed;
 }
-.status-badge.active { background: rgba(16,185,129,0.1); color: #059669; }
-.status-badge.inactive { background: rgba(148,163,184,0.18); color: #64748b; }
 
 @media (max-width: 720px) {
   .status-bar { flex-direction: column; align-items: stretch; }
-  .probe-row { flex-direction: column; align-items: stretch; }
-  .filter-input.narrow { width: 100%; }
   .form-grid { grid-template-columns: 1fr; }
 }
 </style>

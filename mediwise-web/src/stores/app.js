@@ -11,7 +11,8 @@ export const useAppStore = defineStore('app', () => {
   const role = ref(localStorage.getItem('admin_role') || '')
 
   const isLoggedIn = computed(() => !!token.value)
-  const isSuperAdmin = computed(() => role.value === 'ROLE_SUPER_ADMIN')
+  // 与后端 AppConstants.ROLE_SUPER_ADMIN = "super_admin" 对齐
+  const isSuperAdmin = computed(() => role.value === 'super_admin')
 
   function toggleSidebar() {
     sidebarCollapsed.value = !sidebarCollapsed.value

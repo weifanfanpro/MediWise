@@ -7,7 +7,6 @@ import com.mediwise.mapper.MallProductMapper;
 import com.mediwise.mapper.UserFeedbackMapper;
 import com.mediwise.mapper.UserMapper;
 import com.mediwise.service.AdminDashboardService;
-import com.mediwise.service.PointsService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -29,7 +28,6 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
     private final MallOrderMapper orderMapper;
     private final MallProductMapper productMapper;
     private final UserFeedbackMapper feedbackMapper;
-    private final PointsService pointsService;
 
     /**
      * {@inheritDoc}
@@ -52,21 +50,5 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
         return feedbackMapper.selectList(
                 new LambdaQueryWrapper<UserFeedback>()
                         .orderByDesc(UserFeedback::getCreatedAt));
-    }
-
-    /**
-     * {@inheritDoc}
-     * <p>实现：复用 PointsService，流水类型 admin_adjust。</p>
-     */
-    @Override
-    public void adjustPoints(Map<String, Object> body) {
-        String userId = (String) body.get("userId");
-        Integer points = (Integer) body.get("points");
-        String reason = (String) body.get("reason");
-        if (points > 0) {
-            pointsService.addPoints(userId, points, "admin_adjust", reason);
-        } else if (points < 0) {
-            pointsService.deductPoints(userId, -points, "admin_adjust", reason);
-        }
     }
 }

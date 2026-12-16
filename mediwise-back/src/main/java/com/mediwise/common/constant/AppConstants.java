@@ -73,9 +73,12 @@ public class AppConstants {
     public static final String SLOT_NOON = "noon";
     public static final String SLOT_EVENING = "evening";
 
-    // 管理员角色
+    // 管理员角色（与管理端前端约定一致）
     public static final String ROLE_SUPER_ADMIN = "super_admin";
     public static final String ROLE_OPERATOR = "operator";
+    public static final String ROLE_CS = "cs";
+    public static final String ROLE_TECH = "tech";
+    public static final String ROLE_FINANCE = "finance";
 
     /** 药品库 status：已写入依尼知识库 */
     public static final String LIB_STATUS_IN_KB = "in_kb";

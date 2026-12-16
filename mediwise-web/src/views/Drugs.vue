@@ -9,12 +9,30 @@
 
     <DataTable
       title="药品列表"
-      subtitle="药品信息库维护；「知识库」列表示是否已写入依尼向量库"
+      subtitle="药品信息库维护；可 Excel 导入，多选后批量写入知识库"
       :columns="columns"
       :data="filteredDrugs"
       :show-pagination="false"
     >
       <template #actions>
+        <button class="btn btn-secondary" :disabled="importing" @click="downloadTemplate">下载模板</button>
+        <button class="btn btn-secondary" :disabled="importing" @click="triggerImport">
+          {{ importing ? '导入中…' : 'Excel 导入' }}
+        </button>
+        <input
+          ref="fileInput"
+          type="file"
+          accept=".xlsx,.xls,.csv"
+          class="hidden-file"
+          @change="onImportFile"
+        />
+        <button
+          class="btn btn-secondary"
+          :disabled="!selectedIds.length || batching"
+          @click="batchIngest"
+        >
+          {{ batching ? '导入知识库中…' : `批量导入知识库${selectedIds.length ? `（${selectedIds.length}）` : ''}` }}
+        </button>
         <button class="btn btn-primary" @click="openAdd">
           <svg viewBox="0 0 20 20" fill="currentColor" width="16" height="16"><path d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"/></svg>
           添加药品
@@ -22,6 +40,10 @@
       </template>
 
       <template #filters>
+        <label class="select-all" v-if="selectableRows.length">
+          <input type="checkbox" :checked="allSelectableChecked" @change="toggleSelectAll" />
+          全选未进库（{{ selectableRows.length }}）
+        </label>
         <input v-model="searchQuery" type="text" placeholder="搜索商品名 / 通用名 / 批准文号…" class="filter-input" />
         <select v-model="categoryFilter" class="filter-select">
           <option value="">全部分类</option>
@@ -32,6 +54,17 @@
           <option value="in_kb">已进知识库</option>
           <option value="not_in_kb">未进知识库</option>
         </select>
+      </template>
+
+      <template #cell-select="{ row }">
+        <input
+          type="checkbox"
+          class="row-check"
+          :checked="selectedIds.includes(row.id)"
+          :disabled="row.status === 'in_kb'"
+          :title="row.status === 'in_kb' ? '已在知识库' : '选择'"
+          @change="toggleSelect(row)"
+        />
       </template>
 
       <template #cell-tradeName="{ row }">
@@ -65,6 +98,7 @@
         </div>
       </template>
     </DataTable>
+    <p v-if="batchHint" class="hint-text">{{ batchHint }}</p>
 
     <Teleport to="body">
       <transition name="modal">
@@ -89,13 +123,13 @@
                   <input v-model="form.genericName" type="text" placeholder="例如：复方氨酚烷胺片" class="form-input" />
                 </div>
                 <div class="form-group">
-                  <label>批准文号</label>
+                  <label>批准文号 <span class="required">*</span></label>
                   <input
                     v-model="form.approvalNumber"
                     type="text"
                     placeholder="例如：国药准字H200xxxxx"
                     class="form-input"
-                    @blur="onApprovalBlur"
+                    @input="syncFromApproval"
                   />
                 </div>
                 <div class="form-group">
@@ -103,18 +137,12 @@
                   <input v-model="form.manufacturer" type="text" class="form-input" />
                 </div>
                 <div class="form-group">
-                  <label>分类（批准文号字母类别）</label>
-                  <select v-model="form.category" class="form-input">
-                    <option value="">未指定</option>
-                    <option v-for="c in categoryOptions" :key="c" :value="c">{{ c }}</option>
-                  </select>
+                  <label>分类</label>
+                  <input :value="form.category || '根据批准文号自动识别'" type="text" class="form-input" disabled />
                 </div>
                 <div class="form-group">
                   <label>是否国药</label>
-                  <select v-model="form.isNationalDrug" class="form-input">
-                    <option :value="true">是</option>
-                    <option :value="false">否</option>
-                  </select>
+                  <input :value="form.isNationalDrug ? '是' : '否'" type="text" class="form-input" disabled />
                 </div>
                 <div class="form-group full">
                   <label>适应症</label>
@@ -189,7 +217,8 @@
 import { ref, computed, onMounted } from 'vue'
 import DataTable from '../components/DataTable.vue'
 import SuggestedSlotsPicker from '../components/SuggestedSlotsPicker.vue'
-import { get, post, del } from '@/utils/request'
+import { get, post, del, upload, download } from '@/utils/request'
+import { confirmDialog, alertDialog, toast } from '@/utils/dialog'
 
 const categoryOptions = ['化学药品', '中成药', '生物制品', '进口药品', '保健药品', '体外诊断试剂', '药用辅料', '其他']
 const usageOptions = [
@@ -213,6 +242,11 @@ const categoryFilter = ref('')
 const statusFilter = ref('')
 const showModal = ref(false)
 const editingDrug = ref(null)
+const selectedIds = ref([])
+const fileInput = ref(null)
+const importing = ref(false)
+const batching = ref(false)
+const batchHint = ref('')
 const emptyForm = {
   tradeName: '',
   genericName: '',
@@ -242,6 +276,7 @@ const summary = computed(() => [
 ])
 
 const columns = [
+  { key: 'select', label: '', width: '44px' },
   { key: 'tradeName', label: '商品名称', width: '200px' },
   { key: 'category', label: '分类', width: '110px' },
   { key: 'approvalNumber', label: '批准文号', width: '160px' },
@@ -265,18 +300,48 @@ const filteredDrugs = computed(() =>
   })
 )
 
+const selectableRows = computed(() =>
+  filteredDrugs.value.filter(d => d.status !== 'in_kb')
+)
+
+const allSelectableChecked = computed(() => {
+  const ids = selectableRows.value.map(d => d.id)
+  return ids.length > 0 && ids.every(id => selectedIds.value.includes(id))
+})
+
 function inferFromApproval(approvalNumber) {
   const text = approvalNumber || ''
   const national = text.includes('国药准字')
   const m = text.match(/国药准字\s*([A-Za-z])/i)
-  const category = m ? (letterCategory[m[1].toUpperCase()] || '') : ''
+  const category = m ? (letterCategory[m[1].toUpperCase()] || '其他') : (text.trim() ? '其他' : '')
   return { national, category }
 }
 
-function onApprovalBlur() {
+function syncFromApproval() {
   const { national, category } = inferFromApproval(form.value.approvalNumber)
   form.value.isNationalDrug = national
-  if (category) form.value.category = category
+  form.value.category = category
+}
+
+function toggleSelect(row) {
+  if (row.status === 'in_kb') return
+  const id = row.id
+  if (selectedIds.value.includes(id)) {
+    selectedIds.value = selectedIds.value.filter(x => x !== id)
+  } else {
+    selectedIds.value = [...selectedIds.value, id]
+  }
+}
+
+function toggleSelectAll(e) {
+  const checked = e.target.checked
+  const ids = selectableRows.value.map(d => d.id)
+  if (checked) {
+    selectedIds.value = [...new Set([...selectedIds.value, ...ids])]
+  } else {
+    const drop = new Set(ids)
+    selectedIds.value = selectedIds.value.filter(id => !drop.has(id))
+  }
 }
 
 function openAdd() {
@@ -293,12 +358,16 @@ function openEdit(row) {
     isQuantifiable: !!row.isQuantifiable,
     isNationalDrug: !!row.isNationalDrug
   }
+  syncFromApproval()
   showModal.value = true
 }
 
 async function loadDrugs() {
   try {
     drugs.value = await get('/admin/medicine-library/list')
+    // 清理已不存在的选中项
+    const alive = new Set(drugs.value.map(d => d.id))
+    selectedIds.value = selectedIds.value.filter(id => alive.has(id))
   } catch (e) {
     console.error('加载药品库失败:', e)
   }
@@ -306,28 +375,102 @@ async function loadDrugs() {
 
 async function saveDrug() {
   if (!form.value.tradeName?.trim()) {
-    alert('请输入药品商品名称')
+    await alertDialog('请输入药品商品名称', { title: '请完善信息', tone: 'warn' })
+    return
+  }
+  if (!form.value.approvalNumber?.trim()) {
+    await alertDialog('请输入批准文号', { title: '请完善信息', tone: 'warn' })
     return
   }
   try {
+    syncFromApproval()
     const payload = { ...form.value }
     delete payload.status
     await post('/admin/medicine-library', payload)
     showModal.value = false
+    toast('保存成功', { tone: 'success' })
     await loadDrugs()
   } catch (e) {
-    alert('保存失败: ' + (e.message || '未知错误'))
+    await alertDialog('保存失败: ' + (e.message || '未知错误'), { title: '保存失败', tone: 'danger' })
   }
 }
 
 async function deleteDrug(row) {
   const title = row.tradeName || row.genericName || '该药品'
-  if (!confirm(`确定删除药品「${title}」？此操作不可恢复。`)) return
+  const ok = await confirmDialog(`确定删除药品「${title}」？此操作不可恢复。`, {
+    title: '删除药品',
+    tone: 'danger',
+    confirmText: '删除'
+  })
+  if (!ok) return
   try {
     await del(`/admin/medicine-library/${row.id}`)
+    toast('已删除', { tone: 'success' })
     await loadDrugs()
   } catch (e) {
-    alert('删除失败: ' + (e.message || '未知错误'))
+    await alertDialog('删除失败: ' + (e.message || '未知错误'), { title: '删除失败', tone: 'danger' })
+  }
+}
+
+function triggerImport() {
+  fileInput.value?.click()
+}
+
+async function downloadTemplate() {
+  try {
+    await download('/admin/medicine-library/import-template', 'medicine-library-template.csv')
+  } catch (e) {
+    await alertDialog('模板下载失败: ' + (e.message || '未知错误'), { title: '下载失败', tone: 'danger' })
+  }
+}
+
+async function onImportFile(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  importing.value = true
+  batchHint.value = ''
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await upload('/admin/medicine-library/import', fd)
+    const failMsg = (res.errors || []).slice(0, 5).join('；')
+    batchHint.value = `Excel 导入完成：成功 ${res.success || 0}，失败 ${res.failed || 0}`
+      + (failMsg ? `。${failMsg}` : '')
+    toast('Excel 导入完成', { tone: 'success' })
+    await loadDrugs()
+  } catch (err) {
+    await alertDialog('导入失败: ' + (err.message || '未知错误'), { title: '导入失败', tone: 'danger' })
+  } finally {
+    importing.value = false
+  }
+}
+
+async function batchIngest() {
+  if (!selectedIds.value.length) return
+  const ok = await confirmDialog(
+    `将选中的 ${selectedIds.value.length} 条药品写入知识库？已在库的会自动跳过。`,
+    { title: '批量写入知识库', tone: 'warn', confirmText: '写入知识库' }
+  )
+  if (!ok) return
+  batching.value = true
+  batchHint.value = ''
+  try {
+    const res = await post(
+      '/admin/agent/knowledge/ingest/from-library',
+      { ids: selectedIds.value },
+      { timeout: 300000 }
+    )
+    const failMsg = (res.errors || []).slice(0, 5).join('；')
+    batchHint.value = `批量导入知识库：成功 ${res.success || 0}，跳过 ${res.skipped || 0}，失败 ${res.failed || 0}`
+      + (failMsg ? `。${failMsg}` : '')
+    selectedIds.value = []
+    toast('批量写入已完成', { tone: 'success' })
+    await loadDrugs()
+  } catch (e) {
+    await alertDialog('批量导入失败: ' + (e.message || '未知错误'), { title: '导入失败', tone: 'danger' })
+  } finally {
+    batching.value = false
   }
 }
 
@@ -373,4 +516,32 @@ onMounted(loadDrugs)
   line-height: 1.45;
 }
 .form-input.textarea { resize: vertical; min-height: 64px; }
+.form-input:disabled {
+  background: var(--bg-muted, #f1f5f9);
+  color: var(--text-secondary);
+  cursor: not-allowed;
+}
+.required { color: #EF4444; }
+
+.hidden-file { display: none; }
+.row-check { width: 15px; height: 15px; accent-color: var(--primary); cursor: pointer; }
+.row-check:disabled { cursor: not-allowed; opacity: 0.4; }
+
+.select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  margin-right: 8px;
+}
+.select-all input { width: 15px; height: 15px; accent-color: var(--primary); }
+
+.hint-text {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
 </style>

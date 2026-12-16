@@ -118,20 +118,60 @@ public class AdminAuthServiceImpl implements AdminAuthService {
 
     /**
      * {@inheritDoc}
+     * <p>仅超级管理员可创建；角色白名单不含 super_admin，避免越权提权。</p>
      */
     @Override
     public void create(String authorization, Map<String, String> body) {
         requireSuperAdmin(authorization, "无权创建管理员");
 
+        String username = body == null ? null : body.get("username");
+        String password = body == null ? null : body.get("password");
+        if (username == null || username.isBlank()) {
+            throw new BizException("请填写用户名");
+        }
+        username = username.trim();
+        if ("admin".equalsIgnoreCase(username)) {
+            throw new BizException("该用户名为系统保留");
+        }
+        if (password == null || password.isBlank()) {
+            throw new BizException("请填写密码");
+        }
+        if (password.length() < 6) {
+            throw new BizException("密码至少 6 位");
+        }
+
+        Long exists = accountMapper.selectCount(
+                new LambdaQueryWrapper<AdminAccount>()
+                        .eq(AdminAccount::getUsername, username));
+        if (exists != null && exists > 0) {
+            throw new BizException("用户名已存在");
+        }
+
+        String role = body.getOrDefault("role", ROLE_OPERATOR);
+        if (role == null || role.isBlank()) {
+            role = ROLE_OPERATOR;
+        }
+        if (!isAssignableAdminRole(role)) {
+            throw new BizException("无效的角色");
+        }
+
         AdminAccount admin = new AdminAccount();
-        admin.setUsername(body.get("username"));
-        admin.setPasswordHash(DigestUtil.sha256Hex(body.get("password")));
-        admin.setRole(body.getOrDefault("role", ROLE_OPERATOR));
+        admin.setUsername(username);
+        admin.setPasswordHash(DigestUtil.sha256Hex(password));
+        admin.setRole(role);
         admin.setStatus("enabled");
         admin.setCreatedBy(resolveOperatorUsername(authorization));
         admin.setCreatedAt(LocalDateTime.now());
         admin.setUpdatedAt(LocalDateTime.now());
         accountMapper.insert(admin);
+    }
+
+    /** 可分配给新建账号的角色（不含超级管理员）。 */
+    private static boolean isAssignableAdminRole(String role) {
+        return ROLE_OPERATOR.equals(role)
+                || ROLE_CS.equals(role)
+                || ROLE_TECH.equals(role)
+                || ROLE_FINANCE.equals(role);
     }
 
     /**

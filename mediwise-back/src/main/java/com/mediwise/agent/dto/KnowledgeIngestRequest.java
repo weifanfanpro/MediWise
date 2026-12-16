@@ -14,6 +14,12 @@ public class KnowledgeIngestRequest {
     /** 关联药品库主键；有值时入库成功后将该条 status 标为 in_kb。 */
     private Long libraryId;
 
+    /**
+     * 为 true 且未传 libraryId 时：先写入药品库再入库知识库并回填关联。
+     * 已传 libraryId 时忽略本字段。
+     */
+    private Boolean syncToLibrary;
+
     /** 药品商品名称 */
     private String tradeName;
 

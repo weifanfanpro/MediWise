@@ -31,10 +31,4 @@ public class AdminDashboardController {
     public R<List<UserFeedback>> feedbacks() {
         return R.ok(adminDashboardService.feedbacks());
     }
-
-    @PostMapping("/points/adjust")
-    public R<Void> adjustPoints(@RequestBody Map<String, Object> body) {
-        adminDashboardService.adjustPoints(body);
-        return R.ok();
-    }
 }

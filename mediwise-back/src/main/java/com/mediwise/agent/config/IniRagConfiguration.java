@@ -9,7 +9,6 @@ import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
-import org.springframework.ai.transformer.splitter.TokenTextSplitter;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.qdrant.QdrantVectorStore;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -75,17 +74,5 @@ public class IniRagConfiguration {
                 .collectionName(rag.getCollectionName())
                 .initializeSchema(rag.isInitializeSchema())
                 .build();
-    }
-
-    @Bean
-    public TokenTextSplitter iniTokenTextSplitter(AgentProperties agentProperties) {
-        AgentProperties.Rag rag = agentProperties.getRag();
-        // TokenTextSplitter(defaultChunkSize, minChunkSizeChars, minChunkLengthToEmbed, maxNumChunks, keepSeparator)
-        return new TokenTextSplitter(
-                rag.getChunkTokenSize(),
-                rag.getChunkMinChars(),
-                5,
-                10_000,
-                true);
     }
 }

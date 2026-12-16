@@ -13,11 +13,13 @@
     </div>
   </div>
   <router-view v-else />
+  <AppDialogHost />
 </template>
 
 <script setup>
 import Sidebar from './components/Sidebar.vue'
 import Header from './components/Header.vue'
+import AppDialogHost from './components/AppDialogHost.vue'
 import { useAppStore } from './stores/app'
 
 const appStore = useAppStore()

@@ -31,6 +31,7 @@ public class AgentProperties {
         private String collectionName = "ini_medicine_kb";
         private int topK = 5;
         private double similarityThreshold = 0.45;
+        /** 历史配置保留；入库已改为整药一条向量，不再按 token 切分。 */
         private int chunkTokenSize = 600;
         private int chunkMinChars = 120;
         private int chunkOverlapTokens = 80;

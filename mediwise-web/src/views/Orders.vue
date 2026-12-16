@@ -43,6 +43,7 @@
 import { ref, computed, onMounted } from 'vue'
 import DataTable from '../components/DataTable.vue'
 import { get, post } from '@/utils/request'
+import { alertDialog, toast } from '@/utils/dialog'
 
 const orders = ref([])
 const searchQuery = ref('')
@@ -126,9 +127,10 @@ async function loadOrders() {
 async function advanceOrder(row) {
   try {
     await post(`/admin/orders/${row.orderId}/advance`)
+    toast('订单状态已更新', { tone: 'success' })
     await loadOrders()
   } catch (e) {
-    alert('操作失败: ' + (e.message || '未知错误'))
+    await alertDialog('操作失败: ' + (e.message || '未知错误'), { title: '操作失败', tone: 'danger' })
   }
 }
 

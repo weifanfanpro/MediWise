@@ -121,6 +121,7 @@
 import { ref, computed, onMounted } from 'vue'
 import DataTable from '../components/DataTable.vue'
 import { get, post, del } from '@/utils/request'
+import { confirmDialog, alertDialog, toast } from '@/utils/dialog'
 
 const products = ref([])
 const searchQuery = ref('')
@@ -199,7 +200,7 @@ async function onCoverSelected(e) {
     })
     form.value.coverUrl = data.url
   } catch (err) {
-    alert('上传失败: ' + (err.message || '未知错误'))
+    await alertDialog('上传失败: ' + (err.message || '未知错误'), { title: '上传失败', tone: 'danger' })
   } finally {
     uploading.value = false
   }
@@ -207,7 +208,7 @@ async function onCoverSelected(e) {
 
 async function saveProduct() {
   if (!form.value.name?.trim()) {
-    alert('请填写商品名称')
+    await alertDialog('请填写商品名称', { title: '请完善信息', tone: 'warn' })
     return
   }
   saving.value = true
@@ -218,21 +219,28 @@ async function saveProduct() {
     }
     await post('/admin/products', body)
     showModal.value = false
+    toast('保存成功', { tone: 'success' })
     await loadProducts()
   } catch (e) {
-    alert('保存失败: ' + (e.message || '未知错误'))
+    await alertDialog('保存失败: ' + (e.message || '未知错误'), { title: '保存失败', tone: 'danger' })
   } finally {
     saving.value = false
   }
 }
 
 async function deleteProduct(row) {
-  if (!confirm(`确定删除「${row.name}」？`)) return
+  const ok = await confirmDialog(`确定删除「${row.name}」？`, {
+    title: '删除商品',
+    tone: 'danger',
+    confirmText: '删除'
+  })
+  if (!ok) return
   try {
     await del(`/admin/products/${row.productId}`)
+    toast('已删除', { tone: 'success' })
     await loadProducts()
   } catch (e) {
-    alert('删除失败: ' + (e.message || '未知错误'))
+    await alertDialog('删除失败: ' + (e.message || '未知错误'), { title: '删除失败', tone: 'danger' })
   }
 }
 

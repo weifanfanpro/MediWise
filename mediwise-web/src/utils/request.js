@@ -48,8 +48,35 @@ export function put(url, data) {
   return service.put(url, data)
 }
 
-export function del(url) {
-  return service.delete(url)
+export function del(url, params, config = {}) {
+  return service.delete(url, { params, ...config })
+}
+
+/** multipart 上传（Excel 等）。 */
+export function upload(url, formData, config = {}) {
+  return service.post(url, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 120000,
+    ...config
+  })
+}
+
+/** 带鉴权下载附件（模板等非 R 包装响应）。 */
+export async function download(url, filename) {
+  const token = localStorage.getItem('admin_token')
+  const base = import.meta.env.VITE_APP_API_BASE || '/api'
+  const res = await fetch(`${base}${url}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {}
+  })
+  if (!res.ok) {
+    throw new Error('下载失败')
+  }
+  const blob = await res.blob()
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = filename || 'download'
+  a.click()
+  URL.revokeObjectURL(a.href)
 }
 
 export default service

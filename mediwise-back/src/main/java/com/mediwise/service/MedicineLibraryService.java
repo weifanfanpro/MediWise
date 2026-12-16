@@ -2,8 +2,10 @@ package com.mediwise.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.mediwise.entity.MedicineLibrary;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 公共药品资料库：App 只读检索与管理端维护。
@@ -51,7 +53,7 @@ public interface MedicineLibraryService {
     /**
      * 管理端：新增或按 id 更新药品资料。
      *
-     * @param body 药品实体（tradeName 必填）
+     * @param body 药品实体（tradeName、approvalNumber 必填；分类/是否国药由文号推断）
      */
     void save(MedicineLibrary body);
 
@@ -69,4 +71,13 @@ public interface MedicineLibraryService {
      * @param id 药品主键
      */
     void delete(Long id);
+
+    /**
+     * 管理端：Excel 批量导入药品库。
+     * <p>表头支持中文列名（商品名称必填）。</p>
+     *
+     * @param file xlsx/xls
+     * @return success / failed / errors
+     */
+    Map<String, Object> importExcel(MultipartFile file);
 }

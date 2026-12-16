@@ -9,28 +9,48 @@
 
     <DataTable
       title="用户列表"
-      subtitle="注册用户账号与会员状态"
+      subtitle="对齐 users 表字段（不含密码哈希）"
       :columns="columns"
       :data="filteredUsers"
       :show-pagination="false"
     >
       <template #filters>
-        <input v-model="searchQuery" type="text" placeholder="搜索账号 / 昵称 / 手机号…" class="filter-input" />
+        <input v-model="searchQuery" type="text" placeholder="搜索账号 / 昵称 / 手机 / 邮箱 / ID…" class="filter-input" />
         <select v-model="statusFilter" class="filter-select">
           <option value="">全部状态</option>
           <option value="active">正常</option>
           <option value="disabled">禁用</option>
         </select>
+        <select v-model="levelFilter" class="filter-select">
+          <option value="">全部会员</option>
+          <option value="normal">普通</option>
+          <option value="silver">白银</option>
+          <option value="gold">黄金</option>
+          <option value="diamond">钻石</option>
+        </select>
       </template>
 
       <template #cell-nickName="{ row }">
         <div class="user-cell">
-          <div class="user-avatar">{{ (row.nickName || row.account || '?')[0] }}</div>
+          <img v-if="row.avatarUrl" :src="row.avatarUrl" class="user-avatar-img" alt="" />
+          <div v-else class="user-avatar">{{ (row.nickName || row.account || '?')[0] }}</div>
           <div class="user-meta">
             <span class="user-name">{{ row.nickName || '未设置' }}</span>
-            <span class="user-account">{{ row.account || row.id }}</span>
+            <span class="user-account">{{ row.id }}</span>
           </div>
         </div>
+      </template>
+
+      <template #cell-account="{ value }">
+        <span>{{ value || '-' }}</span>
+      </template>
+
+      <template #cell-phone="{ value }">
+        <span>{{ value || '-' }}</span>
+      </template>
+
+      <template #cell-email="{ value }">
+        <span class="ellipsis" :title="value || ''">{{ value || '-' }}</span>
       </template>
 
       <template #cell-gender="{ value }">
@@ -42,11 +62,21 @@
       </template>
 
       <template #cell-status="{ value }">
-        <span class="status-badge" :class="value === 'active' ? 'active' : 'inactive'">{{ value === 'active' ? '正常' : '禁用' }}</span>
+        <span class="status-badge" :class="value === 'active' ? 'active' : 'inactive'">
+          {{ value === 'active' ? '正常' : '禁用' }}
+        </span>
+      </template>
+
+      <template #cell-createdAt="{ value }">
+        <span>{{ formatTime(value) }}</span>
+      </template>
+
+      <template #cell-updatedAt="{ value }">
+        <span>{{ formatTime(value) }}</span>
       </template>
 
       <template #cell-lastLoginAt="{ value }">
-        <span>{{ value || '-' }}</span>
+        <span>{{ formatTime(value) }}</span>
       </template>
 
       <template #cell-actions="{ row }">
@@ -68,10 +98,12 @@
 import { ref, computed, onMounted } from 'vue'
 import DataTable from '../components/DataTable.vue'
 import { get, post, del } from '@/utils/request'
+import { confirmDialog, alertDialog, toast } from '@/utils/dialog'
 
 const users = ref([])
 const searchQuery = ref('')
 const statusFilter = ref('')
+const levelFilter = ref('')
 
 const summary = computed(() => [
   { label: '用户总数', value: users.value.length },
@@ -80,14 +112,18 @@ const summary = computed(() => [
   { label: '会员用户', value: users.value.filter(u => u.memberLevel && u.memberLevel !== 'normal').length }
 ])
 
+/** 与 users 表 / AdminUserResponse 对齐（不含 password_hash） */
 const columns = [
-  { key: 'nickName', label: '用户', width: '200px' },
-  { key: 'id', label: '用户 ID', width: '160px' },
-  { key: 'phone', label: '手机号', width: '140px' },
-  { key: 'gender', label: '性别', width: '80px' },
-  { key: 'memberLevel', label: '会员等级', width: '100px' },
+  { key: 'nickName', label: '昵称 / ID', width: '200px' },
+  { key: 'account', label: '登录账号', width: '120px' },
+  { key: 'phone', label: '手机号', width: '120px' },
+  { key: 'email', label: '邮箱', width: '160px' },
+  { key: 'gender', label: '性别', width: '70px' },
+  { key: 'memberLevel', label: '会员等级', width: '90px' },
   { key: 'status', label: '状态', width: '80px' },
-  { key: 'lastLoginAt', label: '最近登录', width: '180px' },
+  { key: 'createdAt', label: '创建时间', width: '160px' },
+  { key: 'updatedAt', label: '更新时间', width: '160px' },
+  { key: 'lastLoginAt', label: '最近登录', width: '160px' },
   { key: 'actions', label: '操作', width: '100px' }
 ]
 
@@ -99,21 +135,29 @@ const filteredUsers = computed(() =>
         (u.nickName || '').toLowerCase().includes(q) ||
         (u.account || '').toLowerCase().includes(q) ||
         (u.id || '').toLowerCase().includes(q) ||
-        (u.phone || '').includes(q)
+        (u.phone || '').includes(q) ||
+        (u.email || '').toLowerCase().includes(q)
       if (!hit) return false
     }
     if (statusFilter.value && u.status !== statusFilter.value) return false
+    if (levelFilter.value && (u.memberLevel || 'normal') !== levelFilter.value) return false
     return true
   })
 )
 
 function genderLabel(g) {
-  return { 0: '未知', 1: '男', 2: '女' }[g] || '未知'
+  return { 0: '未知', 1: '男', 2: '女' }[g] ?? '未知'
 }
 
 function levelLabel(l) {
   const map = { normal: '普通', silver: '白银', gold: '黄金', diamond: '钻石' }
   return map[l] || l || '普通'
+}
+
+function formatTime(v) {
+  if (!v) return '-'
+  const s = String(v).replace('T', ' ')
+  return s.length > 19 ? s.slice(0, 19) : s
 }
 
 async function loadUsers() {
@@ -126,23 +170,35 @@ async function loadUsers() {
 
 async function toggleStatus(row) {
   const action = row.status === 'active' ? '禁用' : '启用'
-  if (!confirm(`确定${action}用户「${row.nickName || row.account || row.id}」？`)) return
+  const ok = await confirmDialog(`确定${action}用户「${row.nickName || row.account || row.id}」？`, {
+    title: `${action}用户`,
+    tone: action === '禁用' ? 'warn' : 'info',
+    confirmText: action
+  })
+  if (!ok) return
   try {
     const newStatus = row.status === 'active' ? 'disabled' : 'active'
     await post(`/admin/users/${row.id}/status`, { status: newStatus })
+    toast(`已${action}`, { tone: 'success' })
     await loadUsers()
   } catch (e) {
-    alert(`${action}失败: ` + (e.message || '未知错误'))
+    await alertDialog(`${action}失败: ` + (e.message || '未知错误'), { title: '操作失败', tone: 'danger' })
   }
 }
 
 async function deleteUser(row) {
-  if (!confirm(`确定删除用户「${row.nickName || row.id}」？此操作不可恢复。`)) return
+  const ok = await confirmDialog(`确定删除用户「${row.nickName || row.id}」？此操作不可恢复。`, {
+    title: '删除用户',
+    tone: 'danger',
+    confirmText: '删除'
+  })
+  if (!ok) return
   try {
     await del(`/admin/users/${row.id}`)
+    toast('已删除', { tone: 'success' })
     await loadUsers()
   } catch (e) {
-    alert('删除失败: ' + (e.message || '未知错误'))
+    await alertDialog('删除失败: ' + (e.message || '未知错误'), { title: '删除失败', tone: 'danger' })
   }
 }
 
@@ -151,10 +207,14 @@ onMounted(loadUsers)
 
 <style scoped>
 .user-cell { display: flex; align-items: center; gap: 10px; }
-.user-avatar {
+.user-avatar,
+.user-avatar-img {
   width: 34px;
   height: 34px;
   border-radius: 8px;
+  flex-shrink: 0;
+}
+.user-avatar {
   color: var(--primary-dark);
   background: var(--primary-ghost);
   display: flex;
@@ -162,11 +222,26 @@ onMounted(loadUsers)
   justify-content: center;
   font-weight: 600;
   font-size: 0.88rem;
-  flex-shrink: 0;
 }
+.user-avatar-img { object-fit: cover; background: var(--bg-muted); }
 .user-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .user-name { font-weight: 600; color: var(--text-primary); }
-.user-account { font-size: 0.75rem; color: var(--text-tertiary); }
+.user-account {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 140px;
+}
+.ellipsis {
+  display: inline-block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
 
 .level-badge {
   display: inline-block;

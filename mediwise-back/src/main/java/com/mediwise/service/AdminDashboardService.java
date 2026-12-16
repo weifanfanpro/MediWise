@@ -26,11 +26,4 @@ public interface AdminDashboardService {
      * @return 反馈列表
      */
     List<UserFeedback> feedbacks();
-
-    /**
-     * 手工调整用户积分（正数增加、负数扣减）。
-     *
-     * @param body userId、points、reason
-     */
-    void adjustPoints(Map<String, Object> body);
 }
