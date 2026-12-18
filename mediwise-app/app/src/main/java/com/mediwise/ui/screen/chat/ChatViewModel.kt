@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.mediwise.data.local.ChatCacheStore
 import com.mediwise.data.local.ChatPinStore
+import com.mediwise.data.model.UserMedicine
 import com.mediwise.data.model.AiChatMessageDto
 import com.mediwise.data.model.AiChatSendRequest
 import com.mediwise.data.model.AiChatSession
@@ -33,7 +35,9 @@ data class ChatMessage(
     val drugCard: DrugCardData? = null,
     /** 工作流下发的引导选项（健康知识板块），点选后作为用户消息回流 */
     val quickReplyQuestion: String? = null,
-    val quickReplies: List<QuickReplyOption>? = null
+    val quickReplies: List<QuickReplyOption>? = null,
+    /** 用户在本消息的选项中选中的标签（选择态展示） */
+    val selectedReplyLabel: String? = null
 ) {
     enum class Role { USER, ASSISTANT }
 }
@@ -49,12 +53,19 @@ data class ChatUiState(
     val sessions: List<AiChatSession> = emptyList(),
     val pinnedIds: Set<Long> = emptySet(),
     val sessionsLoading: Boolean = false,
+    val loadingOlder: Boolean = false,
+    val hasOlderMessages: Boolean = false,
+    val loadedMessageCount: Int = 0,
+    val sessionLoading: Boolean = false,
+    val sessionError: String? = null,
+    val boxMedicines: List<UserMedicine> = emptyList(),
+    val boxLoading: Boolean = false,
     val showHistory: Boolean = false,
     val toast: String? = null,
     val unauthorized: Boolean = false
 ) {
     val canSend: Boolean get() = input.isNotBlank() && !sending
-    val showQuickPrompts: Boolean get() = messages.size <= 1 && !sending
+    val showQuickPrompts: Boolean get() = messages.isEmpty() && !sending
 }
 
 /**
@@ -63,15 +74,18 @@ data class ChatUiState(
 class ChatViewModel(
     private val api: ApiService,
     private val pinStore: ChatPinStore,
-    private val streamClient: ChatStreamClient
+    private val streamClient: ChatStreamClient,
+    private val cacheStore: ChatCacheStore
 ) : ViewModel() {
 
     private val gson = Gson()
     private var streamJob: Job? = null
+    /** 从药品卡片进入设置提醒时携带的药品库 id */
+    private var pendingLibraryId: Long? = null
 
     private val _state = MutableStateFlow(
         ChatUiState(
-            messages = listOf(welcomeMessage()),
+            messages = emptyList(),
             pinnedIds = pinStore.getPinnedIds()
         )
     )
@@ -85,6 +99,37 @@ class ChatViewModel(
 
     fun consumeToast() = _state.update { it.copy(toast = null) }
 
+    fun showToast(message: String) = _state.update { it.copy(toast = message) }
+
+    /** 候选确认失败时的替代入口：打开药箱选药。 */
+    fun loadMedicineBox() {
+        viewModelScope.launch {
+            _state.update { it.copy(boxLoading = true) }
+            try {
+                val list = apiCall { api.listMedicines() }
+                _state.update { it.copy(boxMedicines = list, boxLoading = false) }
+            } catch (e: UnauthorizedException) {
+                _state.update { it.copy(boxLoading = false, unauthorized = true) }
+            } catch (e: Exception) {
+                _state.update { it.copy(boxLoading = false, toast = e.message ?: "加载药箱失败") }
+            }
+        }
+    }
+
+    private fun saveCache(sessionId: Long?, messages: List<ChatMessage>) {
+        if (sessionId == null) return
+        val dtos = messages.map { m ->
+            AiChatMessageDto(
+                role = if (m.role == ChatMessage.Role.USER) "user" else "assistant",
+                content = m.content,
+                drugCard = m.drugCard,
+                quickReplyQuestion = m.quickReplyQuestion,
+                quickReplies = m.quickReplies
+            )
+        }
+        cacheStore.save(sessionId, dtos)
+    }
+
     fun openHistory() {
         _state.update { it.copy(showHistory = true) }
         loadSessions()
@@ -96,11 +141,14 @@ class ChatViewModel(
         stopGenerating()
         _state.update {
             it.copy(
-                messages = listOf(welcomeMessage()),
+                messages = emptyList(),
                 sessionId = null,
                 sessionTitle = null,
                 input = "",
                 sending = false,
+                loadingOlder = false,
+                hasOlderMessages = false,
+                loadedMessageCount = 0,
                 showHistory = false
             )
         }
@@ -127,15 +175,86 @@ class ChatViewModel(
         send()
     }
 
+    /** 药品卡片「设置用药提醒」：带上药品库 id 进入提醒 Agent，后端会自动加药箱。 */
+    fun startReminderFromCard(drugName: String, libraryId: String?) {
+        pendingLibraryId = libraryId?.toLongOrNull()
+        _state.update { it.copy(input = "帮我设置「$drugName」的用药提醒") }
+        send()
+    }
+
+    /** 药品卡片「加入药箱」。 */
+    fun addDrugToBox(libraryId: String?, drugName: String) {
+        val id = libraryId?.toLongOrNull()
+        if (id == null) {
+            _state.update { it.copy(toast = "该药品暂不支持直接加入药箱") }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val added = apiCall { api.addMedicineFromLibrary(id) }
+                _state.update { it.copy(toast = "已加入药箱：${added.name ?: drugName}") }
+            } catch (e: UnauthorizedException) {
+                _state.update { it.copy(unauthorized = true) }
+            } catch (e: Exception) {
+                _state.update { it.copy(toast = e.message ?: "加入药箱失败") }
+            }
+        }
+    }
+
+    /** 点选引导选项：先记录选择态，再把 option.value 作为用户消息发送。 */
+    fun pickQuickReply(label: String, value: String) {
+        _state.update { state ->
+            val targetId = state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.id
+            state.copy(
+                messages = state.messages.map { m ->
+                    if (m.id == targetId && m.selectedReplyLabel == null) {
+                        m.copy(selectedReplyLabel = label)
+                    } else m
+                },
+                input = value
+            )
+        }
+        send()
+    }
+
+    /** 加载更早的历史消息（滚动到顶部触发）。 */
+    fun loadOlderMessages() {
+        val s = _state.value
+        val sid = s.sessionId ?: return
+        if (s.loadingOlder || !s.hasOlderMessages) return
+        viewModelScope.launch {
+            _state.update { it.copy(loadingOlder = true) }
+            try {
+                val page = apiCall { api.chatMessages(sid, s.loadedMessageCount, PAGE_SIZE) }
+                val older = page.messages.orEmpty().mapNotNull { dtoToMessage(it) }
+                _state.update { state ->
+                    if (state.sessionId != sid) return@update state
+                    state.copy(
+                        messages = older + state.messages,
+                        hasOlderMessages = page.hasMore,
+                        loadedMessageCount = state.loadedMessageCount + page.messages.orEmpty().size,
+                        loadingOlder = false
+                    )
+                }
+            } catch (e: UnauthorizedException) {
+                _state.update { it.copy(loadingOlder = false, unauthorized = true) }
+            } catch (e: Exception) {
+                _state.update { it.copy(loadingOlder = false, toast = e.message ?: "加载历史消息失败") }
+            }
+        }
+    }
+
     fun send() {
         val s = _state.value
         if (!s.canSend) return
         val text = s.input.trim()
+        val libraryId = pendingLibraryId
+        pendingLibraryId = null
         val assistantMsgId = java.util.UUID.randomUUID().toString()
 
         _state.update {
             it.copy(
-                messages = it.messages.map { m -> m.copy(quickReplies = null, quickReplyQuestion = null) } +
+                messages = it.messages +
                     ChatMessage(role = ChatMessage.Role.USER, content = text) +
                     ChatMessage(id = assistantMsgId, role = ChatMessage.Role.ASSISTANT, content = ""),
                 input = "",
@@ -149,7 +268,8 @@ class ChatViewModel(
                 sessionId = s.sessionId,
                 message = text,
                 deepThinking = s.deepThinking,
-                webSearch = s.webSearch
+                webSearch = s.webSearch,
+                libraryId = libraryId
             )
             streamClient.stream(req).collect { event ->
                 when (event) {
@@ -234,6 +354,7 @@ class ChatViewModel(
             }
             // 流正常结束兜底复位 sending
             _state.update { if (it.sending) it.copy(sending = false) else it }
+            saveCache(_state.value.sessionId, _state.value.messages)
             streamJob = null
         }
     }
@@ -265,25 +386,39 @@ class ChatViewModel(
 
     fun openSession(sessionId: Long) {
         viewModelScope.launch {
-            _state.update { it.copy(sending = true, showHistory = false) }
+            _state.update { it.copy(sending = true, showHistory = false, sessionLoading = true, sessionError = null) }
             try {
                 val session = apiCall { api.chatSession(sessionId) }
-                val msgs = parseMessages(session.messages)
+                val page = apiCall { api.chatMessages(sessionId, 0, PAGE_SIZE) }
+                val msgs = page.messages.orEmpty().mapNotNull { dtoToMessage(it) }
+                val finalMsgs = msgs
                 _state.update {
                     it.copy(
                         sending = false,
+                        sessionLoading = false,
+                        sessionError = null,
                         sessionId = session.id,
                         sessionTitle = session.title,
-                        messages = if (msgs.isEmpty()) listOf(welcomeMessage()) else msgs
+                        messages = finalMsgs,
+                        hasOlderMessages = page.hasMore,
+                        loadedMessageCount = page.messages.orEmpty().size,
+                        loadingOlder = false
                     )
                 }
+                saveCache(session.id, finalMsgs)
             } catch (e: UnauthorizedException) {
-                _state.update { it.copy(sending = false, unauthorized = true) }
+                _state.update { it.copy(sending = false, sessionLoading = false, unauthorized = true) }
             } catch (e: Exception) {
+                // 离线兜底：读取本地缓存
+                val cached = cacheStore.load(sessionId).mapNotNull { dtoToMessage(it) }
                 _state.update {
                     it.copy(
                         sending = false,
-                        toast = e.message ?: "打开会话失败"
+                        sessionLoading = false,
+                        sessionError = e.message ?: "打开会话失败",
+                        sessionId = sessionId,
+                        messages = if (cached.isEmpty()) it.messages else cached,
+                        toast = if (cached.isEmpty()) "打开会话失败：${e.message ?: "请重试"}" else "当前网络不可用，已展示本地缓存"
                     )
                 }
             }
@@ -333,7 +468,7 @@ class ChatViewModel(
                         state.copy(
                             sessionId = null,
                             sessionTitle = null,
-                            messages = listOf(welcomeMessage())
+                            messages = emptyList()
                         )
                     } else state
                     cleared.copy(
@@ -366,6 +501,22 @@ class ChatViewModel(
         _state.update { it.copy(pinnedIds = pinStore.getPinnedIds()) }
     }
 
+    private fun dtoToMessage(dto: AiChatMessageDto): ChatMessage? {
+        val content = dto.content?.takeIf { it.isNotBlank() } ?: return null
+        val role = when (dto.role?.lowercase()) {
+            "user" -> ChatMessage.Role.USER
+            "assistant" -> ChatMessage.Role.ASSISTANT
+            else -> return null
+        }
+        return ChatMessage(
+            role = role,
+            content = content,
+            drugCard = dto.drugCard,
+            quickReplyQuestion = dto.quickReplyQuestion,
+            quickReplies = dto.quickReplies
+        )
+    }
+
     private fun parseMessages(raw: String?): List<ChatMessage> {
         if (raw.isNullOrBlank() || raw == "[]") return emptyList()
         return try {
@@ -392,6 +543,8 @@ class ChatViewModel(
     }
 
     companion object {
+        private const val PAGE_SIZE = 20
+
         val quickPrompts = listOf(
             "999复方感冒灵颗粒怎么服用？",
             "感冒发烧期间要注意什么？",

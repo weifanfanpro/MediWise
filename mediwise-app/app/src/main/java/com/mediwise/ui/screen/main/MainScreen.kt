@@ -150,7 +150,7 @@ fun MainScreen(
     val chatViewModel: ChatViewModel = viewModel(
         key = "chat",
         factory = viewModelFactory {
-            initializer { ChatViewModel(container.apiService, container.chatPinStore, container.chatStreamClient) }
+            initializer { ChatViewModel(container.apiService, container.chatPinStore, container.chatStreamClient, container.chatCacheStore) }
         }
     )
 

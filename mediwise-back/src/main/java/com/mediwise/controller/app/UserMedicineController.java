@@ -33,6 +33,13 @@ public class UserMedicineController {
         return R.ok(userMedicineService.add(userId, addRequest));
     }
 
+    /** 从平台药品库加入药箱（已存在则返回已有条目）。 */
+    @PostMapping("/from-library/{libraryId}")
+    public R<UserMedicine> addFromLibrary(HttpServletRequest request, @PathVariable Long libraryId) {
+        String userId = CurrentUser.id(request);
+        return R.ok(userMedicineService.addFromLibrary(userId, libraryId));
+    }
+
     @GetMapping("/list")
     public R<List<UserMedicine>> list(HttpServletRequest request,
                                        @RequestParam(required = false) String targetUserId) {

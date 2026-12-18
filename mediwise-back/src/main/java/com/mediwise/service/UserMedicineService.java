@@ -25,6 +25,15 @@ public interface UserMedicineService {
     UserMedicine add(String userId, AddMedicineRequest request);
 
     /**
+     * 从平台药品库加入药箱；若同药已存在则直接返回已有条目。
+     *
+     * @param userId    当前用户
+     * @param libraryId 药品库主键
+     * @return 药箱条目
+     */
+    UserMedicine addFromLibrary(String userId, Long libraryId);
+
+    /**
      * 药箱列表（本人或家人）。
      *
      * @param userId       当前用户

@@ -5,9 +5,11 @@ import com.mediwise.common.exception.BizException;
 import com.mediwise.dto.request.AddMedicineRequest;
 import com.mediwise.dto.request.UpdateUserMedicineRequest;
 import com.mediwise.entity.Medicine;
+import com.mediwise.entity.MedicineLibrary;
 import com.mediwise.entity.Reminder;
 import com.mediwise.entity.ReminderLog;
 import com.mediwise.entity.UserMedicine;
+import com.mediwise.mapper.MedicineLibraryMapper;
 import com.mediwise.mapper.ReminderLogMapper;
 import com.mediwise.mapper.ReminderMapper;
 import com.mediwise.mapper.UserMedicineMapper;
@@ -39,6 +41,34 @@ public class UserMedicineServiceImpl implements UserMedicineService {
     private final ReminderLogMapper reminderLogMapper;
     private final FamilyService familyService;
     private final MedicineService medicineService;
+    private final MedicineLibraryMapper medicineLibraryMapper;
+
+    @Override
+    @Transactional
+    public UserMedicine addFromLibrary(String userId, Long libraryId) {
+        MedicineLibrary lib = medicineLibraryMapper.selectById(libraryId);
+        if (lib == null) {
+            throw new BizException("药品库中不存在该药品");
+        }
+        AddMedicineRequest req = new AddMedicineRequest();
+        req.setName(StringUtils.hasText(lib.getTradeName()) ? lib.getTradeName().trim() : lib.getGenericName());
+        if (!StringUtils.hasText(req.getName())) {
+            throw new BizException("药品名称为空");
+        }
+        req.setIndication(lib.getIndication());
+        req.setDosageSummary(lib.getDosageSummary());
+        req.setIsQuantifiable(lib.getIsQuantifiable());
+        req.setDoseText(lib.getDoseText());
+        req.setTotalAmountText(lib.getTotalAmountText());
+        req.setUsageMethod(lib.getUsageMethod());
+        req.setDailyFrequency(lib.getDailyFrequency());
+        req.setMealTiming(lib.getMealTiming());
+        req.setSuggestedSlots(lib.getSuggestedSlots());
+        req.setWarnings(lib.getWarnings());
+        req.setContraindications(lib.getContraindications());
+        req.setRule(lib.getDosageSummary());
+        return add(userId, req);
+    }
 
     @Override
     @Transactional

@@ -51,8 +51,10 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -86,6 +88,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediwise.data.remote.DrugCardData
 import com.mediwise.data.remote.QuickReplyOption
 import com.mediwise.ui.animation.StackedSideDrawer
+import com.mediwise.ui.components.ChatErrorState
+import com.mediwise.ui.components.ChatLoadingState
 import com.mediwise.ui.components.MarkdownContent
 import com.mediwise.ui.theme.AppBorder
 import com.mediwise.ui.theme.Brand
@@ -117,6 +121,7 @@ fun ChatScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var drawerOpen by remember { mutableStateOf(false) }
+    var showBoxPicker by remember { mutableStateOf(false) }
 
     fun openDrawer() {
         viewModel.openHistory()
@@ -149,10 +154,18 @@ fun ChatScreen(
     }
 
     val lastContentLen = state.messages.lastOrNull()?.content?.length ?: 0
-    LaunchedEffect(state.messages.size, lastContentLen, state.sending) {
+    val lastMessageId = state.messages.lastOrNull()?.id
+    LaunchedEffect(lastMessageId, lastContentLen, state.sending) {
         val target = state.messages.size
         if (target > 0) {
             listState.scrollToItem((target - 1).coerceAtLeast(0))
+        }
+    }
+    // 滚动到顶部时加载更早历史消息
+    val firstVisible = listState.firstVisibleItemIndex
+    LaunchedEffect(firstVisible, state.hasOlderMessages) {
+        if (firstVisible <= 1 && state.hasOlderMessages && !state.loadingOlder) {
+            viewModel.loadOlderMessages()
         }
     }
 
@@ -224,12 +237,52 @@ fun ChatScreen(
                             WelcomeCard(onPick = viewModel::sendQuickPrompt)
                         }
                     }
+                    if (state.sessionLoading) {
+                        item(key = "session_loading") { ChatLoadingState("正在加载会话…") }
+                    }
+                    state.sessionError?.let { err ->
+                        item(key = "session_error") {
+                            ChatErrorState(
+                                message = "会话加载失败：$err",
+                                onRetry = state.sessionId?.let { sid ->
+                                    { viewModel.openSession(sid) }
+                                }
+                            )
+                        }
+                    }
+
+                    if (state.hasOlderMessages || state.loadingOlder) {
+                        item(key = "load_older") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (state.loadingOlder) "正在加载更早的消息…" else "上滑加载更早的消息",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextTertiary
+                                )
+                            }
+                        }
+                    }
 
                     items(state.messages, key = { it.id }) { message ->
                         MessageBubble(
                             message = message,
                             streaming = state.sending && message.id == state.messages.lastOrNull()?.id,
-                            onQuickReply = viewModel::sendQuickPrompt
+                            interactive = !state.sending && message.id == state.messages.lastOrNull()?.id,
+                            onQuickReply = viewModel::pickQuickReply,
+                            onCardReminder = viewModel::startReminderFromCard,
+                            onAddToBox = viewModel::addDrugToBox,
+                            onPickFromBox = {
+                                viewModel.loadMedicineBox()
+                                showBoxPicker = true
+                            },
+                            onPhotoSearch = {
+                                viewModel.showToast("请前往「扫药」页拍照识别后再回来咨询")
+                            }
                         )
                     }
                 }
@@ -268,6 +321,45 @@ fun ChatScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                     )
                 }
+            }
+
+            if (showBoxPicker) {
+                AlertDialog(
+                    onDismissRequest = { showBoxPicker = false },
+                    title = { Text("从药箱选择药品", fontWeight = FontWeight.SemiBold) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (state.boxLoading) {
+                                ChatLoadingState("正在读取药箱…")
+                            } else if (state.boxMedicines.isEmpty()) {
+                                Text("药箱里还没有药品，可以先去「扫药」或手动添加。", color = TextSecondary)
+                            } else {
+                                state.boxMedicines.forEach { med ->
+                                    Surface(
+                                        onClick = {
+                                            showBoxPicker = false
+                                            viewModel.pickQuickReply(med.name, med.name)
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = BrandTint,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = med.name,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Brand,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showBoxPicker = false }) { Text("关闭") }
+                    }
+                )
             }
         }
     }
@@ -442,7 +534,12 @@ private fun WelcomeCard(onPick: (String) -> Unit) {
 private fun MessageBubble(
     message: ChatMessage,
     streaming: Boolean = false,
-    onQuickReply: (String) -> Unit = {}
+    interactive: Boolean = true,
+    onQuickReply: (String, String) -> Unit = { _, _ -> },
+    onCardReminder: (String, String?) -> Unit = { _, _ -> },
+    onAddToBox: (String?, String) -> Unit = { _, _ -> },
+    onPickFromBox: () -> Unit = {},
+    onPhotoSearch: () -> Unit = {}
 ) {
     val isUser = message.role == ChatMessage.Role.USER
     var reasoningOpen by remember(message.id) { mutableStateOf(false) }
@@ -526,7 +623,11 @@ private fun MessageBubble(
                     }
                     else -> {
                         message.drugCard?.let { card ->
-                            DrugCardView(card = card)
+                            DrugCardView(
+                                card = card,
+                                onSetReminder = { drugName -> onCardReminder(drugName, card.libraryId) },
+                                onAddToBox = { drugName -> onAddToBox(card.libraryId, drugName) }
+                            )
                             Spacer(Modifier.height(8.dp))
                         }
                         if (message.content.isNotBlank()) {
@@ -540,8 +641,11 @@ private fun MessageBubble(
                             QuickReplyChips(
                                 question = message.quickReplyQuestion,
                                 options = options,
-                                enabled = !streaming,
-                                onPick = onQuickReply
+                                enabled = interactive && !streaming && message.selectedReplyLabel == null,
+                                selectedLabel = message.selectedReplyLabel,
+                                onPick = onQuickReply,
+                                onPickFromBox = onPickFromBox,
+                                onPhotoSearch = onPhotoSearch
                             )
                         }
                     }
@@ -580,7 +684,13 @@ private fun MessageBubble(
 
 /** 药品小卡片：审核标识、名称层级与说明书摘要分区展示。 */
 @Composable
-private fun DrugCardView(card: DrugCardData) {
+private fun DrugCardView(
+    card: DrugCardData,
+    onSetReminder: (String) -> Unit = {},
+    onAddToBox: (String) -> Unit = {}
+) {
+    var expanded by remember(card.name) { mutableStateOf(false) }
+    val shownText = if (expanded) (card.detail ?: card.summary) else card.summary
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -677,7 +787,7 @@ private fun DrugCardView(card: DrugCardData) {
                 )
                 Spacer(Modifier.height(10.dp))
             }
-            card.summary?.takeIf { it.isNotBlank() }?.let { summary ->
+            shownText?.takeIf { it.isNotBlank() }?.let { summary ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -685,12 +795,30 @@ private fun DrugCardView(card: DrugCardData) {
                         .background(Color(0xFFF6F8FB))
                         .padding(12.dp)
                 ) {
-                    Text(
-                        text = "资料摘要",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "药品资料",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        (card.detail ?: card.summary)?.takeIf { it.isNotBlank() && it != card.summary }?.let {
+                            Surface(
+                                onClick = { expanded = !expanded },
+                                shape = RoundedCornerShape(999.dp),
+                                color = BrandTint
+                            ) {
+                                Text(
+                                    text = if (expanded) "收起" else "展开全部",
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Brand,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = summary,
@@ -698,6 +826,61 @@ private fun DrugCardView(card: DrugCardData) {
                         color = TextSecondary,
                         lineHeight = 20.sp
                     )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    onClick = { onSetReminder(card.name ?: "") },
+                    shape = RoundedCornerShape(12.dp),
+                    color = Brand,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Notifications,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "设置用药提醒",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Surface(
+                    onClick = { onAddToBox(card.name ?: "") },
+                    shape = RoundedCornerShape(12.dp),
+                    color = BrandTint,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = Brand,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "加入药箱",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Brand,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -716,7 +899,10 @@ private fun QuickReplyChips(
     question: String?,
     options: List<QuickReplyOption>,
     enabled: Boolean,
-    onPick: (String) -> Unit
+    selectedLabel: String? = null,
+    onPick: (String, String) -> Unit,
+    onPickFromBox: () -> Unit = {},
+    onPhotoSearch: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -751,18 +937,44 @@ private fun QuickReplyChips(
                 lineHeight = 19.sp
             )
         }
+        selectedLabel?.let { selected ->
+            Spacer(Modifier.height(10.dp))
+            Surface(shape = RoundedCornerShape(999.dp), color = BrandTint) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = Brand,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "已选择：$selected",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Brand,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(12.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEachIndexed { index, option ->
                 val label = option.label ?: option.value ?: return@forEachIndexed
+                val isSelected = selectedLabel != null && label == selectedLabel
+                val itemEnabled = enabled && selectedLabel == null
+                val highlighted = itemEnabled || isSelected
                 Surface(
-                    onClick = { onPick(option.value ?: label) },
-                    enabled = enabled,
+                    onClick = { onPick(label, option.value ?: label) },
+                    enabled = itemEnabled,
                     shape = RoundedCornerShape(14.dp),
-                    color = if (enabled) Color(0xFFF4F8FE) else Color(0xFFF7F8FA),
+                    color = if (highlighted) Color(0xFFF4F8FE) else Color(0xFFF7F8FA),
                     border = androidx.compose.foundation.BorderStroke(
                         1.dp,
-                        if (enabled) Brand.copy(alpha = 0.16f) else AppBorder
+                        if (isSelected) Brand else if (highlighted) Brand.copy(alpha = 0.16f) else AppBorder
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -776,13 +988,13 @@ private fun QuickReplyChips(
                             modifier = Modifier
                                 .size(24.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (enabled) BrandTint else ComposerChipIdle),
+                                .background(if (highlighted) BrandTint else ComposerChipIdle),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "${index + 1}",
+                                text = if (isSelected) "✓" else "${index + 1}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (enabled) Brand else TextTertiary,
+                                color = if (highlighted) Brand else TextTertiary,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -791,16 +1003,52 @@ private fun QuickReplyChips(
                             text = label,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (enabled) TextPrimary else TextTertiary,
-                            fontWeight = FontWeight.Medium
+                            color = if (highlighted) TextPrimary else TextTertiary,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                         )
                         Icon(
                             imageVector = Icons.Filled.ArrowForward,
                             contentDescription = null,
-                            tint = if (enabled) Brand.copy(alpha = 0.7f) else TextTertiary,
+                            tint = if (highlighted) Brand.copy(alpha = 0.7f) else TextTertiary,
                             modifier = Modifier.size(15.dp)
                         )
                     }
+                }
+            }
+        }
+        // 药品候选确认失败时的替代入口
+        if (options.any { it.value == "都不是，换个药品" }) {
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    onClick = onPickFromBox,
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.White,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Brand.copy(alpha = 0.22f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "从药箱选药",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Brand,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp)
+                    )
+                }
+                Surface(
+                    onClick = onPhotoSearch,
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.White,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Brand.copy(alpha = 0.22f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "拍照/拼音说明",
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Brand,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
                 }
             }
         }

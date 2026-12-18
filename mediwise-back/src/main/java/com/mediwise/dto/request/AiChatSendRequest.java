@@ -17,6 +17,8 @@ public class AiChatSendRequest {
     private Boolean deepThinking;
     private Boolean webSearch;
     private Long consultMedicineId;
+    /** 从药品卡片进入时携带的平台药品库 id（如点击卡片「设置用药提醒」） */
+    private Long libraryId;
     /**
      * 是否走依尼知识库 RAG；null/true 表示开启（RAG 未就绪时自动回退）。
      * 提醒合理性检查等结构化任务应显式置 false，避免检索噪声干扰 JSON 输出。

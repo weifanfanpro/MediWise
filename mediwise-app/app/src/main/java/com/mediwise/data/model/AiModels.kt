@@ -24,13 +24,22 @@ data class AiChatMessageDto(
     @SerializedName("quickReplies") val quickReplies: List<QuickReplyOption>? = null
 )
 
+/** 会话消息分页结果。 */
+data class AiChatMessagePage(
+    @SerializedName("messages") val messages: List<AiChatMessageDto>? = null,
+    @SerializedName("total") val total: Int = 0,
+    @SerializedName("hasMore") val hasMore: Boolean = false
+)
+
 /** 发送消息请求。 */
 data class AiChatSendRequest(
     @SerializedName("sessionId") val sessionId: Long? = null,
     @SerializedName("message") val message: String,
     @SerializedName("deepThinking") val deepThinking: Boolean = false,
     @SerializedName("webSearch") val webSearch: Boolean = false,
-    @SerializedName("consultMedicineId") val consultMedicineId: Long? = null
+    @SerializedName("consultMedicineId") val consultMedicineId: Long? = null,
+    /** 从药品卡片进入时携带的平台药品库 id */
+    @SerializedName("libraryId") val libraryId: Long? = null
 )
 
 /** AI 回复。 */

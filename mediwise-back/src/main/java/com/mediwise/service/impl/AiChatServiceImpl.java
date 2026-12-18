@@ -43,6 +43,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -74,6 +75,8 @@ public class AiChatServiceImpl implements AiChatService {
     private final DeepSeekMedicineClient deepSeekMedicineClient;
     private final ChatWorkflowDispatcher chatWorkflowDispatcher;
     private final WorkflowProperties workflowProperties;
+    private final com.mediwise.agent.workflow.ConversationMessageService conversationMessageService;
+    private final com.mediwise.agent.workflow.WorkflowTraceService workflowTraceService;
 
     /** 流式调用上游模型专用 HTTP 客户端与线程池。 */
     private final HttpClient streamHttpClient = HttpClient.newBuilder()
@@ -121,6 +124,18 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     @Override
+    public Map<String, Object> getSessionMessages(String userId, Long sessionId, int offset, int limit) {
+        getSessionDetail(userId, sessionId);
+        int total = conversationMessageService.count(sessionId);
+        JSONArray page = conversationMessageService.page(sessionId, offset, limit);
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("messages", page);
+        result.put("total", total);
+        result.put("hasMore", Math.max(0, offset) + page.size() < total);
+        return result;
+    }
+
+    @Override
     public void deleteSession(String userId, Long sessionId) {
         AiChatSession session = sessionMapper.selectById(sessionId);
         if (session == null || !session.getUserId().equals(userId)) {
@@ -153,152 +168,6 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     @Override
-    public AiChatResponse send(String userId, AiChatSendRequest request) {
-        String rateKey = REDIS_RATE_AI_CHAT + userId;
-        String count = redisUtil.get(rateKey);
-        int dailyRateLimit = Math.max(1, aiProperties.getDailyRateLimit());
-        if (count != null && Integer.parseInt(count) >= dailyRateLimit) {
-            throw new BizException("请求过于频繁，请稍后再试");
-        }
-
-        AiChatSession session;
-        if (request.getSessionId() != null) {
-            session = sessionMapper.selectById(request.getSessionId());
-            if (session == null || !session.getUserId().equals(userId)) {
-                throw new BizException("会话不存在");
-            }
-        } else {
-            session = new AiChatSession();
-            session.setUserId(userId);
-            session.setTitle(request.getMessage().substring(0, Math.min(request.getMessage().length(), 20)));
-            session.setMessages("[]");
-            session.setCreatedAt(LocalDateTime.now());
-            session.setUpdatedAt(LocalDateTime.now());
-            sessionMapper.insert(session);
-            evictSessionsCache(userId);
-        }
-
-        // 咨询药品：先解析药名，供 RAG 过滤；字段摘要仍作为额外 system 上下文
-        String drugNameHint = null;
-        Medicine consultMedicine = null;
-        if (request.getConsultMedicineId() != null) {
-            consultMedicine = medicineMapper.selectById(request.getConsultMedicineId());
-            if (consultMedicine != null && StringUtils.hasText(consultMedicine.getTradeName())) {
-                drugNameHint = consultMedicine.getTradeName();
-            }
-        }
-
-        boolean wantRag = !Boolean.FALSE.equals(request.getUseKnowledgeBase());
-        AgentRagChatService.AugmentResult rag = wantRag
-                ? agentRagChatService.tryAugment(request.getMessage(), drugNameHint)
-                : AgentRagChatService.AugmentResult.inactive();
-
-        List<JSONObject> messages = new ArrayList<>();
-        // RAG 未启用时用 prompts.chat-system；若未配置则回退 persona
-        String fallbackSystem = StringUtils.hasText(promptProperties.getChatSystem())
-                ? promptProperties.getChatSystem()
-                : promptProperties.getPersona();
-        String systemContent = rag.used() ? rag.systemPrompt() : fallbackSystem;
-        messages.add(JSONUtil.createObj().set("role", "system").set("content", systemContent));
-
-        if (session.getMessages() != null) {
-            JSONArray existing = JSONUtil.parseArray(session.getMessages());
-            for (int i = 0; i < existing.size(); i++) {
-                messages.add(existing.getJSONObject(i));
-            }
-        }
-
-        if (consultMedicine != null) {
-            String context = String.format("用户正在咨询药品：%s\n适应症：%s\n用量：%s\n禁忌：%s",
-                    consultMedicine.getTradeName(), consultMedicine.getIndication(),
-                    consultMedicine.getDosageSummary(), consultMedicine.getContraindications());
-            messages.add(JSONUtil.createObj().set("role", "system").set("content", context));
-        }
-
-        boolean deepThinking = Boolean.TRUE.equals(request.getDeepThinking());
-        boolean webSearch = Boolean.TRUE.equals(request.getWebSearch());
-
-        if (webSearch && isOfficialDeepSeek()) {
-            appendWebSearchContext(messages, request.getMessage());
-        }
-
-        messages.add(JSONUtil.createObj().set("role", "user").set("content", request.getMessage()));
-
-        // OpenAI 兼容 chat.completions
-        JSONObject body = buildChatRequestBody(messages, deepThinking, webSearch, false);
-
-        String chatUrl = aiProperties.chatCompletionsUrl();
-        String result;
-        try {
-            result = HttpUtil.createPost(chatUrl)
-                    .header("Authorization", "Bearer " + aiProperties.getDeepseekApiKey())
-                    .header("Content-Type", "application/json")
-                    .body(body.toString())
-                    .timeout(Math.max(30_000, aiProperties.getChatTimeoutMs()))
-                    .execute()
-                    .body();
-        } catch (Exception e) {
-            log.error("调用DeepSeek API网络异常: {}", e.getMessage(), e);
-            throw new BizException("AI服务网络异常，请检查网络后重试");
-        }
-
-        JSONObject json = JSONUtil.parseObj(result);
-
-        // 检查 API 是否返回错误
-        if (json.containsKey("error")) {
-            String errMsg = json.getJSONObject("error").getStr("message");
-            log.error("DeepSeek API返回错误: {}", errMsg);
-            throw new BizException("AI服务异常：" + (errMsg != null ? errMsg : "未知错误"));
-        }
-
-        JSONArray choices = json.getJSONArray("choices");
-        if (choices == null || choices.isEmpty()) {
-            log.error("DeepSeek API返回空choices，原始响应: {}", result);
-            throw new BizException("AI服务返回数据异常，请稍后重试");
-        }
-
-        JSONObject choice = choices.getJSONObject(0);
-        JSONObject message = choice.getJSONObject("message");
-        if (message == null) {
-            log.error("DeepSeek API返回空message，原始响应: {}", result);
-            throw new BizException("AI服务返回数据异常，请稍后重试");
-        }
-
-        String content = message.getStr("content");
-        // 未开启深度思考时不返回思考过程，避免默认模型吐出的 reasoning_content 干扰前端
-        String reasoning = deepThinking ? message.getStr("reasoning_content") : null;
-
-        JSONObject assistantMsg = JSONUtil.createObj().set("role", "assistant").set("content", content);
-        messages.add(assistantMsg);
-
-        JSONArray msgArray = JSONUtil.createArray();
-        for (JSONObject msg : messages) {
-            if (!"system".equals(msg.getStr("role"))) {
-                msgArray.add(msg);
-            }
-        }
-        session.setMessages(msgArray.toString());
-        session.setUpdatedAt(LocalDateTime.now());
-        sessionMapper.updateById(session);
-        evictSessionsCache(userId);
-
-        redisUtil.increment(rateKey);
-        if (count == null) {
-            redisUtil.expire(rateKey, 1, TimeUnit.MINUTES);
-        }
-
-        return AiChatResponse.builder()
-                .sessionId(session.getId())
-                .title(session.getTitle())
-                .content(content)
-                .reasoning(reasoning)
-                .deepThinking(deepThinking)
-                .knowledgeUsed(rag.used())
-                .knowledgeHitCount(rag.used() ? rag.hitCount() : null)
-                .build();
-    }
-
-    @Override
     public SseEmitter sendStream(String userId, AiChatSendRequest request) {
         String rateKey = REDIS_RATE_AI_CHAT + userId;
         String count = redisUtil.get(rateKey);
@@ -324,10 +193,7 @@ public class AiChatServiceImpl implements AiChatService {
             evictSessionsCache(userId);
         }
 
-        int existingCount = 0;
-        if (session.getMessages() != null) {
-            existingCount = JSONUtil.parseArray(session.getMessages()).size();
-        }
+        int existingCount = conversationMessageService.count(session.getId());
 
         SseEmitter emitter = new SseEmitter(Math.max(120_000L, aiProperties.getChatTimeoutMs() + 30_000L));
         AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -346,7 +212,9 @@ public class AiChatServiceImpl implements AiChatService {
             if (workflowProperties.isEnabled()) {
                 try {
                     route = chatWorkflowDispatcher.dispatch(
-                            userId, finalSession, request, emitter, cancelled, reqMsgId, respMsgId, finalCount);
+                            userId, finalSession, request,
+                            ChatWorkflowDispatcher.sseEmitter(emitter, cancelled),
+                            cancelled, reqMsgId, respMsgId, finalCount);
                 } catch (Exception e) {
                     log.warn("工作流分发异常，回退直聊流程: {}", e.getMessage(), e);
                 }
@@ -382,14 +250,9 @@ public class AiChatServiceImpl implements AiChatService {
             // 工作流板块注入的额外 system 上下文（如健康主题引导）
             messages.addAll(route.extraSystemMessages());
 
-            if (finalSession.getMessages() != null) {
-                JSONArray existing = JSONUtil.parseArray(finalSession.getMessages());
-                for (int i = 0; i < existing.size(); i++) {
-                    JSONObject history = existing.getJSONObject(i);
-                    messages.add(JSONUtil.createObj()
-                            .set("role", history.getStr("role"))
-                            .set("content", history.getStr("content")));
-                }
+            JSONArray existing = conversationMessageService.modelHistory(finalSession.getId(), 50);
+            for (int i = 0; i < existing.size(); i++) {
+                messages.add(toModelMessage(existing.getJSONObject(i)));
             }
 
             if (consultMedicine != null) {
@@ -439,6 +302,8 @@ public class AiChatServiceImpl implements AiChatService {
             JSONObject drugCard,
             JSONObject quickReply
     ) {
+        long llmStartedAt = System.currentTimeMillis();
+        String llmModel = aiProperties.getDeepseekModel();
         StringBuilder fullContent = new StringBuilder();
         int totalTokens = 0;
         boolean responseInitialized = false;
@@ -474,6 +339,8 @@ public class AiChatServiceImpl implements AiChatService {
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 String errBody = new String(resp.body().readAllBytes(), StandardCharsets.UTF_8);
                 log.error("DeepSeek 流式 HTTP {} : {}", resp.statusCode(), errBody);
+                workflowTraceService.llm(session.getUserId(), session.getId(), llmModel,
+                        System.currentTimeMillis() - llmStartedAt, 0, false, "HTTP " + resp.statusCode());
                 sendErrorAndClose(emitter, cancelled, "AI 服务异常（HTTP " + resp.statusCode() + "）");
                 return;
             }
@@ -552,31 +419,14 @@ public class AiChatServiceImpl implements AiChatService {
                 }
             }
 
+            workflowTraceService.llm(session.getUserId(), session.getId(), llmModel,
+                    System.currentTimeMillis() - llmStartedAt, totalTokens, true, null);
+
             // 持久化已生成的正文（即使中途停止，只要有正文也保留）
             if (!fullContent.isEmpty()) {
-                JSONObject assistantMsg = JSONUtil.createObj()
-                        .set("role", "assistant")
-                        .set("content", fullContent.toString());
-                if (drugCard != null) {
-                    assistantMsg.set("drugCard", drugCard);
-                }
-                if (quickReply != null) {
-                    assistantMsg.set("quickReplyQuestion", quickReply.getStr("question"));
-                    assistantMsg.set("quickReplies", quickReply.getJSONArray("options"));
-                }
-                messages.add(assistantMsg);
-                // 在原历史 JSON 后追加本轮问答，保留历史消息上的 drugCard / quickReplies 扩展字段
-                JSONArray msgArray = StringUtils.hasText(session.getMessages())
-                        ? JSONUtil.parseArray(session.getMessages())
-                        : JSONUtil.createArray();
-                msgArray.put(JSONUtil.createObj()
-                        .set("role", "user")
-                        .set("content", messages.get(messages.size() - 2).getStr("content")));
-                msgArray.put(assistantMsg);
-                session.setMessages(msgArray.toString());
-                session.setUpdatedAt(LocalDateTime.now());
-                sessionMapper.updateById(session);
-                evictSessionsCache(session.getUserId());
+                String userText = messages.get(messages.size() - 1).getStr("content");
+                conversationMessageService.appendExchange(
+                        session, userText, fullContent.toString(), drugCard, quickReply);
 
                 redisUtil.increment(rateKey);
                 if (rateCountBefore == null) {
@@ -633,6 +483,8 @@ public class AiChatServiceImpl implements AiChatService {
 
             emitter.complete();
         } catch (Exception e) {
+            workflowTraceService.llm(session.getUserId(), session.getId(), llmModel,
+                    System.currentTimeMillis() - llmStartedAt, 0, false, e.getMessage());
             if (!cancelled.get()) {
                 log.error("DeepSeek 流式输出异常: {}", e.getMessage(), e);
                 sendErrorAndClose(emitter, cancelled, "AI 服务异常：" + e.getMessage());
@@ -717,6 +569,13 @@ public class AiChatServiceImpl implements AiChatService {
     private void sendData(SseEmitter emitter, AtomicBoolean cancelled, String json) throws Exception {
         if (cancelled.get()) return;
         emitter.send(SseEmitter.event().data(json));
+    }
+
+    /** 历史消息转模型消息：仅保留 role/content，UI 扩展字段（卡片、选项等）一律不下发。 */
+    private JSONObject toModelMessage(JSONObject raw) {
+        return JSONUtil.createObj()
+                .set("role", raw.getStr("role"))
+                .set("content", raw.getStr("content"));
     }
 
     private boolean isOfficialDeepSeek() {
@@ -819,6 +678,62 @@ public class AiChatServiceImpl implements AiChatService {
         }
     }
 
+    /** 提醒复查用的一次性模型调用：不走会话、不持久化聊天历史。 */
+    private AiChatResponse analyzeReminderPrompt(String userId, String prompt, boolean deepThinking, boolean webSearch) {
+        long llmStart = System.currentTimeMillis();
+        List<JSONObject> messages = new ArrayList<>();
+        String system = StringUtils.hasText(promptProperties.getChatSystem())
+                ? promptProperties.getChatSystem()
+                : promptProperties.getPersona();
+        messages.add(JSONUtil.createObj().set("role", "system").set("content", system));
+        if (webSearch && isOfficialDeepSeek()) {
+            appendWebSearchContext(messages, prompt);
+        }
+        messages.add(JSONUtil.createObj().set("role", "user").set("content", prompt));
+        JSONObject body = buildChatRequestBody(messages, deepThinking, webSearch, false);
+
+        String result;
+        try {
+            result = HttpUtil.createPost(aiProperties.chatCompletionsUrl())
+                    .header("Authorization", "Bearer " + aiProperties.getDeepseekApiKey())
+                    .header("Content-Type", "application/json")
+                    .body(body.toString())
+                    .timeout(Math.max(30_000, aiProperties.getChatTimeoutMs()))
+                    .execute()
+                    .body();
+        } catch (Exception e) {
+            workflowTraceService.llm(userId, null, aiProperties.getDeepseekModel(),
+                    System.currentTimeMillis() - llmStart, 0, false, e.getMessage());
+            log.error("调用DeepSeek API网络异常: {}", e.getMessage(), e);
+            throw new BizException("AI服务网络异常，请检查网络后重试");
+        }
+
+        JSONObject json = JSONUtil.parseObj(result);
+        if (json.containsKey("error")) {
+            String errMsg = json.getJSONObject("error").getStr("message");
+            workflowTraceService.llm(userId, null, aiProperties.getDeepseekModel(),
+                    System.currentTimeMillis() - llmStart, 0, false, errMsg);
+            log.error("DeepSeek API返回错误: {}", errMsg);
+            throw new BizException("AI服务异常：" + (errMsg != null ? errMsg : "未知错误"));
+        }
+        long tokens = json.getJSONObject("usage") == null ? 0
+                : json.getJSONObject("usage").getLong("total_tokens", 0L);
+        workflowTraceService.llm(userId, null, aiProperties.getDeepseekModel(),
+                System.currentTimeMillis() - llmStart, tokens, true, null);
+        JSONArray choices = json.getJSONArray("choices");
+        JSONObject message = choices != null && !choices.isEmpty()
+                ? choices.getJSONObject(0).getJSONObject("message") : null;
+        if (message == null) {
+            log.error("DeepSeek API返回空message，原始响应: {}", result);
+            throw new BizException("AI服务返回数据异常，请稍后重试");
+        }
+        return AiChatResponse.builder()
+                .content(message.getStr("content"))
+                .reasoning(deepThinking ? message.getStr("reasoning_content") : null)
+                .deepThinking(deepThinking)
+                .build();
+    }
+
     @Override
     public AiChatResponse checkReminder(String userId, Long reminderId) {
         Reminder reminder = reminderMapper.selectById(reminderId);
@@ -849,16 +764,10 @@ public class AiChatServiceImpl implements AiChatService {
                 reminder.getMedicineName(), reminder.getTime(), reminder.getDoseText(),
                 reminder.getRepeatMode(), reminder.getMealTiming());
 
-        AiChatSendRequest request = new AiChatSendRequest();
-        request.setMessage(prompt);
-        // 结构化 JSON 评估任务不走知识库，避免检索片段干扰输出格式
-        request.setUseKnowledgeBase(false);
-        AiChatResponse response = send(userId, request);
+        AiChatResponse response = analyzeReminderPrompt(userId, prompt, false, false);
 
         AiChatResponse.Suggestion suggestion = parseSuggestion(response.getContent());
         return AiChatResponse.builder()
-                .sessionId(response.getSessionId())
-                .title(response.getTitle())
                 .content(response.getContent())
                 .reasoning(response.getReasoning())
                 .deepThinking(response.getDeepThinking())
@@ -902,17 +811,11 @@ public class AiChatServiceImpl implements AiChatService {
                 plan.getMealTimingLabel() != null ? plan.getMealTimingLabel() : "未指定",
                 plan.getRepeatWeekdaysText() != null ? plan.getRepeatWeekdaysText() : "每天");
 
-        AiChatSendRequest sendReq = new AiChatSendRequest();
-        sendReq.setMessage(prompt);
-        sendReq.setDeepThinking(Boolean.TRUE.equals(req.getEnableThinking()));
-        sendReq.setWebSearch(Boolean.TRUE.equals(req.getEnableSearch()));
-        sendReq.setUseKnowledgeBase(false);
-        AiChatResponse response = send(userId, sendReq);
+        AiChatResponse response = analyzeReminderPrompt(
+                userId, prompt, Boolean.TRUE.equals(req.getEnableThinking()), Boolean.TRUE.equals(req.getEnableSearch()));
 
         AiChatResponse.Suggestion suggestion = parseSuggestion(response.getContent());
         return AiChatResponse.builder()
-                .sessionId(response.getSessionId())
-                .title(response.getTitle())
                 .content(response.getContent())
                 .reasoning(response.getReasoning())
                 .deepThinking(response.getDeepThinking())

@@ -34,6 +34,17 @@ public interface AiChatService {
     AiChatSession getSessionDetail(String userId, Long sessionId);
 
     /**
+     * 分页读取会话消息（从最新往前取，返回页内按时间正序）。
+     *
+     * @param userId    当前用户
+     * @param sessionId 会话 id
+     * @param offset    已取条数（从最新往前的偏移）
+     * @param limit     本页条数
+     * @return messages / total / hasMore
+     */
+    java.util.Map<String, Object> getSessionMessages(String userId, Long sessionId, int offset, int limit);
+
+    /**
      * 删除会话。
      *
      * @param userId    当前用户
@@ -50,15 +61,6 @@ public interface AiChatService {
      * @return 更新后的会话摘要
      */
     AiChatSession renameSession(String userId, Long sessionId, String title);
-
-    /**
-     * 发送对话消息（非流式）。
-     *
-     * @param userId  当前用户
-     * @param request 消息体
-     * @return AI 回复
-     */
-    AiChatResponse send(String userId, AiChatSendRequest request);
 
     /**
      * 发送对话消息（SSE 流式，DeepSeek 协议格式）。

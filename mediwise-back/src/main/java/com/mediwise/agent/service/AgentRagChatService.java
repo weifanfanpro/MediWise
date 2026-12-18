@@ -1,7 +1,10 @@
 package com.mediwise.agent.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.agent.config.AgentPromptProperties;
 import com.mediwise.agent.config.AgentProperties;
+import com.mediwise.entity.MedicineLibrary;
+import com.mediwise.mapper.MedicineLibraryMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
@@ -11,9 +14,12 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import static com.mediwise.common.constant.AppConstants.LIB_STATUS_IN_KB;
 
 /**
  * 依尼对话 RAG 增强：检索知识库并拼装 system prompt，供 {@code AiChatService} 接入。
@@ -30,6 +36,8 @@ public class AgentRagChatService {
     private final AgentProperties agentProperties;
     private final AgentPromptProperties promptProperties;
     private final ObjectProvider<VectorStore> vectorStoreProvider;
+    private final MedicineLibraryMapper medicineLibraryMapper;
+    private final com.mediwise.agent.workflow.service.MedicineNameIndexService medicineNameIndexService;
 
     /**
      * 尝试为用户问题做知识库增强。
@@ -136,6 +144,8 @@ public class AgentRagChatService {
 
         Map<String, Document> byName = new LinkedHashMap<>();
         try {
+            // 结构化药品索引优先：药品库中已入库药品的名称精确/包含匹配，减少向量相似度抖动
+            addStructuredCandidates(byName, drugName, topK);
             if (StringUtils.hasText(drugName)) {
                 String name = escapeFilter(drugName.trim());
                 List<Document> filtered = vectorStore.similaritySearch(SearchRequest.builder()
@@ -183,6 +193,43 @@ public class AgentRagChatService {
             }
         }
         return false;
+    }
+
+    /** 从平台药品库查已入库药品名：先精确，再商品名/通用名包含匹配。 */
+    private void addStructuredCandidates(Map<String, Document> byName, String drugName, int limit) {
+        if (!StringUtils.hasText(drugName)) {
+            return;
+        }
+        String name = drugName.trim();
+        try {
+            // 结构化名称索引：归一化 + n-gram + 拼音模糊召回
+            List<MedicineLibrary> rows = medicineNameIndexService.search(name, limit);
+            if (rows.isEmpty()) {
+                // 索引未命中时回退商品名/通用名精确或包含查询
+                rows = medicineLibraryMapper.selectList(
+                        new LambdaQueryWrapper<MedicineLibrary>()
+                                .select(MedicineLibrary::getTradeName, MedicineLibrary::getGenericName,
+                                        MedicineLibrary::getStatus, MedicineLibrary::getId)
+                                .eq(MedicineLibrary::getStatus, LIB_STATUS_IN_KB)
+                                .and(w -> w.eq(MedicineLibrary::getTradeName, name)
+                                        .or().eq(MedicineLibrary::getGenericName, name)
+                                        .or().like(MedicineLibrary::getTradeName, name)
+                                        .or().like(MedicineLibrary::getGenericName, name))
+                                .last("limit " + Math.max(1, limit)));
+            }
+            for (MedicineLibrary row : rows) {
+                Map<String, Object> meta = new HashMap<>();
+                String trade = row.getTradeName() == null ? "" : row.getTradeName().trim();
+                String generic = row.getGenericName() == null ? "" : row.getGenericName().trim();
+                meta.put("drug_name", StringUtils.hasText(trade) ? trade : generic);
+                meta.put("trade_name", trade);
+                meta.put("generic_name", generic);
+                meta.put("library_id", String.valueOf(row.getId()));
+                addCandidates(byName, List.of(new Document("", meta)));
+            }
+        } catch (Exception e) {
+            log.warn("依尼药品结构化索引检索失败: {}", e.getMessage());
+        }
     }
 
     private static void addCandidates(Map<String, Document> byName, List<Document> docs) {

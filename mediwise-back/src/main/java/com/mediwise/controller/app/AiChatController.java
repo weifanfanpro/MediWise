@@ -50,6 +50,15 @@ public class AiChatController {
         }
     }
 
+    @GetMapping("/sessions/{sessionId}/messages")
+    public R<java.util.Map<String, Object>> sessionMessages(HttpServletRequest request,
+                                                             @PathVariable Long sessionId,
+                                                             @RequestParam(defaultValue = "0") int offset,
+                                                             @RequestParam(defaultValue = "20") int limit) {
+        String userId = CurrentUser.id(request);
+        return R.ok(aiChatService.getSessionMessages(userId, sessionId, offset, limit));
+    }
+
     @DeleteMapping("/sessions/{sessionId}")
     public R<Void> deleteSession(HttpServletRequest request, @PathVariable Long sessionId) {
         String userId = CurrentUser.id(request);
@@ -71,13 +80,10 @@ public class AiChatController {
         return R.ok(aiChatService.renameSession(userId, sessionId, body.getTitle()));
     }
 
-    @PostMapping("/send")
-    public R<AiChatResponse> send(HttpServletRequest request,
-                                   @Valid @RequestBody AiChatSendRequest sendRequest) {
-        String userId = CurrentUser.id(request);
-        return R.ok(aiChatService.send(userId, sendRequest));
-    }
-
+    /**
+     * 发送对话消息（SSE 流式，DeepSeek 协议格式）。
+     * <p>非流式 /send 已废弃：AI 咨询统一走工作流 + SSE，保证路由行为一致。</p>
+     */
     @PostMapping(value = "/send-stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter sendStream(HttpServletRequest request,
                                  @Valid @RequestBody AiChatSendRequest sendRequest) {

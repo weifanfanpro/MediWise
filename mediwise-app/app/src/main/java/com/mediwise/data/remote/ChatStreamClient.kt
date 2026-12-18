@@ -44,7 +44,10 @@ data class DrugCardData(
     val genericName: String? = null,
     val section: String? = null,
     val summary: String? = null,
-    val score: Double? = null
+    val detail: String? = null,
+    val score: Double? = null,
+    val libraryId: String? = null,
+    val docId: String? = null
 )
 
 /** 引导选项（对齐后端 quick_reply 事件）。 */

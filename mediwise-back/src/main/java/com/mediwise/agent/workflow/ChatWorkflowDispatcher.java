@@ -4,22 +4,15 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.mediwise.agent.config.AgentPromptProperties;
-import com.mediwise.agent.service.AgentRagChatService;
-import com.mediwise.common.util.RedisUtil;
-import com.mediwise.config.AiProperties;
+import com.mediwise.agent.workflow.handler.DrugConsultHandler;
+import com.mediwise.agent.workflow.handler.HandlerContext;
+import com.mediwise.agent.workflow.handler.HealthQaHandler;
+import com.mediwise.agent.workflow.handler.ReminderSetupHandler;
+import com.mediwise.agent.workflow.handler.WorkflowHandler;
+import com.mediwise.common.constant.AppConstants;
 import com.mediwise.dto.request.AiChatSendRequest;
 import com.mediwise.entity.AiChatSession;
-import com.mediwise.mapper.AiChatSessionMapper;
-import com.mediwise.mapper.ReminderMapper;
-import com.mediwise.mapper.UserMedicineMapper;
-import com.mediwise.service.ReminderService;
-import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.data.message.SystemMessage;
-import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.openai.OpenAiChatModel;
-import dev.langchain4j.service.AiServices;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -27,57 +20,58 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import static com.mediwise.common.constant.AppConstants.REDIS_RATE_AI_CHAT;
-
 /**
- * Agent 工作流分发器：意图识别模型先归类用户提问，再路由到具体板块。
- *
- * <p>路由结果三种走向：</p>
- * <ul>
- *   <li>HANDLED：板块自行完整回复（无关问题拒答 / 提醒工具对话 / 知识库未收录药品 / 健康引导首问），
- *       直接走 SSE 协议并持久化，不再调用下游大模型；</li>
- *   <li>PASS：板块已注入额外 system 上下文（如健康主题），继续原有流式问答；</li>
- *   <li>识别失败：静默回退原有直聊流程。</li>
- * </ul>
+ * Agent 工作流分发器：意图识别模型先归类用户提问，再路由到独立的板块处理器。
  *
  * @author mediwise
  * @date 2026/12/17
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class ChatWorkflowDispatcher {
 
-    private final WorkflowProperties workflowProperties;
     private final AgentPromptProperties promptProperties;
-    private final AgentRagChatService ragChatService;
-    private final AiProperties aiProperties;
-    private final RedisUtil redisUtil;
-    private final AiChatSessionMapper sessionMapper;
-    private final UserMedicineMapper userMedicineMapper;
-    private final ReminderMapper reminderMapper;
-    private final ReminderService reminderService;
+    private final WorkflowStateStore stateStore;
+    private final WorkflowTraceService traceService;
+    private final ConversationMessageService conversationMessageService;
+    private final WorkflowProperties workflowProperties;
+    private final com.mediwise.agent.workflow.handler.WorkflowHandlerSupport support;
+    private final com.mediwise.agent.service.AgentRagChatService ragChatService;
     @Qualifier("workflowRouterChatModel")
     private final OpenAiChatModel routerChatModel;
-    @Qualifier("workflowAgentChatModel")
-    private final OpenAiChatModel agentChatModel;
+    private final Map<ChatIntent, WorkflowHandler> handlers = new EnumMap<>(ChatIntent.class);
 
-    /** 健康知识引导状态缓存前缀 */
-    private static final String REDIS_GUIDE_STATE = "ai:wf:guide:";
+    public ChatWorkflowDispatcher(AgentPromptProperties promptProperties,
+                                  WorkflowStateStore stateStore,
+                                  WorkflowTraceService traceService,
+                                  ConversationMessageService conversationMessageService,
+                                  WorkflowProperties workflowProperties,
+                                  com.mediwise.agent.workflow.handler.WorkflowHandlerSupport support,
+                                  com.mediwise.agent.service.AgentRagChatService ragChatService,
+                                  @Qualifier("workflowRouterChatModel") OpenAiChatModel routerChatModel,
+                                  List<WorkflowHandler> handlerList) {
+        this.promptProperties = promptProperties;
+        this.stateStore = stateStore;
+        this.traceService = traceService;
+        this.conversationMessageService = conversationMessageService;
+        this.workflowProperties = workflowProperties;
+        this.support = support;
+        this.ragChatService = ragChatService;
+        this.routerChatModel = routerChatModel;
+        for (WorkflowHandler handler : handlerList) {
+            handlers.put(handler.intent(), handler);
+        }
+    }
 
-    /** 药品咨询候选确认状态缓存前缀 */
-    private static final String REDIS_DRUG_CONFIRM = "ai:wf:drug_confirm:";
-
-    /** 路由结果：handled=true 表示分发器已完整回复，调用方无需再走模型 */
+    /** 路由结果：handled=true 表示板块已完整回复；PASS 时由调用方继续流式问答。 */
     public record RouteResult(boolean handled,
                               String drugNameHint,
                               List<JSONObject> extraSystemMessages,
@@ -96,28 +90,81 @@ public class ChatWorkflowDispatcher {
         }
     }
 
-    private record IntentResult(ChatIntent intent, String drugName) {
+    private record IntentResult(ChatIntent intent, String drugName, double confidence, List<ChatIntent> allIntents) {
     }
 
-    private record Option(String label, String value) {
+    /** 工作流输出通道：由 SSE 发射器适配。 */
+    public interface WorkflowEmitter {
+        void sendEvent(String name, String json) throws Exception;
+
+        void sendData(String json) throws Exception;
+
+        void complete();
+    }
+
+    public static WorkflowEmitter sseEmitter(SseEmitter emitter, AtomicBoolean cancelled) {
+        return new WorkflowEmitter() {
+            @Override
+            public void sendEvent(String name, String json) throws Exception {
+                if (!cancelled.get()) {
+                    emitter.send(SseEmitter.event().name(name).data(json));
+                }
+            }
+
+            @Override
+            public void sendData(String json) throws Exception {
+                if (!cancelled.get()) {
+                    emitter.send(SseEmitter.event().data(json));
+                }
+            }
+
+            @Override
+            public void complete() {
+                try {
+                    emitter.complete();
+                } catch (Exception ignore) {
+                }
+            }
+        };
     }
 
     /**
      * 工作流入口：在流式任务线程内调用（含意图识别阻塞调用）。
-     *
-     * @return 路由结果；handled=true 时 SSE 已完整发出并持久化
      */
     public RouteResult dispatch(String userId,
                                 AiChatSession session,
                                 AiChatSendRequest request,
-                                SseEmitter emitter,
+                                WorkflowEmitter emitter,
                                 AtomicBoolean cancelled,
                                 int reqMsgId,
                                 int respMsgId,
                                 String rateCountBefore) {
         IntentResult intent;
+        long startedAt = System.currentTimeMillis();
+        // 0. 路由低置信度兜底：上一轮已让用户自选板块
+        RouteResult choiceResult = tryRouterChoice(userId, session, request, emitter, cancelled, reqMsgId, respMsgId, rateCountBefore);
+        if (choiceResult != null) {
+            return choiceResult;
+        }
         try {
             intent = classify(session, request.getMessage());
+            if (intent != null && intent.confidence() < workflowProperties.getRouterMinConfidence()) {
+                // 低置信度二次分类，取置信度更高的一次
+                IntentResult second = classify(session, request.getMessage());
+                if (second != null && second.confidence() > intent.confidence()) {
+                    intent = second;
+                }
+                if (intent.confidence() < workflowProperties.getRouterMinConfidence()) {
+                    // 当前处于某个板块引导流程中时，低置信度短回复优先回到该板块，避免选择选项被误判
+                    ChatIntent active = activeSceneIntent(session.getId());
+                    if (active != null) {
+                        intent = new IntentResult(active, intent.drugName(), intent.confidence(), List.of(active));
+                    } else {
+                        return askRouterChoice(userId, session, request, emitter, cancelled, reqMsgId, respMsgId,
+                                rateCountBefore, intent, startedAt);
+                    }
+                }
+            }
         } catch (Exception e) {
             log.warn("意图识别失败，回退直聊流程: {}", e.getMessage());
             return RouteResult.pass();
@@ -126,90 +173,193 @@ public class ChatWorkflowDispatcher {
             return RouteResult.pass();
         }
 
-        String rateKey = REDIS_RATE_AI_CHAT + userId;
-        log.info("workflow route: session={}, intent={}, drug={}", session.getId(), intent.intent(), intent.drugName());
+        log.info("workflow route: session={}, intent={}, intents={}, confidence={}, drug={}",
+                session.getId(), intent.intent(), intent.allIntents(), intent.confidence(), intent.drugName());
+        clearOtherScenes(session.getId(), intent.intent());
 
-        // 非健康问答 / 非药品咨询意图进入时，清掉残留的引导状态
-        if (intent.intent() != ChatIntent.HEALTH_QA) {
-            redisUtil.delete(REDIS_GUIDE_STATE + session.getId());
-        }
-        if (intent.intent() != ChatIntent.DRUG_CONSULT) {
-            redisUtil.delete(REDIS_DRUG_CONFIRM + session.getId());
-        }
-
-        switch (intent.intent()) {
-            case CHITCHAT -> {
-                JSONObject sys = JSONUtil.createObj().set("role", "system").set("content",
-                        "用户正在进行日常闲聊或通用问答。请以依尼的身份自然、友好地回应，"
-                                + "可以聊生活、情绪、常识或一般知识，不需要拒答，也不需要强行转到医疗话题。"
-                                + "回答简洁口语化；只有用户主动咨询用药或健康问题时，才提供相应专业建议。");
-                return new RouteResult(false, null, List.of(sys), null);
+        // 混合意图：药品咨询 + 健康知识同时出现，合并回答并在上下文中说明库内收录情况
+        if (intent.allIntents() != null && intent.allIntents().contains(ChatIntent.DRUG_CONSULT)
+                && intent.allIntents().contains(ChatIntent.HEALTH_QA)) {
+            RouteResult mixed = handleMixedIntent(userId, session, request, intent, startedAt);
+            if (mixed != null) {
+                return mixed;
             }
-            case REMINDER_SETUP -> {
-                String reply = runReminderAgent(session, request.getMessage());
-                sendFixedReply(userId, session, request, emitter, cancelled, reqMsgId, respMsgId,
-                        reply, rateKey, rateCountBefore, null);
-                return new RouteResult(true, null, List.of(), null);
-            }
-            case DRUG_CONSULT -> {
-                String drugKey = REDIS_DRUG_CONFIRM + session.getId();
-                String pendingRaw = redisUtil.get(drugKey);
-                if (StringUtils.hasText(pendingRaw)) {
-                    RouteResult confirmed = resolveDrugConfirm(
-                            session, request, emitter, cancelled, reqMsgId, respMsgId,
-                            rateKey, rateCountBefore, pendingRaw);
-                    if (confirmed != null) {
-                        return confirmed;
-                    }
-                }
+        }
 
-                // 检索多个候选药品（不直接默认第一个），先让用户确认
-                List<Document> candidates = ragChatService.retrieveDrugCandidates(
-                        request.getMessage(), intent.drugName(),
-                        workflowProperties.getDrugCandidateCount(), workflowProperties.getDrugBroadMatchScore());
-                if (candidates == null || candidates.isEmpty()) {
-                    String drug = StringUtils.hasText(intent.drugName()) ? intent.drugName() : "该药品";
-                    String reply = workflowProperties.getDrugNotFoundReply().replace("{drug}", drug);
-                    sendFixedReply(userId, session, request, emitter, cancelled, reqMsgId, respMsgId,
-                            reply, rateKey, rateCountBefore, null);
-                    return new RouteResult(true, null, List.of(), null);
-                }
+        WorkflowHandler handler = handlers.get(intent.intent());
+        if (handler == null) {
+            return RouteResult.pass();
+        }
+        HandlerContext context = HandlerContext.builder()
+                .userId(userId)
+                .session(session)
+                .request(request)
+                .emitter(emitter)
+                .cancelled(cancelled)
+                .reqMsgId(reqMsgId)
+                .respMsgId(respMsgId)
+                .rateKey(AppConstants.REDIS_RATE_AI_CHAT + userId)
+                .rateCountBefore(rateCountBefore)
+                .drugNameHint(intent.drugName())
+                .build();
+        RouteResult result;
+        try {
+            result = handler.handle(context);
+        } catch (Exception e) {
+            log.error("板块处理器执行异常: intent={}, session={}", intent.intent(), session.getId(), e);
+            result = RouteResult.pass();
+        }
+        traceService.intent(userId, session.getId(), intent.intent().name(), result.handled(),
+                System.currentTimeMillis() - startedAt, intent.drugName());
+        if (intent.allIntents() != null) {
+            traceService.event(userId, session.getId(), intent.intent().name(), "ROUTER_CONFIDENCE",
+                    String.valueOf(intent.confidence()), intent.allIntents().toString());
+        }
+        return result;
+    }
 
-                List<Option> options = new ArrayList<>();
+    /** 路由低置信度兜底：让用户点选板块，下一轮按选择直接派发并还原原始问题。 */
+    private RouteResult askRouterChoice(String userId, AiChatSession session, AiChatSendRequest request,
+                                        WorkflowEmitter emitter, AtomicBoolean cancelled,
+                                        int reqMsgId, int respMsgId, String rateCountBefore,
+                                        IntentResult intent, long startedAt) {
+        stateStore.put("router", session.getId(), JSONUtil.createObj()
+                .set("pending", true)
+                .set("original", request.getMessage())
+                .set("drugName", intent.drugName() == null ? "" : intent.drugName())
+                .toString(), workflowProperties.getGuideStateTtlMinutes());
+        String prompt = workflowProperties.getRouterFallbackPrompt();
+        List<com.mediwise.agent.workflow.handler.WorkflowHandlerSupport.Option> options = List.of(
+                new com.mediwise.agent.workflow.handler.WorkflowHandlerSupport.Option("药品咨询", "药品咨询"),
+                new com.mediwise.agent.workflow.handler.WorkflowHandlerSupport.Option("健康知识", "健康知识"),
+                new com.mediwise.agent.workflow.handler.WorkflowHandlerSupport.Option("用药提醒", "用药提醒"),
+                new com.mediwise.agent.workflow.handler.WorkflowHandlerSupport.Option("随便聊聊", "随便聊聊"));
+        support.sendFixedReply(userId, session, request, emitter, cancelled, reqMsgId, respMsgId,
+                prompt, AppConstants.REDIS_RATE_AI_CHAT + userId, rateCountBefore,
+                () -> support.sendQuickReply(emitter, cancelled, "请选择一个最接近的方向：", options,
+                        () -> stateStore.delete("router", session.getId())),
+                support.quickReplyPayload("请选择一个最接近的方向：", options));
+        traceService.event(userId, session.getId(), intent.intent().name(), "ROUTER_FALLBACK",
+                "LOW_CONFIDENCE", "confidence=" + intent.confidence());
+        return new RouteResult(true, null, List.of(), null);
+    }
+
+    private RouteResult tryRouterChoice(String userId, AiChatSession session, AiChatSendRequest request,
+                                        WorkflowEmitter emitter, AtomicBoolean cancelled,
+                                        int reqMsgId, int respMsgId, String rateCountBefore) {
+        String raw = stateStore.get("router", session.getId());
+        if (!StringUtils.hasText(raw)) {
+            return null;
+        }
+        JSONObject state = JSONUtil.parseObj(raw);
+        if (!Boolean.TRUE.equals(state.getBool("pending"))) {
+            return null;
+        }
+        String text = request.getMessage() == null ? "" : request.getMessage().trim();
+        ChatIntent chosen = switch (text) {
+            case "药品咨询" -> ChatIntent.DRUG_CONSULT;
+            case "健康知识" -> ChatIntent.HEALTH_QA;
+            case "用药提醒" -> ChatIntent.REMINDER_SETUP;
+            case "随便聊聊" -> ChatIntent.CHITCHAT;
+            default -> null;
+        };
+        if (chosen == null) {
+            // 等待板块选择期间收到无法识别的输入（如旧的「其他」选项），继续要求选择而不是误路由
+            String prompt = workflowProperties.getRouterFallbackPrompt();
+            List<com.mediwise.agent.workflow.handler.WorkflowHandlerSupport.Option> options = List.of(
+                    new com.mediwise.agent.workflow.handler.WorkflowHandlerSupport.Option("药品咨询", "药品咨询"),
+                    new com.mediwise.agent.workflow.handler.WorkflowHandlerSupport.Option("健康知识", "健康知识"),
+                    new com.mediwise.agent.workflow.handler.WorkflowHandlerSupport.Option("用药提醒", "用药提醒"),
+                    new com.mediwise.agent.workflow.handler.WorkflowHandlerSupport.Option("随便聊聊", "随便聊聊"));
+            String question = "请选择一个最接近的方向：";
+            support.sendFixedReply(userId, session, request, emitter, cancelled, reqMsgId, respMsgId,
+                    prompt, AppConstants.REDIS_RATE_AI_CHAT + userId, rateCountBefore,
+                    () -> support.sendQuickReply(emitter, cancelled, question, options,
+                            () -> stateStore.delete("router", session.getId())),
+                    support.quickReplyPayload(question, options));
+            return new RouteResult(true, null, List.of(), null);
+        }
+        stateStore.delete("router", session.getId());
+        clearOtherScenes(session.getId(), chosen);
+        AiChatSendRequest copied = new AiChatSendRequest();
+        copied.setSessionId(request.getSessionId());
+        copied.setMessage(state.getStr("original", request.getMessage()));
+        copied.setDeepThinking(request.getDeepThinking());
+        copied.setWebSearch(request.getWebSearch());
+        copied.setConsultMedicineId(request.getConsultMedicineId());
+        copied.setLibraryId(request.getLibraryId());
+        copied.setUseKnowledgeBase(request.getUseKnowledgeBase());
+        WorkflowHandler handler = handlers.get(chosen);
+        if (handler == null) {
+            return RouteResult.pass();
+        }
+        HandlerContext context = HandlerContext.builder()
+                .userId(userId).session(session).request(copied).emitter(emitter)
+                .cancelled(cancelled).reqMsgId(reqMsgId).respMsgId(respMsgId)
+                .rateKey(AppConstants.REDIS_RATE_AI_CHAT + userId).rateCountBefore(rateCountBefore)
+                .drugNameHint(state.getStr("drugName", "")).build();
+        RouteResult result = handler.handle(context);
+        traceService.intent(userId, session.getId(), chosen.name(), result.handled(), 0, state.getStr("drugName", ""));
+        return result;
+    }
+
+    /** 混合意图：健康知识 + 药品咨询，一次回复拆两部分并给出库内药品确认信息。 */
+    private RouteResult handleMixedIntent(String userId, AiChatSession session, AiChatSendRequest request,
+                                          IntentResult intent, long startedAt) {
+        String drugName = intent.drugName() == null ? "" : intent.drugName();
+        StringBuilder sys = new StringBuilder();
+        sys.append("用户的问题同时涉及「健康知识」和「药品咨询」两部分。请拆成两部分清晰回答："
+                + "先回答健康知识部分（常见原因、日常护理、何时就医）；再回答药品部分。\n");
+        if (StringUtils.hasText(drugName)) {
+            List<Document> candidates = ragChatService.retrieveDrugCandidates(
+                    request.getMessage(), drugName, workflowProperties.getDrugCandidateCount(),
+                    workflowProperties.getDrugBroadMatchScore());
+            if (candidates == null || candidates.isEmpty()) {
+                sys.append("药品「").append(drugName).append("」未收录在系统审核知识库中。"
+                        + "药品部分必须明确告知：为了保证用药安全，只能回答已审核录入的药品，建议咨询医生或药师。\n");
+            } else {
+                List<String> names = new ArrayList<>();
                 for (Document doc : candidates) {
-                    Map<String, Object> meta = doc.getMetadata() != null ? doc.getMetadata() : Map.of();
-                    String name = StringUtils.hasText(str(meta.get("drug_name")))
-                            ? str(meta.get("drug_name"))
-                            : str(meta.get("trade_name"));
-                    if (StringUtils.hasText(name)) {
-                        options.add(new Option(name, name));
+                    Object n = doc.getMetadata() == null ? null : doc.getMetadata().get("drug_name");
+                    if (n != null && !names.contains(String.valueOf(n))) {
+                        names.add(String.valueOf(n));
                     }
                 }
-                String noMatchLabel = workflowProperties.getDrugNoMatchOption();
-                options.add(new Option(noMatchLabel, noMatchLabel));
+                sys.append("知识库中可能相关的药品有：").append(String.join("、", names))
+                        .append("。请提醒用户先确认具体想了解哪一个药品；本次不要编造这些药品的说明书细节，"
+                                + "可基于检索到的资料谨慎说明并提示确认。\n");
+            }
+        }
+        JSONObject system = JSONUtil.createObj().set("role", "system").set("content", sys.toString());
+        traceService.event(userId, session.getId(), "MIXED", "ROUTER_CONFIDENCE",
+                String.valueOf(intent.confidence()), intent.allIntents().toString());
+        return new RouteResult(false, drugName, List.of(system), null);
+    }
 
-                redisUtil.set(drugKey, JSONUtil.createObj()
-                        .set("query", request.getMessage())
-                        .set("candidates", options.subList(0, options.size() - 1).stream().map(Option::value).toList())
-                        .toString(), workflowProperties.getGuideStateTtlMinutes(), TimeUnit.MINUTES);
+    /** 当前是否存在进行中的板块状态（用于低置信度短回复回到原板块）。 */
+    private ChatIntent activeSceneIntent(Long sessionId) {
+        if (StringUtils.hasText(stateStore.get(HealthQaHandler.SCENE, sessionId))) {
+            return ChatIntent.HEALTH_QA;
+        }
+        if (StringUtils.hasText(stateStore.get(DrugConsultHandler.SCENE, sessionId))) {
+            return ChatIntent.DRUG_CONSULT;
+        }
+        if (StringUtils.hasText(stateStore.get(ReminderSetupHandler.SCENE, sessionId))) {
+            return ChatIntent.REMINDER_SETUP;
+        }
+        return null;
+    }
 
-                String prompt = candidates.size() == 1
-                        ? "找到 1 个可能相关的药品，请确认是不是你要问的："
-                        : workflowProperties.getDrugConfirmPrompt();
-                String quickQuestion = "点选后我会给出该药品的详细说明；如果都不是，请选择最后一项。";
-                sendFixedReply(userId, session, request, emitter, cancelled, reqMsgId, respMsgId,
-                        prompt, rateKey, rateCountBefore,
-                        () -> sendQuickReply(emitter, cancelled, quickQuestion, options, drugKey),
-                        quickReplyPayload(quickQuestion, options));
-                return new RouteResult(true, null, List.of(), null);
-            }
-            case HEALTH_QA -> {
-                return handleGuide(userId, session, request, emitter, cancelled, reqMsgId, respMsgId,
-                        rateKey, rateCountBefore);
-            }
-            default -> {
-                return RouteResult.pass();
-            }
+    private void clearOtherScenes(Long sessionId, ChatIntent current) {
+        stateStore.delete("router", sessionId);
+        if (current != ChatIntent.DRUG_CONSULT) {
+            stateStore.delete(DrugConsultHandler.SCENE, sessionId);
+        }
+        if (current != ChatIntent.HEALTH_QA) {
+            stateStore.delete(HealthQaHandler.SCENE, sessionId);
+        }
+        if (current != ChatIntent.REMINDER_SETUP) {
+            stateStore.delete(ReminderSetupHandler.SCENE, sessionId);
         }
     }
 
@@ -226,14 +376,31 @@ public class ChatWorkflowDispatcher {
             return null;
         }
         JSONObject json = JSONUtil.parseObj(matcher.group());
-        ChatIntent intent;
-        try {
-            intent = ChatIntent.valueOf(json.getStr("intent", ""));
-        } catch (IllegalArgumentException e) {
-            return null;
+        List<ChatIntent> intents = new ArrayList<>();
+        JSONArray arr = json.getJSONArray("intents");
+        if (arr != null) {
+            for (int i = 0; i < arr.size(); i++) {
+                try {
+                    ChatIntent it = ChatIntent.valueOf(arr.getStr(i));
+                    if (!intents.contains(it)) {
+                        intents.add(it);
+                    }
+                } catch (Exception ignore) {
+                }
+            }
         }
+        if (intents.isEmpty()) {
+            try {
+                intents.add(ChatIntent.valueOf(json.getStr("intent", "")));
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+        }
+        double confidence = json.getDouble("confidence", 0.8);
+        confidence = Math.max(0, Math.min(1, confidence));
         String drugName = json.getStr("drugName", "");
-        return new IntentResult(intent, StringUtils.hasText(drugName) ? drugName.trim() : "");
+        return new IntentResult(intents.get(0), StringUtils.hasText(drugName) ? drugName.trim() : "",
+                confidence, intents);
     }
 
     private String buildRouterPrompt(AiChatSession session, String message) {
@@ -244,14 +411,10 @@ public class ChatWorkflowDispatcher {
     }
 
     private String recentHistory(AiChatSession session) {
-        if (!StringUtils.hasText(session.getMessages())) {
-            return "（无）";
-        }
         try {
-            JSONArray arr = JSONUtil.parseArray(session.getMessages());
+            JSONArray arr = conversationMessageService.modelHistory(session.getId(), 6);
             StringBuilder sb = new StringBuilder();
-            int from = Math.max(0, arr.size() - 6);
-            for (int i = from; i < arr.size(); i++) {
+            for (int i = 0; i < arr.size(); i++) {
                 JSONObject msg = arr.getJSONObject(i);
                 String role = msg.getStr("role");
                 String content = msg.getStr("content");
@@ -282,421 +445,8 @@ public class ChatWorkflowDispatcher {
 
             用户输入：{message}
 
-            只输出一个 JSON 对象，不要输出任何其他内容：{"intent":"DRUG_CONSULT/HEALTH_QA/REMINDER_SETUP/CHITCHAT 之一","drugName":"药名或空字符串"}
+            intents 数组可以包含多个意图（按主要程度从高到低排列），例如「感冒了能不能吃阿莫西林」应输出 ["HEALTH_QA","DRUG_CONSULT"]。
+            confidence 为 0~1 的分类置信度，不确定时给低分。
+            只输出一个 JSON 对象，不要输出任何其他内容：{"intents":["DRUG_CONSULT/HEALTH_QA/REMINDER_SETUP/CHITCHAT"],"confidence":0.9,"drugName":"药名或空字符串"}
             """;
-
-    // ---------------------------------------------------------------- 健康知识引导
-
-    /**
-     * 处理「药品候选确认」这一轮的回复：
-     * <ul>
-     *   <li>点选候选药名 → 检索该药、下发 drug_card，并携带最初问题继续流式回答；</li>
-     *   <li>点选「都不是」→ 清空待确认状态，引导重新输入；</li>
-     *   <li>其他输入（可能换了新药名）→ 返回 null，按新问题重新检索。</li>
-     * </ul>
-     */
-    private RouteResult resolveDrugConfirm(AiChatSession session,
-                                           AiChatSendRequest request,
-                                           SseEmitter emitter,
-                                           AtomicBoolean cancelled,
-                                           int reqMsgId,
-                                           int respMsgId,
-                                           String rateKey,
-                                           String rateCountBefore,
-                                           String pendingRaw) {
-        String drugKey = REDIS_DRUG_CONFIRM + session.getId();
-        JSONObject pending = JSONUtil.parseObj(pendingRaw);
-        String originalQuery = pending.getStr("query", "");
-        List<String> candidates = JSONUtil.toList(pending.getStr("candidates", "[]"), String.class);
-        String text = request.getMessage() == null ? "" : request.getMessage().trim();
-        if (text.isEmpty()) {
-            return null;
-        }
-
-        if (text.equals(workflowProperties.getDrugNoMatchOption())) {
-            redisUtil.delete(drugKey);
-            sendFixedReply(session.getUserId(), session, request, emitter, cancelled, reqMsgId, respMsgId,
-                    "好的，请直接输入你想了解的药品名称（通用名或商品名），我重新帮你查。",
-                    rateKey, rateCountBefore, null);
-            return new RouteResult(true, null, List.of(), null);
-        }
-
-        String confirmed = matchCandidate(text, candidates);
-        if (confirmed == null) {
-            return null;
-        }
-        redisUtil.delete(drugKey);
-
-        List<Document> hits = ragChatService.retrieveDrug(confirmed);
-        if (hits == null || hits.isEmpty()) {
-            String reply = workflowProperties.getDrugNotFoundReply().replace("{drug}", confirmed);
-            sendFixedReply(session.getUserId(), session, request, emitter, cancelled, reqMsgId, respMsgId,
-                    reply, rateKey, rateCountBefore, null);
-            return new RouteResult(true, null, List.of(), null);
-        }
-        JSONObject cardEvent = buildDrugCard(hits.get(0));
-        try {
-            sendEvent(emitter, cancelled, "drug_card", cardEvent.toString());
-        } catch (Exception e) {
-            log.warn("drug_card 下发失败，降级为纯文本: {}", e.getMessage());
-        }
-        JSONObject sys = JSONUtil.createObj().set("role", "system").set("content",
-                "用户已确认要咨询的药品是「" + confirmed + "」，其最初的问题是：「" + originalQuery + "」。"
-                        + "请严格依据该药品的说明书资料回答最初的问题；若资料不足以回答，请如实说明。");
-        return new RouteResult(false, confirmed, List.of(sys), null, cardEvent.getJSONObject("card"), null);
-    }
-
-    private String matchCandidate(String text, List<String> candidates) {
-        for (String c : candidates) {
-            if (text.equals(c)) {
-                return c;
-            }
-        }
-        for (String c : candidates) {
-            if (text.contains(c)) {
-                return c;
-            }
-        }
-        return null;
-    }
-
-    // ---------------------------------------------------------------- 健康知识引导
-
-    private RouteResult handleGuide(String userId,
-                                    AiChatSession session,
-                                    AiChatSendRequest request,
-                                    SseEmitter emitter,
-                                    AtomicBoolean cancelled,
-                                    int reqMsgId,
-                                    int respMsgId,
-                                    String rateKey,
-                                    String rateCountBefore) {
-        String key = REDIS_GUIDE_STATE + session.getId();
-        String raw = redisUtil.get(key);
-        List<Option> topics = parseGuideTopics();
-
-        // 首次进入健康知识问答：不直接作答，先给方向选项引导用户
-        if (!StringUtils.hasText(raw)) {
-            redisUtil.set(key, JSONUtil.createObj().set("step", "TOPIC").toString(),
-                    workflowProperties.getGuideStateTtlMinutes(), TimeUnit.MINUTES);
-            String quickQuestion = "你想了解哪方面的健康知识？也可以直接输入你的问题。";
-            sendFixedReply(userId, session, request, emitter, cancelled, reqMsgId, respMsgId,
-                    "健康知识涉及面很广，为了给你更准确的解答，先选一个想了解的方向吧～",
-                    rateKey, rateCountBefore,
-                    () -> sendQuickReply(emitter, cancelled, quickQuestion, topics, key),
-                    quickReplyPayload(quickQuestion, topics));
-            return new RouteResult(true, null, List.of(), null);
-        }
-
-        JSONObject state = JSONUtil.parseObj(raw);
-        String step = state.getStr("step", "TOPIC");
-        if (!"TOPIC".equals(step)) {
-            // 追问阶段：直接放行给模型
-            redisUtil.delete(key);
-            return RouteResult.pass();
-        }
-
-        // 用户在回答主题问题
-        String topic = matchTopic(request.getMessage(), topics);
-        redisUtil.delete(key);
-        String guideNote = (topic != null)
-                ? "用户通过引导选择的健康主题是「" + topic + "」。请围绕该主题、结合知识库作答，语言通俗易懂，结尾给 1-2 条实用的生活建议。"
-                : "用户直接描述的健康问题如下，请结合知识库作答，语言通俗易懂，结尾给 1-2 条实用的生活建议。";
-        JSONObject sys = JSONUtil.createObj().set("role", "system").set("content", guideNote);
-        String followupQuestion = "这个回答对你有帮助吗？还可以继续问我：";
-        List<Option> followupOptions = List.of(new Option("再详细讲讲", "再详细讲讲"),
-                new Option("换个健康问题", "换个健康问题"),
-                new Option("帮我设置用药提醒", "帮我设置用药提醒"),
-                new Option("结束咨询", "结束咨询"));
-        Runnable afterFinish = () -> {
-            redisUtil.set(key, JSONUtil.createObj().set("step", "FOLLOWUP").toString(),
-                    workflowProperties.getGuideStateTtlMinutes(), TimeUnit.MINUTES);
-            sendQuickReply(emitter, cancelled, followupQuestion, followupOptions, key);
-        };
-        return new RouteResult(false, null, List.of(sys), afterFinish,
-                null, quickReplyPayload(followupQuestion, followupOptions));
-    }
-
-    private List<Option> parseGuideTopics() {
-        List<Option> options = new ArrayList<>();
-        for (String pair : workflowProperties.getGuideTopics().split(",")) {
-            String[] kv = pair.split("\\|", 2);
-            if (kv.length == 2 && StringUtils.hasText(kv[0].trim())) {
-                options.add(new Option(kv[0].trim(), kv[1].trim()));
-            }
-        }
-        return options;
-    }
-
-    private String matchTopic(String message, List<Option> topics) {
-        if (message == null) {
-            return null;
-        }
-        String text = message.trim();
-        for (Option o : topics) {
-            if (text.equals(o.label()) || text.equals(o.value())) {
-                return o.label();
-            }
-        }
-        for (Option o : topics) {
-            if (!text.isEmpty() && o.label().contains(text)) {
-                return o.label();
-            }
-        }
-        return null;
-    }
-
-    private void sendQuickReply(SseEmitter emitter,
-                                AtomicBoolean cancelled,
-                                String question,
-                                List<Option> options,
-                                String stateKey) {
-        try {
-            if (cancelled.get()) {
-                return;
-            }
-            sendEvent(emitter, cancelled, "quick_reply", quickReplyPayload(question, options).toString());
-        } catch (Exception e) {
-            redisUtil.delete(stateKey);
-            log.warn("quick_reply 下发失败: {}", e.getMessage());
-        }
-    }
-
-    private JSONObject quickReplyPayload(String question, List<Option> options) {
-        JSONArray arr = JSONUtil.createArray();
-        for (Option o : options) {
-            arr.put(JSONUtil.createObj().set("label", o.label()).set("value", o.value()));
-        }
-        return JSONUtil.createObj().set("question", question).set("options", arr);
-    }
-
-    // ---------------------------------------------------------------- 用药提醒 Agent
-
-    private String runReminderAgent(AiChatSession session, String message) {
-        try {
-            ReminderTools tools = new ReminderTools(
-                    session.getUserId(), userMedicineMapper, reminderMapper, reminderService);
-            MessageWindowChatMemory memory = MessageWindowChatMemory.builder()
-                    .maxMessages(20)
-                    .build();
-            String system = StringUtils.hasText(promptProperties.getWorkflowReminderSystem())
-                    ? promptProperties.getWorkflowReminderSystem()
-                    : DEFAULT_REMINDER_SYSTEM;
-            memory.add(SystemMessage.from(system));
-            seedMemory(session, memory);
-
-            ReminderAiService ai = AiServices.builder(ReminderAiService.class)
-                    .chatModel(agentChatModel)
-                    .chatMemoryProvider(memoryId -> memory)
-                    .tools(tools)
-                    .build();
-            String reply = ai.chat(message);
-            return StringUtils.hasText(reply) ? reply : "好的，还需要我帮你做什么吗？";
-        } catch (Exception e) {
-            log.error("提醒设置 Agent 调用失败: {}", e.getMessage(), e);
-            return "抱歉，提醒设置出了点小状况，请稍后再试，或到「提醒」页手动设置。";
-        }
-    }
-
-    /** 把会话历史灌进 Agent 记忆，保证多轮上下文连贯（上限最近 10 条） */
-    private void seedMemory(AiChatSession session, MessageWindowChatMemory memory) {
-        if (!StringUtils.hasText(session.getMessages())) {
-            return;
-        }
-        try {
-            JSONArray arr = JSONUtil.parseArray(session.getMessages());
-            int from = Math.max(0, arr.size() - 10);
-            for (int i = from; i < arr.size(); i++) {
-                JSONObject msg = arr.getJSONObject(i);
-                String role = msg.getStr("role");
-                String content = msg.getStr("content");
-                if (!StringUtils.hasText(content)) {
-                    continue;
-                }
-                if ("user".equals(role)) {
-                    memory.add(UserMessage.from(content));
-                } else if ("assistant".equals(role)) {
-                    memory.add(AiMessage.from(content));
-                }
-            }
-        } catch (Exception e) {
-            log.warn("提醒 Agent 历史注入失败（忽略）: {}", e.getMessage());
-        }
-    }
-
-    private static final String DEFAULT_REMINDER_SYSTEM = """
-            你是用药助手「依尼」的提醒设置专员，通过对话帮用户创建、查询用药提醒。规则：
-            1. 一次只问一个缺失的信息，语气亲切简短，不要长篇大论；
-            2. 药品必须在用户药箱中，设置前先调用 listMedicines 确认药品及对应 id，药名模糊时让用户确认；
-            3. 信息齐全后调用 createReminderPlan 创建，并把结果口语化地告诉用户（药品、时间、剂量、重复规则）；
-            4. 时刻格式必须是 HH:mm；repeatMode 只能 everyday/weekdays/custom；mealTiming 只能 none/before/after/empty；
-            5. 创建成功后提醒用户可在 App 的「提醒」页面查看和管理；
-            6. 若用户要删除提醒，先调用 listReminders 让其确认后再操作（删除功能暂引导到「提醒」页手动完成）。
-            """;
-
-    // ---------------------------------------------------------------- 药品小卡片
-
-    private JSONObject buildDrugCard(Document doc) {
-        Map<String, Object> meta = doc.getMetadata() != null ? doc.getMetadata() : Map.of();
-        String drug = str(meta.get("drug_name"));
-        String trade = str(meta.get("trade_name"));
-        String generic = str(meta.get("generic_name"));
-        String section = str(meta.get("section"));
-        String text = doc.getText() != null ? doc.getText().trim() : "";
-        String summary = text.length() > 150 ? text.substring(0, 150) + "…" : text;
-        JSONObject card = JSONUtil.createObj()
-                .set("name", StringUtils.hasText(drug) ? drug : (StringUtils.hasText(trade) ? trade : "药品信息"))
-                .set("tradeName", trade)
-                .set("genericName", generic)
-                .set("section", section)
-                .set("summary", summary);
-        if (doc.getScore() != null) {
-            card.set("score", Math.round(doc.getScore() * 1000) / 1000.0);
-        }
-        return JSONUtil.createObj().set("card", card);
-    }
-
-    private static String str(Object o) {
-        return o == null ? "" : String.valueOf(o);
-    }
-
-    // ---------------------------------------------------------------- SSE 固定回复
-
-    /**
-     * 以 DeepSeek 协议格式下发一段固定文本并收尾（ready → 正文片段 → 结束 → close），
-     * 同时把问答持久化进会话并计入限流。beforeFinish 在正文之后、close 之前触发（如下发 quick_reply）。
-     */
-    private void sendFixedReply(String userId,
-                                AiChatSession session,
-                                AiChatSendRequest request,
-                                SseEmitter emitter,
-                                AtomicBoolean cancelled,
-                                int reqMsgId,
-                                int respMsgId,
-                                String text,
-                                String rateKey,
-                                String rateCountBefore,
-                                Runnable beforeFinish) {
-        sendFixedReply(userId, session, request, emitter, cancelled, reqMsgId, respMsgId,
-                text, rateKey, rateCountBefore, beforeFinish, null);
-    }
-
-    private void sendFixedReply(String userId,
-                                AiChatSession session,
-                                AiChatSendRequest request,
-                                SseEmitter emitter,
-                                AtomicBoolean cancelled,
-                                int reqMsgId,
-                                int respMsgId,
-                                String text,
-                                String rateKey,
-                                String rateCountBefore,
-                                Runnable beforeFinish,
-                                JSONObject quickReply) {
-        try {
-            sendEvent(emitter, cancelled, "ready", JSONUtil.createObj()
-                    .set("session_id", session.getId())
-                    .set("request_message_id", reqMsgId)
-                    .set("response_message_id", respMsgId)
-                    .set("model_type", "default")
-                    .toString());
-
-            JSONObject frag = JSONUtil.createObj()
-                    .set("id", 1)
-                    .set("type", "RESPONSE")
-                    .set("content", text)
-                    .set("references", JSONUtil.createArray())
-                    .set("stage_id", 1);
-            JSONObject responseObj = JSONUtil.createObj()
-                    .set("message_id", respMsgId)
-                    .set("parent_id", reqMsgId)
-                    .set("model", aiProperties.getDeepseekModel())
-                    .set("role", "ASSISTANT")
-                    .set("thinking_enabled", false)
-                    .set("status", "FINISHED")
-                    .set("accumulated_token_usage", 0)
-                    .set("inserted_at", System.currentTimeMillis() / 1000.0)
-                    .set("search_enabled", false)
-                    .set("fragments", JSONUtil.createArray().put(frag))
-                    .set("conversation_mode", "DEFAULT");
-            sendData(emitter, cancelled, JSONUtil.createObj()
-                    .set("v", JSONUtil.createObj().set("response", responseObj))
-                    .toString());
-
-            if (beforeFinish != null) {
-                beforeFinish.run();
-            }
-
-            double endSec = System.currentTimeMillis() / 1000.0;
-            sendData(emitter, cancelled, JSONUtil.createObj()
-                    .set("p", "response")
-                    .set("o", "BATCH")
-                    .set("v", JSONUtil.createArray()
-                            .put(JSONUtil.createObj().set("p", "quasi_status").set("v", "FINISHED")))
-                    .toString());
-            sendEvent(emitter, cancelled, "update_chat_status", JSONUtil.createObj()
-                    .set("generated_at", endSec)
-                    .set("mute", JSONUtil.createObj())
-                    .set("quotas", JSONUtil.createArray())
-                    .toString());
-            sendEvent(emitter, cancelled, "update_session", JSONUtil.createObj()
-                    .set("updated_at", endSec)
-                    .toString());
-            sendEvent(emitter, cancelled, "title", JSONUtil.createObj()
-                    .set("content", session.getTitle())
-                    .toString());
-            sendEvent(emitter, cancelled, "close", JSONUtil.createObj()
-                    .set("click_behavior", "none")
-                    .set("auto_resume", false)
-                    .toString());
-            emitter.complete();
-        } catch (Exception e) {
-            if (!cancelled.get()) {
-                log.warn("固定回复下发失败: {}", e.getMessage());
-            }
-        }
-
-        // 持久化问答 + 限流计数
-        persistExchange(session, request.getMessage(), text, quickReply);
-        redisUtil.increment(rateKey);
-        if (rateCountBefore == null) {
-            redisUtil.expire(rateKey, 1, TimeUnit.MINUTES);
-        }
-    }
-
-    /** 追加一轮问答到会话历史（system 不入库；卡片与引导选项随助手消息保存） */
-    private void persistExchange(AiChatSession session, String userText, String assistantText, JSONObject quickReply) {
-        try {
-            JSONArray arr = StringUtils.hasText(session.getMessages())
-                    ? JSONUtil.parseArray(session.getMessages())
-                    : JSONUtil.createArray();
-            arr.put(JSONUtil.createObj().set("role", "user").set("content", userText));
-            JSONObject assistant = JSONUtil.createObj().set("role", "assistant").set("content", assistantText);
-            if (quickReply != null) {
-                assistant.set("quickReplyQuestion", quickReply.getStr("question"));
-                assistant.set("quickReplies", quickReply.getJSONArray("options"));
-            }
-            arr.put(assistant);
-            session.setMessages(arr.toString());
-            session.setUpdatedAt(LocalDateTime.now());
-            sessionMapper.updateById(session);
-            redisUtil.delete("ai:chat:sessions:" + session.getUserId());
-        } catch (Exception e) {
-            log.warn("工作流会话持久化失败: {}", e.getMessage());
-        }
-    }
-
-    private void sendEvent(SseEmitter emitter, AtomicBoolean cancelled, String name, String json) throws Exception {
-        if (cancelled.get()) {
-            return;
-        }
-        emitter.send(SseEmitter.event().name(name).data(json));
-    }
-
-    private void sendData(SseEmitter emitter, AtomicBoolean cancelled, String json) throws Exception {
-        if (cancelled.get()) {
-            return;
-        }
-        emitter.send(SseEmitter.event().data(json));
-    }
 }

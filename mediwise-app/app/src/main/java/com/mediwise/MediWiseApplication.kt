@@ -1,6 +1,10 @@
 package com.mediwise
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.mediwise.data.local.ChatPinStore
 import com.mediwise.data.local.TokenStore
 import com.mediwise.data.local.ViewScopeStore
@@ -35,6 +39,9 @@ class AppContainer(application: Application) {
 
     /** 咨询会话本地置顶。 */
     val chatPinStore: ChatPinStore = ChatPinStore(application)
+
+    /** 咨询会话本地消息缓存（离线兜底）。 */
+    val chatCacheStore: com.mediwise.data.local.ChatCacheStore = com.mediwise.data.local.ChatCacheStore(application)
 
     /** 家庭代看视角（我自己 / 某位家人）。需先于各 Repository 声明。 */
     val viewScopeStore: ViewScopeStore by lazy { ViewScopeStore(application) }
@@ -83,7 +90,7 @@ class AppContainer(application: Application) {
     val reminderNotifier: ReminderNotifier by lazy { ReminderNotifier(application) }
 }
 
-class MediWiseApplication : Application() {
+class MediWiseApplication : Application(), ImageLoaderFactory {
 
     lateinit var container: AppContainer
         private set
@@ -97,6 +104,24 @@ class MediWiseApplication : Application() {
 
         // 创建通知渠道（Android 8+ 必须在发出通知前创建）
         ReminderScheduler.ensureChannel(this)
+    }
+
+    /** 全局图片缓存：内存 25% + 磁盘 64MB，药品图片 / 头像复用。 */
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(64L * 1024 * 1024)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
     }
 
     companion object {

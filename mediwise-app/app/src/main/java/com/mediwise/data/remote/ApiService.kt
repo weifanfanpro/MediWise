@@ -1,6 +1,7 @@
 package com.mediwise.data.remote
 
 import com.mediwise.data.model.AddMedicineRequest
+import com.mediwise.data.model.AiChatMessagePage
 import com.mediwise.data.model.AiChatResponse
 import com.mediwise.data.model.AiChatSendRequest
 import com.mediwise.data.model.AiChatSession
@@ -88,6 +89,9 @@ interface ApiService {
     @POST("api/app/user-medicine")
     suspend fun addMedicine(@Body body: AddMedicineRequest): ApiResponse<UserMedicine>
 
+    @POST("api/app/user-medicine/from-library/{libraryId}")
+    suspend fun addMedicineFromLibrary(@Path("libraryId") libraryId: Long): ApiResponse<UserMedicine>
+
     @GET("api/app/user-medicine/list")
     suspend fun listMedicines(): ApiResponse<List<UserMedicine>>
 
@@ -172,14 +176,18 @@ interface ApiService {
 
     // ========== AI 咨询 ==========
 
-    @POST("api/app/ai-chat/send")
-    suspend fun sendChat(@Body body: AiChatSendRequest): ApiResponse<AiChatResponse>
-
     @GET("api/app/ai-chat/sessions")
     suspend fun chatSessions(): ApiResponse<List<AiChatSession>>
 
     @GET("api/app/ai-chat/sessions/{sessionId}")
     suspend fun chatSession(@Path("sessionId") sessionId: Long): ApiResponse<AiChatSession>
+
+    @GET("api/app/ai-chat/sessions/{sessionId}/messages")
+    suspend fun chatMessages(
+        @Path("sessionId") sessionId: Long,
+        @Query("offset") offset: Int,
+        @Query("limit") limit: Int
+    ): ApiResponse<AiChatMessagePage>
 
     @DELETE("api/app/ai-chat/sessions/{sessionId}")
     suspend fun deleteChatSession(@Path("sessionId") sessionId: Long): ApiResponse<Unit>
