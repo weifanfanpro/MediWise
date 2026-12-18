@@ -9,7 +9,9 @@ import com.mediwise.common.util.RedisUtil;
 import com.mediwise.config.AiProperties;
 import com.mediwise.dto.request.AiChatSendRequest;
 import com.mediwise.entity.AiChatSession;
+import com.mediwise.entity.MedicineLibrary;
 import com.mediwise.mapper.AiChatSessionMapper;
+import com.mediwise.mapper.MedicineLibraryMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.document.Document;
 import org.springframework.stereotype.Component;
@@ -35,6 +37,7 @@ public class WorkflowHandlerSupport {
     private final RedisUtil redisUtil;
     private final AiChatSessionMapper sessionMapper;
     private final com.mediwise.agent.workflow.ConversationMessageService conversationMessageService;
+    private final MedicineLibraryMapper medicineLibraryMapper;
 
     public record Option(String label, String value) {
     }
@@ -196,7 +199,35 @@ public class WorkflowHandlerSupport {
         if (StringUtils.hasText(str(meta.get("doc_id")))) {
             card.set("docId", meta.get("doc_id"));
         }
+        String imageUrl = resolveDrugImageUrl(meta);
+        if (StringUtils.hasText(imageUrl)) {
+            card.set("imageUrl", imageUrl);
+        }
         return JSONUtil.createObj().set("card", card);
+    }
+
+    /** 按 library_id（兜底按商品名）查药品库图片地址，供 App 卡片展示。 */
+    private String resolveDrugImageUrl(Map<String, Object> meta) {
+        try {
+            MedicineLibrary row = null;
+            String libraryId = str(meta.get("library_id"));
+            if (StringUtils.hasText(libraryId)) {
+                row = medicineLibraryMapper.selectById(Long.valueOf(libraryId));
+            }
+            if (row == null) {
+                String trade = str(meta.get("trade_name"));
+                String drug = str(meta.get("drug_name"));
+                String name = StringUtils.hasText(trade) ? trade : drug;
+                if (StringUtils.hasText(name)) {
+                    row = medicineLibraryMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MedicineLibrary>()
+                            .eq(MedicineLibrary::getTradeName, name)
+                            .last("limit 1"));
+                }
+            }
+            return row == null ? null : row.getImageUrl();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     public static String str(Object o) {

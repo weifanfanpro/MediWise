@@ -1,5 +1,9 @@
 package com.mediwise.ui.navigation
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -141,7 +145,31 @@ fun MediWiseNavHost() {
 
     NavHost(
         navController = navController,
-        startDestination = Routes.LOGIN
+        startDestination = Routes.LOGIN,
+        enterTransition = {
+            slideInHorizontally(
+                animationSpec = tween(280, easing = FastOutSlowInEasing),
+                initialOffsetX = { it }
+            )
+        },
+        exitTransition = {
+            slideOutHorizontally(
+                animationSpec = tween(280, easing = FastOutSlowInEasing),
+                targetOffsetX = { -it / 4 }
+            )
+        },
+        popEnterTransition = {
+            slideInHorizontally(
+                animationSpec = tween(280, easing = FastOutSlowInEasing),
+                initialOffsetX = { -it / 4 }
+            )
+        },
+        popExitTransition = {
+            slideOutHorizontally(
+                animationSpec = tween(280, easing = FastOutSlowInEasing),
+                targetOffsetX = { it }
+            )
+        }
     ) {
         composable(Routes.LOGIN) {
             LoginScreen(

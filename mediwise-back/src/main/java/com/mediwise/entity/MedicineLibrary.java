@@ -73,6 +73,9 @@ public class MedicineLibrary {
     /** 是否国药（国药准字） */
     private Boolean isNationalDrug;
 
+    /** 药品图片 URL（MinIO 公开访问地址） */
+    private String imageUrl;
+
     /**
      * 是否已在知识库：{@code in_kb} / {@code not_in_kb}。
      * 由知识库入库流程维护，不作上下架开关。

@@ -69,7 +69,8 @@
 
       <template #cell-tradeName="{ row }">
         <div class="drug-cell">
-          <div class="drug-avatar">{{ (row.tradeName || row.genericName || '?')[0] }}</div>
+          <img v-if="row.imageUrl" :src="row.imageUrl" class="drug-img" alt="" />
+          <div v-else class="drug-avatar">{{ (row.tradeName || row.genericName || '?')[0] }}</div>
           <div class="drug-info">
             <span class="drug-name">{{ row.tradeName || '-' }}</span>
             <span class="drug-category" v-if="row.genericName">通用名：{{ row.genericName }}</span>
@@ -114,6 +115,29 @@
                 （由「依尼知识库」录入时自动更新，此处不可改）
               </p>
               <div class="form-grid">
+                <div class="form-group full">
+                  <label>药品图片</label>
+                  <div class="image-upload-row">
+                    <div v-if="form.imageUrl" class="image-preview">
+                      <img :src="form.imageUrl" alt="药品图片" />
+                      <button class="image-remove" title="移除图片" @click="form.imageUrl = ''">×</button>
+                    </div>
+                    <div v-else class="image-placeholder">未上传</div>
+                    <div class="image-upload-actions">
+                      <button class="btn btn-secondary" :disabled="uploadingImage" @click="imageInput?.click()">
+                        {{ uploadingImage ? '上传中…' : form.imageUrl ? '更换图片' : '上传图片' }}
+                      </button>
+                      <p class="image-tip">支持 jpg / png / webp，不超过 5MB</p>
+                    </div>
+                    <input
+                      ref="imageInput"
+                      type="file"
+                      accept="image/*"
+                      class="hidden-file"
+                      @change="onImageFile"
+                    />
+                  </div>
+                </div>
                 <div class="form-group">
                   <label>药品商品名称 <span class="required">*</span></label>
                   <input v-model="form.tradeName" type="text" placeholder="例如：感康" class="form-input" />
@@ -264,9 +288,12 @@ const emptyForm = {
   warnings: '',
   contraindications: '',
   category: '',
-  isNationalDrug: false
+  isNationalDrug: false,
+  imageUrl: ''
 }
 const form = ref({ ...emptyForm })
+const imageInput = ref(null)
+const uploadingImage = ref(false)
 
 const summary = computed(() => [
   { label: '药品总数', value: drugs.value.length },
@@ -412,6 +439,28 @@ async function deleteDrug(row) {
   }
 }
 
+async function onImageFile(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  if (file.size > 5 * 1024 * 1024) {
+    await alertDialog('图片大小不能超过 5MB', { title: '文件过大', tone: 'warn' })
+    return
+  }
+  uploadingImage.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await upload('/admin/medicine-library/upload-image', fd)
+    form.value.imageUrl = res.url
+    toast('图片上传成功', { tone: 'success' })
+  } catch (err) {
+    await alertDialog('图片上传失败: ' + (err.message || '未知错误'), { title: '上传失败', tone: 'danger' })
+  } finally {
+    uploadingImage.value = false
+  }
+}
+
 function triggerImport() {
   fileInput.value?.click()
 }
@@ -493,6 +542,51 @@ onMounted(loadDrugs)
   flex-shrink: 0;
 }
 .drug-info { display: flex; flex-direction: column; gap: 2px; }
+.drug-img {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.image-upload-row { display: flex; align-items: center; gap: 14px; }
+.image-preview {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border, #e2e8f0);
+}
+.image-preview img { width: 100%; height: 100%; object-fit: cover; }
+.image-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.6);
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.image-placeholder {
+  width: 96px;
+  height: 96px;
+  border-radius: 10px;
+  border: 1px dashed var(--border, #cbd5e1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+  font-size: 0.8rem;
+}
+.image-upload-actions { display: flex; flex-direction: column; gap: 6px; }
+.image-tip { margin: 0; font-size: 0.75rem; color: var(--text-tertiary); }
 .drug-name { font-weight: 600; color: var(--text-primary); }
 .drug-category { font-size: 0.75rem; color: var(--text-tertiary); }
 

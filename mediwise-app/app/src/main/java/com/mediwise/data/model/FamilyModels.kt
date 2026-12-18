@@ -66,7 +66,8 @@ data class MedicineLibraryItem(
     @SerializedName("contraindications") val contraindications: String? = null,
     @SerializedName("category") val category: String? = null,
     @SerializedName("isNationalDrug") val isNationalDrug: Boolean? = null,
-    @SerializedName("status") val status: String? = null
+    @SerializedName("status") val status: String? = null,
+    @SerializedName("imageUrl") val imageUrl: String? = null
 ) {
     /** 列表/详情展示名：优先商品名，其次通用名。 */
     val displayName: String

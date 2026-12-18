@@ -182,6 +182,11 @@ fun MainScreen(
         closeChat()
     }
 
+    // 非首页 Tab 先退回首页；仅在首页时按返回才退出应用
+    BackHandler(enabled = !chatOpen && selected != 0) {
+        selected = 0
+    }
+
     val hideBottomBar = chatSettledOpen
 
     Box(modifier = Modifier.fillMaxSize()) {

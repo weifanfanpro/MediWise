@@ -33,6 +33,7 @@ import com.mediwise.ui.components.ErrorBox
 import com.mediwise.ui.components.LoadingBox
 import com.mediwise.ui.components.PillTag
 import com.mediwise.ui.components.SectionTitle
+import com.mediwise.ui.theme.AppBackground
 import com.mediwise.ui.theme.AccentGradient
 import com.mediwise.ui.theme.Brand
 import com.mediwise.ui.theme.Danger
@@ -54,7 +55,7 @@ fun HistoryScreen(
     LaunchedEffect(Unit) { viewModel.load() }
     LaunchedEffect(state.unauthorized) { if (state.unauthorized) onBack() }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(AppBackground)) {
         when {
             state.loading -> LoadingBox()
             state.error != null && state.history.isEmpty() ->

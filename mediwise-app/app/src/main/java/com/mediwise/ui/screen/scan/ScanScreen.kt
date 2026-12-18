@@ -1,24 +1,33 @@
 package com.mediwise.ui.screen.scan
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,21 +45,22 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.LocalPharmacy
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.TipsAndUpdates
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +80,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,9 +88,9 @@ import coil.compose.AsyncImage
 import com.mediwise.common.ImageUtil
 import com.mediwise.data.remote.UnauthorizedException
 import com.mediwise.data.repository.RecognizeRepository
-import com.mediwise.ui.components.AppCard
 import com.mediwise.ui.components.AppHeader
 import com.mediwise.ui.theme.AppBackground
+import com.mediwise.ui.theme.AppBorder
 import com.mediwise.ui.theme.Brand
 import com.mediwise.ui.theme.BrandLight
 import com.mediwise.ui.theme.BrandLighter
@@ -192,7 +204,6 @@ class ScanViewModel(
         }
     }
 
-    /** 相机回调兼容：直接追加多拍结果。 */
     fun addCapturedShots(shots: List<ByteArray>) {
         addImages(shots.map { PendingScanImage(preview = it, bytes = it) })
     }
@@ -211,7 +222,7 @@ class ScanViewModel(
 }
 
 /**
- * 扫药页：多图拍摄 / 多选相册 → 识别成功后跳转独立结果页。
+ * 扫药页：取景英雄卡 / 画册拼贴照片队列 + 单一主识别动作。
  */
 @Composable
 fun ScanScreen(
@@ -239,17 +250,23 @@ fun ScanScreen(
         viewModel.addImages(images)
     }
 
+    val canAdd = !state.recognizing && state.pendingImages.size < MAX_SCAN_IMAGES
+    val launchGallery: () -> Unit = {
+        if (canAdd) {
+            multiPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        }
+    }
+
     LaunchedEffect(state.unauthorized) {
         if (state.unauthorized) onLoggedOut()
     }
-
-    // 识别成功后跳转结果页，本页只保留取景与入口
     LaunchedEffect(state.navigateToResultId) {
         val id = state.navigateToResultId ?: return@LaunchedEffect
         onOpenResult(id)
         viewModel.consumeNavigateToResult()
     }
-
     state.toast?.let { msg ->
         LaunchedEffect(msg) {
             kotlinx.coroutines.delay(1600)
@@ -257,12 +274,7 @@ fun ScanScreen(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppBackground)
-    ) {
-        // 与首页一致的顶部渐变 + 右上氛围光斑，营造轻盈悬浮底色
+    Box(modifier = Modifier.fillMaxSize().background(AppBackground)) {
         ScanAtmosphere()
 
         Column(
@@ -272,152 +284,217 @@ fun ScanScreen(
                 .padding(horizontal = 16.dp)
         ) {
             EnterItem(enterState, 0) {
-                AppHeader(title = "扫药", subtitle = "识别完成后将进入结果页核对与联网复查")
-            }
-
-            EnterItem(enterState, 1) {
-                ScanPreviewArea(
-                    state = state,
-                    onTapCamera = onOpenCamera,
-                    onRemove = viewModel::removeImage,
-                    onAddMore = {
-                        if (state.pendingImages.size < MAX_SCAN_IMAGES) onOpenCamera()
-                    }
+                AppHeader(
+                    title = "扫药",
+                    subtitle = "拍药盒或说明书，智能识别药品信息"
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
+            // 保留最近一次非空照片快照，清空淡出期间也能正常渲染旧图而不越界
+            var collageSnapshot by remember { mutableStateOf(state.pendingImages) }
+            if (state.pendingImages.isNotEmpty()) {
+                collageSnapshot = state.pendingImages
+            }
+
+            EnterItem(enterState, 1) {
+                // 统一白卡片容器承载空态与照片态，高度与内容平滑过渡
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(
+                            elevation = 6.dp,
+                            shape = RoundedCornerShape(22.dp),
+                            ambientColor = Brand.copy(alpha = 0.06f),
+                            spotColor = Brand.copy(alpha = 0.10f)
+                        )
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color.White)
+                ) {
+                    AnimatedContent(
+                        targetState = state.pendingImages.isEmpty(),
+                        transitionSpec = {
+                            (fadeIn(tween(240)) togetherWith fadeOut(tween(160))).using(
+                                SizeTransform(
+                                    clip = true,
+                                    sizeAnimationSpec = { _, _ -> tween(320, easing = FastOutSlowInEasing) }
+                                )
+                            )
+                        },
+                        label = "scanDeckSwitch"
+                    ) { isEmpty ->
+                        if (isEmpty) {
+                            EmptyScanDeckContent(onClick = onOpenCamera)
+                        } else {
+                            PhotoDeckCard(
+                                images = collageSnapshot,
+                                recognizing = state.recognizing,
+                                onRemove = viewModel::removeImage,
+                                onClear = viewModel::reset
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
 
             EnterItem(enterState, 2) {
-                Column {
-                    if (state.pendingImages.isNotEmpty()) {
-                        Button(
-                            onClick = viewModel::recognizePending,
-                            enabled = state.canRecognize,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .semantics { contentDescription = "开始识别" },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Brand),
-                            elevation = ButtonDefaults.buttonElevation(
-                                defaultElevation = 6.dp,
-                                pressedElevation = 2.dp
-                            )
-                        ) {
-                            if (state.recognizing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text("识别中…", style = MaterialTheme.typography.labelLarge)
-                            } else {
-                                Text(
-                                    "开始识别（${state.pendingImages.size} 张）",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                    }
-
+                // 主操作区：避免双主按钮竞争
+                if (state.pendingImages.isEmpty()) {
                     Button(
                         onClick = onOpenCamera,
-                        enabled = !state.recognizing && state.pendingImages.size < MAX_SCAN_IMAGES,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
+                        enabled = !state.recognizing,
+                        modifier = Modifier.fillMaxWidth().height(54.dp)
                             .semantics { contentDescription = "拍照识别药品" },
                         shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (state.pendingImages.isEmpty()) Brand else BrandLight
-                        ),
-                        elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 5.dp,
-                            pressedElevation = 2.dp
-                        )
+                        colors = ButtonDefaults.buttonColors(containerColor = Brand),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.CameraAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
+                        Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("拍照识别", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = launchGallery,
+                        enabled = canAdd,
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Brand, containerColor = Color.White),
+                        border = BorderStroke(1.dp, AppBorder)
+                    ) {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("从相册多选（最多 $MAX_SCAN_IMAGES 张）", style = MaterialTheme.typography.bodyMedium)
+                    }
+                } else {
+                    Button(
+                        onClick = viewModel::recognizePending,
+                        enabled = state.canRecognize,
+                        modifier = Modifier.fillMaxWidth().height(54.dp)
+                            .semantics { contentDescription = "开始识别" },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Brand),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp)
+                    ) {
+                        if (state.recognizing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("正在识别…", style = MaterialTheme.typography.titleSmall)
+                        } else {
+                            Text(
+                                "开始识别（${state.pendingImages.size} 张）",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = onOpenCamera,
+                            enabled = canAdd,
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Brand, containerColor = Color.White)
+                        ) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("继续拍照", style = MaterialTheme.typography.bodySmall)
+                        }
+                        OutlinedButton(
+                            onClick = launchGallery,
+                            enabled = canAdd,
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Brand, containerColor = Color.White)
+                        ) {
+                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("相册补充", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+
+                state.error?.let { err ->
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Danger.copy(alpha = 0.08f))
+                            .border(1.dp, Danger.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            if (state.pendingImages.isEmpty()) "拍照识别" else "继续拍照",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Danger,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "清空重选",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Brand,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = viewModel::reset)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                         )
                     }
                 }
             }
 
             EnterItem(enterState, 3) {
-                Column {
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = "其他方式",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TextSecondary,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(start = 2.dp, bottom = 8.dp)
+                Spacer(Modifier.height(22.dp))
+                Text(
+                    text = "其他方式",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextSecondary,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White)
+                        .padding(horizontal = 16.dp)
+                ) {
+                    OtherEntryRow(
+                        icon = Icons.Filled.LocalPharmacy,
+                        title = "药品库检索",
+                        subtitle = "按药名搜索，直接加入药箱",
+                        onClick = onOpenLibrary
                     )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        EntryTile(
-                            title = "相册多选",
-                            subtitle = "一次最多${MAX_SCAN_IMAGES}张",
-                            icon = Icons.Filled.PhotoLibrary,
-                            enabled = !state.recognizing && state.pendingImages.size < MAX_SCAN_IMAGES,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                multiPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            }
-                        )
-                        EntryTile(
-                            title = "药品库",
-                            subtitle = "检索后加入药箱",
-                            icon = Icons.Filled.MedicalServices,
-                            enabled = true,
-                            modifier = Modifier.weight(1f),
-                            onClick = onOpenLibrary
-                        )
-                    }
-                }
-            }
-
-            EnterItem(enterState, 4) {
-                Column {
-                    Spacer(Modifier.height(12.dp))
-                    ManualEntryBanner(
-                        enabled = !state.recognizing,
+                    Box(modifier = Modifier.fillMaxWidth().padding(start = 34.dp).height(1.dp).background(AppBorder))
+                    OtherEntryRow(
+                        icon = Icons.Filled.EditNote,
+                        title = "手动录入药品",
+                        subtitle = "没有照片时直接填写药名与用法",
                         onClick = onOpenManualAdd
                     )
-
-                    state.error?.let { err ->
-                        Spacer(Modifier.height(14.dp))
-                        AppCard {
-                            Text(err, style = MaterialTheme.typography.bodyMedium, color = Danger)
-                            TextButton(onClick = viewModel::reset, modifier = Modifier.height(40.dp)) {
-                                Text("重新选择", color = Brand, style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
                 }
+
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "拍摄小贴士：药盒正面 + 侧面成分 + 说明书一起拍，识别更准确；结果仅供参考。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextTertiary,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
 
-            EnterItem(enterState, 5) {
-                Column {
-                    Spacer(Modifier.height(16.dp))
-                    TipsCard()
-                    Spacer(Modifier.height(28.dp))
-                }
-            }
+            Spacer(Modifier.height(28.dp))
         }
 
         state.toast?.let { msg ->
@@ -435,327 +512,372 @@ fun ScanScreen(
     }
 }
 
-/** 取景区：空态 / 多图缩略 / 识别中。 */
+/** 空态取景框：与蓝白主题一致的浅蓝取景内框。 */
 @Composable
-private fun ScanPreviewArea(
-    state: ScanUiState,
-    onTapCamera: () -> Unit,
-    onRemove: (Int) -> Unit,
-    onAddMore: () -> Unit
-) {
-    val shape = RoundedCornerShape(24.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .shadow(
-                elevation = 14.dp,
-                shape = shape,
-                ambientColor = Brand.copy(alpha = 0.10f),
-                spotColor = Brand.copy(alpha = 0.18f)
-            )
-            .aspectRatio(1.35f)
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Brand.copy(alpha = 0.12f),
-                        BrandLighter.copy(alpha = 0.35f),
-                        Color.White
+private fun EmptyScanDeckContent(onClick: () -> Unit) {
+    Box(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(248.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFFE9F3FF), Color(0xFFF5FAFF))
                     )
                 )
-            )
-            .clickable(
-                enabled = !state.recognizing && state.pendingImages.isEmpty(),
-                onClick = onTapCamera
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (state.pendingImages.isEmpty() && !state.recognizing) {
-            ScanFrameOverlay(modifier = Modifier.fillMaxSize().padding(22.dp))
-        }
+                .border(1.dp, Brand.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(22.dp)) {
+                val c = Brand
+                val w = size.width
+                val h = size.height
+                val cornerR = 14.dp.toPx()
+                drawRoundRect(
+                    color = c.copy(alpha = 0.25f),
+                    style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))),
+                    cornerRadius = CornerRadius(cornerR, cornerR)
+                )
+                val arm = 24.dp.toPx()
+                val thick = 3.dp.toPx()
+                drawLine(c, Offset(0f, cornerR), Offset(0f, arm), thick)
+                drawLine(c, Offset(0f, 0f), Offset(arm, 0f), thick)
+                drawLine(c, Offset(w, cornerR), Offset(w, arm), thick)
+                drawLine(c, Offset(w, 0f), Offset(w - arm, 0f), thick)
+                drawLine(c, Offset(0f, h - cornerR), Offset(0f, h - arm), thick)
+                drawLine(c, Offset(0f, h), Offset(arm, h), thick)
+                drawLine(c, Offset(w, h - cornerR), Offset(w, h - arm), thick)
+                drawLine(c, Offset(w, h), Offset(w - arm, h), thick)
+            }
 
-        when {
-            state.recognizing -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = Brand, strokeWidth = 3.dp)
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "正在识别 ${state.pendingImages.size} 张图片…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-            state.pendingImages.isNotEmpty() -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.Center
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.offset(y = (-8).dp)
             ) {
-                Text(
-                    text = "已选 ${state.pendingImages.size}/$MAX_SCAN_IMAGES 张",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = 10.dp)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    state.pendingImages.forEachIndexed { index, img ->
-                        Box(
-                            modifier = Modifier
-                                .size(88.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(1.dp, Brand.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
-                        ) {
-                            AsyncImage(
-                                model = img.preview,
-                                contentDescription = "待识别第${index + 1}张",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.55f))
-                                    .clickable { onRemove(index) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "移除",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (state.pendingImages.size < MAX_SCAN_IMAGES) {
-                        Box(
-                            modifier = Modifier
-                                .size(88.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(BrandTint)
-                                .border(1.dp, Brand.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                                .clickable(onClick = onAddMore)
-                                .semantics { contentDescription = "继续添加图片" },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = null,
-                                tint = Brand,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                    }
-                }
-            }
-            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier
-                        .size(76.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Brush.linearGradient(listOf(Brand, BrandLight))),
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White)
+                        .border(1.dp, Brand.copy(alpha = 0.14f), RoundedCornerShape(18.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.DocumentScanner,
+                        Icons.Outlined.DocumentScanner,
                         contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(38.dp)
+                        tint = Brand,
+                        modifier = Modifier.size(32.dp)
                     )
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
                 Text(
-                    "对准药盒或说明书",
+                    text = "对准药盒或说明书",
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "支持连拍多张，一并识别更准确",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "支持连拍 / 多选最多 $MAX_SCAN_IMAGES 张一并识别",
+                    style = MaterialTheme.typography.bodySmall,
                     color = TextTertiary
                 )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 34.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(BrandTint)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Icon(Icons.Filled.CameraAlt, contentDescription = null, tint = Brand, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("轻点开启相机", style = MaterialTheme.typography.labelSmall, color = Brand)
+            }
+        }
+    }
+}
+
+/** 已上传照片陈列：外层提供白卡容器，内部按 1~6 张定版排版。 */
+@Composable
+private fun PhotoDeckCard(
+    images: List<PendingScanImage>,
+    recognizing: Boolean,
+    onRemove: (Int) -> Unit,
+    onClear: () -> Unit
+) {
+    if (images.isEmpty()) return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(14.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 12.dp)
+        ) {
+            Text(
+                text = "待识别照片",
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(BrandTint)
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = "${images.size} / $MAX_SCAN_IMAGES",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Brand,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            if (!recognizing) {
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "清空",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextTertiary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onClear)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .semantics { contentDescription = "清空待识别照片" }
+                )
+            }
+        }
+
+        Box {
+            PhotoCollage(
+                images = images,
+                onRemove = onRemove
+            )
+
+            // 识别中保留照片陈列，叠加半透深色进度层
+            if (recognizing) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF0B2447).copy(alpha = 0.42f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.White)
+                            .padding(horizontal = 24.dp, vertical = 18.dp)
+                    ) {
+                        CircularProgressIndicator(color = Brand, strokeWidth = 3.dp, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "正在综合分析 ${images.size} 张照片…",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 1~6 张固定拼版，所有行均铺满、不留空位：
+ * 1：整幅封面主图；2：左右双联；3：左大右二叠放；4：2×2 四宫格；5：上 2 宽图 + 下 3 方图；6：3+3 三列两行。
+ */
+@Composable
+private fun PhotoCollage(
+    images: List<PendingScanImage>,
+    onRemove: (Int) -> Unit
+) {
+    val n = images.size
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        when (n) {
+            1 -> {
+                CollageTile(images[0], 0, Modifier.fillMaxWidth().height(188.dp), onRemove)
+            }
+            2 -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(144.dp)) {
+                    CollageTile(images[0], 0, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                    CollageTile(images[1], 1, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                }
+            }
+            3 -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(170.dp)) {
+                    CollageTile(images[0], 0, Modifier.weight(1.15f).fillMaxHeight(), onRemove)
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CollageTile(images[1], 1, Modifier.weight(1f).fillMaxWidth(), onRemove)
+                        CollageTile(images[2], 2, Modifier.weight(1f).fillMaxWidth(), onRemove)
+                    }
+                }
+            }
+            4 -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(106.dp)) {
+                    CollageTile(images[0], 0, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                    CollageTile(images[1], 1, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(106.dp)) {
+                    CollageTile(images[2], 2, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                    CollageTile(images[3], 3, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                }
+            }
+            5 -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(118.dp)) {
+                    CollageTile(images[0], 0, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                    CollageTile(images[1], 1, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(108.dp)) {
+                    CollageTile(images[2], 2, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                    CollageTile(images[3], 3, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                    CollageTile(images[4], 4, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                }
+            }
+            6 -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(108.dp)) {
+                    CollageTile(images[0], 0, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                    CollageTile(images[1], 1, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                    CollageTile(images[2], 2, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(108.dp)) {
+                    CollageTile(images[3], 3, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                    CollageTile(images[4], 4, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                    CollageTile(images[5], 5, Modifier.weight(1f).fillMaxHeight(), onRemove)
+                }
+            }
+            else -> Unit
+        }
+    }
+}
+
+@Composable
+private fun CollageTile(
+    image: PendingScanImage,
+    index: Int,
+    modifier: Modifier,
+    onRemove: (Int) -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, label = "photoPress")
+    val radius = 15.dp
+
+    Box(
+        modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(radius))
+            .background(Color(0xFFE6F0FC))
+            .border(1.dp, Color.White, RoundedCornerShape(radius))
+    ) {
+        AsyncImage(
+            model = image.preview,
+            contentDescription = "待识别照片第${index + 1}张",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        // 底部微暗渐变，让序号和标签清晰
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .height(34.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f))))
+        )
+        // 左上角序号 / 封面角标
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(if (index == 0) Brand else Color.Black.copy(alpha = 0.48f))
+                .padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (index == 0) "封面 01" else String.format("%02d", index + 1),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp
+            )
+        }
+        // 右上角删除按钮（扩大触控热区）
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp)
+                .size(34.dp)
+                .clickable { onRemove(index) },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier.size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = "移除第${index + 1}张", tint = Color.White, modifier = Modifier.size(13.dp))
             }
         }
     }
 }
 
 @Composable
-private fun ScanFrameOverlay(modifier: Modifier = Modifier) {
-    val brand = Brand
-    Canvas(modifier = modifier) {
-        val stroke = 2.dp.toPx()
-        val corner = 18.dp.toPx()
-        val arm = 28.dp.toPx()
-        drawRoundRect(
-            color = brand.copy(alpha = 0.35f),
-            style = Stroke(
-                width = stroke,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))
-            ),
-            cornerRadius = CornerRadius(corner, corner)
-        )
-        val w = size.width
-        val h = size.height
-        val thick = 3.dp.toPx()
-        drawLine(brand, Offset(0f, corner), Offset(0f, 0f + arm), thick)
-        drawLine(brand, Offset(0f, 0f), Offset(arm, 0f), thick)
-        drawLine(brand, Offset(w, corner), Offset(w, arm), thick)
-        drawLine(brand, Offset(w, 0f), Offset(w - arm, 0f), thick)
-        drawLine(brand, Offset(0f, h - corner), Offset(0f, h - arm), thick)
-        drawLine(brand, Offset(0f, h), Offset(arm, h), thick)
-        drawLine(brand, Offset(w, h - corner), Offset(w, h - arm), thick)
-        drawLine(brand, Offset(w, h), Offset(w - arm, h), thick)
-    }
-}
-
-@Composable
-private fun EntryTile(
+private fun OtherEntryRow(
+    icon: ImageVector,
     title: String,
     subtitle: String,
-    icon: ImageVector,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .shadow(
-                elevation = 6.dp,
-                shape = RoundedCornerShape(18.dp),
-                ambientColor = Brand.copy(alpha = 0.07f),
-                spotColor = Brand.copy(alpha = 0.12f)
-            )
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.White)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 16.dp)
-            .semantics { contentDescription = title },
-        horizontalAlignment = Alignment.Start
-    ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(BrandTint),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(imageVector = icon, contentDescription = null, tint = Brand, modifier = Modifier.size(22.dp))
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(2.dp))
-        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = TextTertiary)
-    }
-}
-
-@Composable
-private fun ManualEntryBanner(enabled: Boolean, onClick: () -> Unit) {
     Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = 4.dp,
-                shape = RoundedCornerShape(18.dp),
-                ambientColor = Brand.copy(alpha = 0.06f),
-                spotColor = Brand.copy(alpha = 0.10f)
-            )
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(Brand.copy(alpha = 0.10f), BrandLight.copy(alpha = 0.18f))
-                )
-            )
-            .border(1.dp, Brand.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 16.dp)
-            .semantics { contentDescription = "手动录入药品" },
-        verticalAlignment = Alignment.CenterVertically
+            .height(64.dp)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = title }
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(Brand),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Filled.EditNote, null, tint = Color.White, modifier = Modifier.size(24.dp))
-        }
-        Spacer(Modifier.width(14.dp))
+        Icon(icon, contentDescription = null, tint = Brand, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text("手动录入", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-            Text("没有药盒照片？直接填写药名与用法", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.Medium)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = TextTertiary)
         }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Brand, modifier = Modifier.size(22.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = TextTertiary, modifier = Modifier.size(20.dp))
     }
 }
 
-@Composable
-private fun TipsCard() {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .shadow(
-                elevation = 3.dp,
-                shape = RoundedCornerShape(14.dp),
-                ambientColor = Brand.copy(alpha = 0.05f),
-                spotColor = Brand.copy(alpha = 0.08f)
-            )
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.85f))
-            .padding(14.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Icon(Icons.Filled.TipsAndUpdates, null, tint = Brand, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = "建议拍药盒正面、侧面与说明书关键信息；识别后可在结果页联网复查，结果仅供参考。",
-            style = MaterialTheme.typography.labelSmall,
-            color = TextTertiary,
-            textAlign = TextAlign.Start
-        )
-    }
-}
-
-/** 与首页一致的柔和氛围：顶部浅蓝渐变 + 右上径向光斑，让卡片有“浮起”的空间感。 */
+/** 顶部浅蓝氛围光斑（简洁、无重卡片堆叠）。 */
 @Composable
 private fun ScanAtmosphere() {
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(280.dp)
+                .height(260.dp)
                 .background(
-                    Brush.verticalGradient(
-                        listOf(BrandLighter.copy(alpha = 0.28f), Color.Transparent)
-                    )
+                    Brush.verticalGradient(listOf(BrandLighter.copy(alpha = 0.24f), Color.Transparent))
                 )
         )
         Box(
             modifier = Modifier
-                .size(240.dp)
+                .size(220.dp)
                 .align(Alignment.TopEnd)
                 .offset(x = 80.dp, y = (-70).dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(listOf(BrandLight.copy(alpha = 0.28f), Color.Transparent))
-                )
+                .background(Brush.radialGradient(listOf(BrandLight.copy(alpha = 0.22f), Color.Transparent)))
         )
     }
 }
 
-/** 与首页一致的分区错落上滑入场（淡入 + 轻微上浮）。 */
+/** 与“我的”/首页一致的分区错落上滑淡入入场。 */
 @Composable
 private fun EnterItem(
     enterState: MutableTransitionState<Boolean>,
@@ -771,6 +893,6 @@ private fun EnterItem(
             initialOffsetY = { it / 10 }
         )
     ) {
-        content()
+        Column(modifier = Modifier.fillMaxWidth()) { content() }
     }
 }

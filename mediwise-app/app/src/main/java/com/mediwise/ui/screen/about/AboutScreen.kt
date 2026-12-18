@@ -30,6 +30,7 @@ import com.mediwise.ui.components.AppCard
 import com.mediwise.ui.components.AppHeader
 import com.mediwise.ui.components.SectionTitle
 import com.mediwise.ui.components.ThinDivider
+import com.mediwise.ui.theme.AppBackground
 import com.mediwise.ui.theme.AccentGradient
 import com.mediwise.ui.theme.TextPrimary
 import com.mediwise.ui.theme.TextSecondary
@@ -41,6 +42,7 @@ fun AboutScreen(onBack: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(AppBackground)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {

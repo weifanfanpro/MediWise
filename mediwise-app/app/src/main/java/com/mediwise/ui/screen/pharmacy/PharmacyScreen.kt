@@ -54,6 +54,7 @@ import com.mediwise.ui.components.LoadingBox
 import com.mediwise.ui.components.MapChooserDialog
 import com.mediwise.ui.components.PillTag
 import com.mediwise.ui.components.SectionTitle
+import com.mediwise.ui.theme.AppBackground
 import com.mediwise.ui.theme.Brand
 import com.mediwise.ui.theme.BrandTint
 import com.mediwise.ui.theme.Danger
@@ -163,7 +164,7 @@ fun PharmacyScreen(
 
     LaunchedEffect(state.unauthorized) { if (state.unauthorized) onBack() }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(AppBackground)) {
         if (state.loading) {
             LoadingBox()
         } else {

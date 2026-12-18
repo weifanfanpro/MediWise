@@ -1,6 +1,8 @@
 package com.mediwise.controller.admin;
 
+import com.mediwise.common.exception.BizException;
 import com.mediwise.common.result.R;
+import com.mediwise.common.util.MinioUtil;
 import com.mediwise.entity.MedicineLibrary;
 import com.mediwise.service.MedicineLibraryService;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +29,7 @@ import java.util.Map;
 public class AdminMedicineLibraryController {
 
     private final MedicineLibraryService medicineLibraryService;
+    private final MinioUtil minioUtil;
 
     @GetMapping("/list")
     public R<List<MedicineLibrary>> list() {
@@ -54,6 +57,22 @@ public class AdminMedicineLibraryController {
     public R<Void> delete(@PathVariable Long id) {
         medicineLibraryService.delete(id);
         return R.ok();
+    }
+
+    /** 上传药品图片（MinIO），返回可直接访问的 URL，随保存接口一并入库。 */
+    @PostMapping("/upload-image")
+    public R<Map<String, String>> uploadImage(@RequestParam("file") MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new BizException("请选择要上传的图片");
+        }
+        String contentType = file.getContentType();
+        if (contentType == null || !contentType.startsWith("image/")) {
+            throw new BizException("仅支持图片文件");
+        }
+        if (file.getSize() > 5 * 1024 * 1024) {
+            throw new BizException("图片大小不能超过 5MB");
+        }
+        return R.ok(Map.of("url", minioUtil.uploadMedicineImage(file)));
     }
 
     /** Excel 批量导入药品库。 */

@@ -1,11 +1,11 @@
 package com.mediwise.ui.screen.home
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,17 +25,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LocalPharmacy
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.WarningAmber
@@ -53,7 +51,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -84,18 +85,16 @@ import com.mediwise.ui.theme.Success
 import com.mediwise.ui.theme.TextPrimary
 import com.mediwise.ui.theme.TextSecondary
 import com.mediwise.ui.theme.TextTertiary
-import com.mediwise.ui.theme.Warning
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private const val ENTER_MS = 420
-private const val ENTER_STAGGER_MS = 70
+private val HomeListBottomPadding = 36.dp
 
 /**
- * 首页：问候（时段 + 用户名）+ 完成度英雄卡 + 附近药店 + 下一顿 + 今日时间线。
- * 扫药只保留英雄卡空态一个入口，避免首页入口堆叠。
+ * 首页：今日概览、下一次服药和当日时间线。
+ * 时间线卡片随滚动浮入，轴线与焦点节点同步推进。
  */
 @Composable
 fun HomeScreen(
@@ -105,7 +104,7 @@ fun HomeScreen(
     onOpenScan: () -> Unit = {}
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val enterState = remember { MutableTransitionState(false).apply { targetState = true } }
+    val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) { viewModel.load() }
     LaunchedEffect(state.unauthorized) {
@@ -117,7 +116,7 @@ fun HomeScreen(
             .fillMaxSize()
             .background(AppBackground)
     ) {
-        HomeAtmosphere()
+        HomeStoryAtmosphere(listState = listState)
 
         when {
             state.loading && state.dashboard == null -> LoadingBox()
@@ -127,53 +126,62 @@ fun HomeScreen(
             )
             else -> {
                 val pending = (state.totalCount - state.takenCount).coerceAtLeast(0)
-                // 优先展示可打卡的「待服」；否则展示逾期/未到点的下一条（仅提示，逾期不可打）
                 val nextUp = state.reminders.firstOrNull { it.status == "due" }
                     ?: state.reminders.firstOrNull { it.status == "overdue" }
                     ?: state.reminders.firstOrNull { it.status != "taken" }
 
+                val listCenterRootY = remember { mutableFloatStateOf(0f) }
+                val listBottomRootY = remember { mutableFloatStateOf(0f) }
+                val timelineSectionBottomRootY = remember { mutableFloatStateOf(0f) }
+                val listBandPx = remember { mutableFloatStateOf(500f) }
                 LazyColumn(
-                    // 内容避让状态栏；氛围背景仍全屏延伸到顶
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
+                        .onGloballyPositioned {
+                            val rootY = it.positionInRoot().y
+                            listCenterRootY.floatValue = rootY + it.size.height * 0.46f
+                            listBottomRootY.floatValue = rootY + it.size.height
+                            listBandPx.floatValue = it.size.height.toFloat() * 0.28f
+                        }
                         .statusBarsPadding(),
                     contentPadding = PaddingValues(
-                        start = 18.dp, end = 18.dp, top = 12.dp, bottom = 32.dp
+                        start = 18.dp, end = 18.dp, top = 12.dp, bottom = HomeListBottomPadding
                     ),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    item {
-                        EnterItem(enterState, 0) {
+                    item(key = "topbar") {
+                        Box {
                             HomeTopBar(
                                 displayName = state.displayName,
-                                refreshing = state.refreshing,
-                                points = state.wallet?.pointsBalance,
-                                onRefresh = { viewModel.load(isRefresh = true) }
+                                points = state.wallet?.pointsBalance
                             )
                         }
                     }
 
-                    item {
-                        EnterItem(enterState, 1) {
+                    item(key = "hero") {
+                        Box {
                             HomeHeroCard(
                                 taken = state.takenCount,
                                 pending = pending,
                                 overdue = state.overdueCount,
-                                total = state.totalCount,
-                                onOpenScan = onOpenScan
+                                total = state.totalCount
                             )
                         }
                     }
 
-                    item {
-                        EnterItem(enterState, 2) {
-                            NearbyPharmacyEntry(onClick = onOpenPharmacy)
-                        }
-                    }
-
+                    // 下一次服药
                     if (nextUp != null && nextUp.status != "taken") {
-                        item {
-                            EnterItem(enterState, 3) {
+                        item(key = "chapter1") {
+                            Box {
+                                ChapterHeading(
+                                    eyebrow = "服药提醒",
+                                    title = if (nextUp.status == "overdue") "已逾期" else "下一次服药"
+                                )
+                            }
+                        }
+                        item(key = "nextup-${nextUp.id}") {
+                            Box {
                                 NextUpCard(
                                     reminder = nextUp,
                                     taking = state.takingId == nextUp.id,
@@ -183,33 +191,61 @@ fun HomeScreen(
                         }
                     }
 
-                    item {
-                        EnterItem(enterState, 4) {
-                            SectionHeader(
-                                title = "今日时间线",
-                                trailing = if (state.totalCount > 0) {
-                                    "${state.takenCount}/${state.totalCount} 已完成"
-                                } else null
+                    // 第二章：全天时间线叙事（整块单 item，轴线与卡片坐标精确统一）
+                    item(key = "timelineSection") {
+                        Column(
+                            modifier = Modifier.onGloballyPositioned {
+                                timelineSectionBottomRootY.floatValue = it.positionInRoot().y + it.size.height
+                            }
+                        ) {
+                            ChapterHeading(
+                                eyebrow = "用药计划",
+                                title = "今日时间线"
                             )
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = when {
+                                        state.totalCount == 0 -> "记录每天的每一次准时服药"
+                                        state.takenCount >= state.totalCount -> "今天的计划已全部完成"
+                                        else -> "已完成 ${state.takenCount} 次，还剩 ${(state.totalCount - state.takenCount).coerceAtLeast(0)} 次"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (state.totalCount > 0) {
+                                    Text(
+                                        text = "${state.takenCount}/${state.totalCount}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Brand,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+
+                            if (state.reminders.isEmpty()) {
+                                TimelineEmpty()
+                            } else {
+                                TimelineNarrativeGroup(
+                                    reminders = state.reminders,
+                                    takingId = state.takingId,
+                                    listCenterRootY = listCenterRootY,
+                                    listBottomRootY = listBottomRootY,
+                                    timelineSectionBottomRootY = timelineSectionBottomRootY,
+                                    listBandPx = listBandPx,
+                                    onTake = { viewModel.takeMedicine(it) }
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            NearbyPharmacyEntry(onClick = onOpenPharmacy)
                         }
                     }
 
-                    if (state.reminders.isEmpty()) {
-                        item {
-                            EnterItem(enterState, 5) { TimelineEmpty() }
-                        }
-                    } else {
-                        itemsIndexed(state.reminders, key = { _, r -> r.id }) { index, reminder ->
-                            EnterItem(enterState, 5 + index.coerceAtMost(4)) {
-                                TimelineReminderCard(
-                                    reminder = reminder,
-                                    isLast = index == state.reminders.lastIndex,
-                                    taking = state.takingId == reminder.id,
-                                    onTake = { viewModel.takeMedicine(reminder.id) }
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -233,49 +269,80 @@ fun HomeScreen(
     }
 }
 
-private fun Modifier.softCard(shape: Shape, elevation: Dp = 8.dp): Modifier = this
+private fun Modifier.softCard(shape: Shape, elevation: Dp = 6.dp): Modifier = this
     .shadow(
         elevation = elevation,
         shape = shape,
-        ambientColor = Brand.copy(alpha = 0.08f),
-        spotColor = Brand.copy(alpha = 0.14f)
+        ambientColor = Brand.copy(alpha = 0.07f),
+        spotColor = Brand.copy(alpha = 0.12f)
     )
     .clip(shape)
     .background(Color.White)
 
+/** 计算某点距离焦点中心的柔和聚焦系数 0..1。 */
+private fun focusFactor(pointY: Float, focalY: Float, bandPx: Float): Float {
+    if (bandPx <= 1f) return 0f
+    val dist = kotlin.math.abs(pointY - focalY)
+    val t = (1f - dist / bandPx).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/** 卡片从屏幕下沿进入时，在短距离内完成显现，离开顶部后保持稳定。 */
+private fun entranceFactor(pointY: Float, viewportBottomY: Float, bandPx: Float): Float {
+    if (viewportBottomY <= 1f || bandPx <= 1f) return 1f
+    val t = ((viewportBottomY - pointY) / (bandPx * 0.72f)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/** 背景：干净的浅蓝底色与顶部轻柔渐变。 */
 @Composable
-private fun HomeAtmosphere() {
-    Box(modifier = Modifier.fillMaxSize()) {
+private fun HomeStoryAtmosphere(listState: LazyListState) {
+    Box(modifier = Modifier.fillMaxSize().background(AppBackground)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(280.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(BrandLighter.copy(alpha = 0.28f), Color.Transparent)
-                    )
-                )
-        )
-        Box(
-            modifier = Modifier
-                .size(240.dp)
-                .align(Alignment.TopEnd)
-                .offset(x = 80.dp, y = (-70).dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(listOf(BrandLight.copy(alpha = 0.28f), Color.Transparent))
-                )
+                .height(380.dp)
+                .background(Brush.verticalGradient(listOf(Color(0xFFE3EFFF), Color.Transparent)))
         )
     }
 }
 
-/** 顶栏：下午好，{用户名} + 日期 + 积分 + 刷新。 */
+/** 叙事章节标题：轻竖条 + eyebrow 小标签 + 主标题。 */
+@Composable
+private fun ChapterHeading(
+    eyebrow: String,
+    title: String
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(width = 3.dp, height = 11.dp)
+                    .background(Brand, RoundedCornerShape(2.dp))
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = eyebrow,
+                style = MaterialTheme.typography.labelMedium,
+                color = Brand,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = TextPrimary,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+/** 顶栏：问候、日期和积分。 */
 @Composable
 private fun HomeTopBar(
     displayName: String,
-    refreshing: Boolean,
-    points: Int?,
-    onRefresh: () -> Unit
+    points: Int?
 ) {
     val dateText = remember {
         SimpleDateFormat("M月d日 EEEE", Locale.CHINA).format(Date())
@@ -314,7 +381,7 @@ private fun HomeTopBar(
         if (points != null) {
             Row(
                 modifier = Modifier
-                    .softCard(RoundedCornerShape(50), elevation = 3.dp)
+                    .softCard(RoundedCornerShape(50), elevation = 2.dp)
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -327,40 +394,17 @@ private fun HomeTopBar(
                     fontWeight = FontWeight.Bold
                 )
             }
-            Spacer(Modifier.width(8.dp))
-        }
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .softCard(CircleShape, elevation = 3.dp)
-                .clickable(enabled = !refreshing, onClick = onRefresh)
-                .semantics { contentDescription = "刷新首页" },
-            contentAlignment = Alignment.Center
-        ) {
-            if (refreshing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = Brand
-                )
-            } else {
-                Icon(Icons.Filled.Refresh, null, tint = Brand, modifier = Modifier.size(20.dp))
-            }
         }
     }
 }
 
-/**
- * 英雄卡：品牌蓝渐变 + 完成度。
- * 无计划时只保留「扫药」一个行动入口。
- */
+/** 英雄卡：品牌蓝渐变 + 完成度（已移除扫药入口）。 */
 @Composable
 private fun HomeHeroCard(
     taken: Int,
     pending: Int,
     overdue: Int,
-    total: Int,
-    onOpenScan: () -> Unit
+    total: Int
 ) {
     val progress = if (total > 0) taken.toFloat() / total else 0f
     val animatedProgress by animateFloatAsState(
@@ -375,10 +419,10 @@ private fun HomeHeroCard(
         else -> "还有 $pending 次待打卡"
     }
     val subline = when {
-        total == 0 -> "扫药识别后，设置提醒会出现在这里"
-        taken >= total -> "做得很棒，继续保持这个节奏"
-        overdue > 0 -> "尽快补打卡，健康不能等"
-        else -> "下一次提醒快到了，准备好药物"
+        total == 0 -> "添加药品后，可设置每日服药提醒"
+        taken >= total -> "今天没有待服提醒"
+        overdue > 0 -> "请核对漏服记录"
+        else -> "到时间后，在首页完成打卡"
     }
     val shape = RoundedCornerShape(26.dp)
 
@@ -386,18 +430,17 @@ private fun HomeHeroCard(
         modifier = Modifier
             .fillMaxWidth()
             .shadow(
-                elevation = 14.dp,
+                elevation = 12.dp,
                 shape = shape,
-                ambientColor = Brand.copy(alpha = 0.22f),
-                spotColor = Brand.copy(alpha = 0.32f)
+                ambientColor = Brand.copy(alpha = 0.18f),
+                spotColor = Brand.copy(alpha = 0.26f)
             )
             .clip(shape)
             .background(Brush.linearGradient(listOf(Brand, BrandLight, BrandLighter)))
     ) {
-        // 轻装饰，不抢主题色
         Box(
             modifier = Modifier
-                .size(140.dp)
+                .size(160.dp)
                 .align(Alignment.TopEnd)
                 .offset(x = 36.dp, y = (-28).dp)
                 .clip(CircleShape)
@@ -417,7 +460,7 @@ private fun HomeHeroCard(
                     Text(
                         text = "今日完成度",
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.85f)
+                        color = Color.White.copy(alpha = 0.88f)
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -433,33 +476,13 @@ private fun HomeHeroCard(
                     Text(
                         text = subline,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.88f)
+                        color = Color.White.copy(alpha = 0.90f)
                     )
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-
-            if (total == 0) {
-                Button(
-                    onClick = onOpenScan,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .semantics { contentDescription = "扫药识别" },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Brand
-                    )
-                ) {
-                    Icon(Icons.Filled.QrCodeScanner, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("扫药识别", fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, null, modifier = Modifier.size(16.dp))
-                }
-            } else {
+            if (total > 0) {
+                Spacer(Modifier.height(18.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -527,7 +550,7 @@ private fun ProgressRing(
                 Text(
                     text = "已完成",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.8f)
+                    color = Color.White.copy(alpha = 0.85f)
                 )
             }
         }
@@ -546,37 +569,33 @@ private fun HeroStat(label: String, value: String, valueColor: Color = Color.Whi
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.85f)
+            color = Color.White.copy(alpha = 0.88f)
         )
     }
 }
 
 @Composable
 private fun HeroStatDivider() {
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .height(28.dp)
-            .background(Color.White.copy(alpha = 0.28f))
-    )
+    Box(modifier = Modifier.width(1.dp).height(28.dp).background(Color.White.copy(alpha = 0.28f)))
 }
 
-/** 附近药店：保留原有单一辅助入口，不与扫药抢戏。 */
 @Composable
 private fun NearbyPharmacyEntry(onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .softCard(RoundedCornerShape(18.dp))
+            .padding(start = 32.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.52f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp)
-            .semantics { contentDescription = "附近药店" },
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .semantics { contentDescription = "查找附近药店" },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(32.dp)
+                .clip(CircleShape)
                 .background(BrandTint),
             contentAlignment = Alignment.Center
         ) {
@@ -584,50 +603,23 @@ private fun NearbyPharmacyEntry(onClick: () -> Unit) {
                 imageVector = Icons.Filled.LocalPharmacy,
                 contentDescription = null,
                 tint = Brand,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "附近药店",
-                style = MaterialTheme.typography.titleSmall,
-                color = TextPrimary,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "定位查找 · 百度地图查看与导航",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextTertiary
-            )
-        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = "附近药店",
+            style = MaterialTheme.typography.titleSmall,
+            color = TextSecondary,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
-            tint = Brand,
-            modifier = Modifier.size(22.dp)
+            tint = TextTertiary,
+            modifier = Modifier.size(18.dp)
         )
-    }
-}
-
-@Composable
-private fun SectionHeader(title: String, trailing: String?) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = TextPrimary,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f)
-        )
-        trailing?.let {
-            Text(it, style = MaterialTheme.typography.labelMedium, color = TextTertiary)
-        }
     }
 }
 
@@ -642,12 +634,12 @@ private fun TimelineEmpty() {
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(52.dp)
                 .clip(CircleShape)
                 .background(BrandTint),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Outlined.Medication, null, tint = Brand, modifier = Modifier.size(28.dp))
+            Icon(Icons.Outlined.Medication, null, tint = Brand, modifier = Modifier.size(26.dp))
         }
         Spacer(Modifier.height(12.dp))
         Text(
@@ -658,7 +650,7 @@ private fun TimelineEmpty() {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "去底部「扫药」添加药品并设置提醒",
+            "在药箱中设置好服药时间后，会自动排进这条时间线",
             style = MaterialTheme.typography.labelSmall,
             color = TextTertiary
         )
@@ -672,21 +664,21 @@ private fun NextUpCard(
     onTake: () -> Unit
 ) {
     val isOverdue = reminder.status == "overdue"
-    val accent = if (isOverdue) Danger else Warning
+    val accent = if (isOverdue) Danger else Brand
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .softCard(RoundedCornerShape(20.dp))
-            .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(20.dp))
+            .softCard(RoundedCornerShape(20.dp), elevation = 7.dp)
+            .border(1.dp, accent.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
             modifier = Modifier
-                .size(64.dp)
+                .size(66.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(accent.copy(alpha = 0.12f)),
+                .background(accent.copy(alpha = 0.10f)),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -696,6 +688,7 @@ private fun NextUpCard(
                 tint = accent,
                 modifier = Modifier.size(18.dp)
             )
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = reminder.time ?: "--:--",
                 style = MaterialTheme.typography.titleMedium,
@@ -706,10 +699,10 @@ private fun NextUpCard(
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = if (isOverdue) "需要关注" else "接下来",
+                text = if (isOverdue) "已逾期提醒" else "到点记得服药",
                 style = MaterialTheme.typography.labelMedium,
-                color = accent,
-                fontWeight = FontWeight.Bold
+                color = if (isOverdue) Danger else TextSecondary,
+                fontWeight = FontWeight.Medium
             )
             Spacer(Modifier.height(2.dp))
             Text(
@@ -725,7 +718,6 @@ private fun NextUpCard(
                 Text("已逾期，不可打卡", style = MaterialTheme.typography.labelSmall, color = Danger)
             }
         }
-        // 仅「待服」窗口可打卡加分；逾期只提示
         if (reminder.status == "due") {
             Button(
                 onClick = onTake,
@@ -750,109 +742,317 @@ private fun NextUpCard(
 }
 
 @Composable
-private fun TimelineReminderCard(
+private fun TimelineNarrativeGroup(
+    reminders: List<ReminderItem>,
+    takingId: Long?,
+    listCenterRootY: androidx.compose.runtime.MutableFloatState,
+    listBottomRootY: androidx.compose.runtime.MutableFloatState,
+    timelineSectionBottomRootY: androidx.compose.runtime.MutableFloatState,
+    listBandPx: androidx.compose.runtime.MutableFloatState,
+    onTake: (Long) -> Unit
+) {
+    val boxRootY = remember { mutableFloatStateOf(0f) }
+    val dotRootYs = remember { mutableStateMapOf<Long, Float>() }
+
+    Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { boxRootY.floatValue = it.positionInRoot().y }
+        ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val boxY = boxRootY.floatValue
+                val scrollFocalY = listCenterRootY.floatValue - boxY
+                val cx = 11.dp.toPx()
+                val points = reminders.mapNotNull { reminder ->
+                    dotRootYs[reminder.id]?.let { it - boxY }
+                }
+                if (points.isEmpty()) return@Canvas
+
+                val topY = points.first()
+                val bottomY = points.last()
+                val remainingPx = (
+                    timelineSectionBottomRootY.floatValue + HomeListBottomPadding.toPx() -
+                        listBottomRootY.floatValue
+                    ).coerceAtLeast(0f)
+                val endRangePx = (listBandPx.floatValue * 2f).coerceAtLeast(1f)
+                val endPhase = (1f - remainingPx / endRangePx).coerceIn(0f, 1f)
+                val focalY = scrollFocalY + (bottomY - scrollFocalY) * endPhase
+                val litEnd = focalY.coerceIn(topY, bottomY)
+                val focusedIndex = reminders.indices.minByOrNull { index ->
+                    dotRootYs[reminders[index].id]?.let { dotY ->
+                        kotlin.math.abs(dotY - boxY - focalY)
+                    } ?: Float.MAX_VALUE
+                } ?: 0
+
+                if (bottomY > topY) {
+                    drawLine(
+                        color = Brand.copy(alpha = 0.12f),
+                        start = Offset(cx, topY),
+                        end = Offset(cx, bottomY),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+                if (litEnd > topY + 1f) {
+                    drawLine(
+                        color = Brand.copy(alpha = 0.08f),
+                        start = Offset(cx, topY),
+                        end = Offset(cx, litEnd),
+                        strokeWidth = 7.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(BrandLighter, BrandLight, Brand),
+                            startY = topY,
+                            endY = litEnd
+                        ),
+                        start = Offset(cx, topY),
+                        end = Offset(cx, litEnd),
+                        strokeWidth = 2.6.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(
+                        color = Brand.copy(alpha = 0.13f),
+                        radius = 9.dp.toPx(),
+                        center = Offset(cx, litEnd)
+                    )
+                    drawCircle(
+                        color = Brand,
+                        radius = 3.dp.toPx(),
+                        center = Offset(cx, litEnd)
+                    )
+                }
+
+                reminders.forEachIndexed { index, reminder ->
+                    val localY = dotRootYs[reminder.id]?.let { it - boxY } ?: return@forEachIndexed
+                    val (_, statusColor) = reminderStatus(reminder.status)
+                    val isTaken = reminder.status == "taken"
+                    val isFocused = index == focusedIndex
+                    val near = focusFactor(localY, focalY, listBandPx.floatValue)
+                    val center = Offset(cx, localY)
+
+                    if (near > 0.02f) {
+                        drawCircle(
+                            color = Brand.copy(alpha = 0.13f * near),
+                            radius = 12.dp.toPx() + 3.dp.toPx() * near,
+                            center = center
+                        )
+                    }
+                    drawCircle(
+                        color = Color.White,
+                        radius = 7.dp.toPx() + 1.dp.toPx() * near,
+                        center = center
+                    )
+                    if (isFocused) {
+                        drawCircle(
+                            color = Brand,
+                            radius = 6.dp.toPx(),
+                            center = center,
+                            style = Stroke(width = 1.8.dp.toPx())
+                        )
+                    }
+                    drawCircle(
+                        color = if (isTaken) Success else statusColor.copy(alpha = if (isFocused) 1f else 0.62f),
+                        radius = if (isTaken) 4.5.dp.toPx() else 3.2.dp.toPx(),
+                        center = center
+                    )
+                    if (isTaken) {
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(cx - 2.dp.toPx(), localY),
+                            end = Offset(cx - 0.5.dp.toPx(), localY + 1.6.dp.toPx()),
+                            strokeWidth = 1.2.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = Color.White,
+                            start = Offset(cx - 0.5.dp.toPx(), localY + 1.6.dp.toPx()),
+                            end = Offset(cx + 2.4.dp.toPx(), localY - 1.8.dp.toPx()),
+                            strokeWidth = 1.2.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                reminders.forEach { reminder ->
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 20.dp)
+                                .size(22.dp)
+                                .onGloballyPositioned {
+                                    val rootY = it.positionInRoot().y + it.size.height / 2f
+                                    dotRootYs[reminder.id] = rootY
+                                }
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        TimelineNarrativeCard(
+                            reminder = reminder,
+                            taking = takingId == reminder.id,
+                            listCenterRootY = listCenterRootY,
+                            listBottomRootY = listBottomRootY,
+                            listBandPx = listBandPx,
+                            modifier = Modifier.weight(1f),
+                            onTake = { onTake(reminder.id) }
+                        )
+                    }
+                }
+            }
+        }
+}
+
+@Composable
+private fun TimelineNarrativeCard(
     reminder: ReminderItem,
-    isLast: Boolean,
     taking: Boolean,
+    listCenterRootY: androidx.compose.runtime.MutableFloatState,
+    listBottomRootY: androidx.compose.runtime.MutableFloatState,
+    listBandPx: androidx.compose.runtime.MutableFloatState,
+    modifier: Modifier = Modifier,
     onTake: () -> Unit
 ) {
     val (statusText, statusColor, statusIcon) = reminderStatus(reminder.status)
     val taken = reminder.status == "taken"
+    val cardCenterY = remember { mutableFloatStateOf(0f) }
+    fun focus(): Float = focusFactor(
+        cardCenterY.floatValue,
+        listCenterRootY.floatValue,
+        listBandPx.floatValue
+    )
+    fun entrance(): Float = entranceFactor(
+        cardCenterY.floatValue,
+        listBottomRootY.floatValue,
+        listBandPx.floatValue
+    )
 
-    Row(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.width(22.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 22.dp)
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(statusColor)
+    Row(
+        modifier = modifier
+            .onGloballyPositioned {
+                cardCenterY.floatValue = it.positionInRoot().y + it.size.height / 2f
+            }
+            .graphicsLayer {
+                val focus = focus()
+                val entrance = entrance()
+                val scale = 0.985f + 0.015f * focus
+                scaleX = scale
+                scaleY = scale
+                translationX = 10.dp.toPx() * (1f - entrance)
+                translationY = 20.dp.toPx() * (1f - entrance) - 2.dp.toPx() * focus
+                alpha = (0.38f + 0.62f * entrance) * (0.94f + 0.06f * focus)
+            }
+            .shadow(
+                elevation = 4.dp,
+                shape = RoundedCornerShape(20.dp),
+                ambientColor = Brand.copy(alpha = 0.06f),
+                spotColor = Brand.copy(alpha = 0.10f)
             )
-            if (!isLast) {
-                Box(
-                    modifier = Modifier
-                        .width(2.dp)
-                        .height(64.dp)
-                        .background(BrandTint)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White)
+            .drawBehind {
+                val focus = focus()
+                val radius = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+                drawRoundRect(
+                    color = Brand.copy(alpha = 0.018f + 0.038f * focus),
+                    cornerRadius = radius
+                )
+                drawRoundRect(
+                    color = Brand.copy(alpha = 0.06f + 0.20f * focus),
+                    style = Stroke(width = 1.dp.toPx()),
+                    cornerRadius = radius
+                )
+                drawRoundRect(
+                    color = Brand.copy(alpha = 0.22f + 0.68f * focus),
+                    topLeft = Offset(0f, size.height * 0.29f),
+                    size = Size(3.dp.toPx(), size.height * 0.42f),
+                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                )
+            }
+            .padding(horizontal = 15.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .graphicsLayer {
+                    val focus = focus()
+                    val entrance = entrance()
+                    translationY = -9.dp.toPx() * (1f - entrance) - 2.dp.toPx() * focus
+                    val scale = 0.96f + 0.04f * entrance
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(RoundedCornerShape(15.dp))
+                .background(statusColor.copy(alpha = 0.10f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(statusIcon, null, tint = statusColor, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .graphicsLayer { translationY = 4.dp.toPx() * (1f - entrance()) }
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = reminder.time ?: "--:--",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.width(8.dp))
+                PillTag(text = statusText, color = statusColor)
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = reminder.medicineName ?: "未知药品",
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!reminder.doseText.isNullOrEmpty()) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = "用量 ${reminder.doseText}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextTertiary
                 )
             }
         }
-        Spacer(Modifier.width(10.dp))
-
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .softCard(RoundedCornerShape(18.dp), elevation = 5.dp)
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
+        when {
+            taken -> Text(
+                "已完成",
+                style = MaterialTheme.typography.labelMedium,
+                color = Success,
+                fontWeight = FontWeight.Medium
+            )
+            reminder.status == "due" -> Button(
+                onClick = onTake,
+                enabled = !taking,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Brand),
                 modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(statusColor.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
+                    .height(48.dp)
+                    .semantics { contentDescription = "${reminder.time ?: "当前"} 服药打卡" }
             ) {
-                Icon(statusIcon, null, tint = statusColor, modifier = Modifier.size(22.dp))
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = reminder.time ?: "--:--",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    PillTag(text = statusText, color = statusColor)
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = reminder.medicineName ?: "未知药品",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                    fontWeight = FontWeight.Medium
-                )
-                if (!reminder.doseText.isNullOrEmpty()) {
-                    Text("用量 ${reminder.doseText}", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+                if (taking) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                } else {
+                    Text("打卡", style = MaterialTheme.typography.labelMedium)
                 }
             }
-            when {
-                taken -> Text(
-                    "已完成",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Success,
-                    fontWeight = FontWeight.Medium
-                )
-                reminder.status == "due" -> Button(
-                    onClick = onTake,
-                    enabled = !taking,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Brand),
-                    modifier = Modifier.height(40.dp)
-                ) {
-                    if (taking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = Color.White
-                        )
-                    } else {
-                        Text("打卡", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-                reminder.status == "overdue" -> Text(
-                    "已逾期",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Danger,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+            reminder.status == "overdue" -> Text(
+                "已逾期",
+                style = MaterialTheme.typography.labelMedium,
+                color = Danger,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
@@ -860,25 +1060,8 @@ private fun TimelineReminderCard(
 private fun reminderStatus(status: String?): Triple<String, Color, ImageVector> = when (status) {
     "taken" -> Triple("已服", Success, Icons.Filled.CheckCircle)
     "overdue" -> Triple("已逾期", Danger, Icons.Filled.WarningAmber)
-    "due" -> Triple("待服", Warning, Icons.Filled.Schedule)
+    "due" -> Triple("待服", WarningSoft, Icons.Filled.Schedule)
     else -> Triple("未到时间", TextTertiary, Icons.Filled.Schedule)
 }
 
-@Composable
-private fun EnterItem(
-    enterState: MutableTransitionState<Boolean>,
-    index: Int,
-    content: @Composable () -> Unit
-) {
-    AnimatedVisibility(
-        visibleState = enterState,
-        enter = fadeIn(
-            animationSpec = tween(ENTER_MS, delayMillis = index * ENTER_STAGGER_MS)
-        ) + slideInVertically(
-            animationSpec = tween(ENTER_MS, delayMillis = index * ENTER_STAGGER_MS),
-            initialOffsetY = { it / 10 }
-        )
-    ) {
-        content()
-    }
-}
+private val WarningSoft = Color(0xFFD9861C)

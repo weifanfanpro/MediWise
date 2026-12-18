@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -55,6 +56,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImagePainter
+import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
+import com.mediwise.common.MediaUrls
 import com.mediwise.data.model.MedicineLibraryItem
 import com.mediwise.ui.components.AppCard
 import com.mediwise.ui.components.EmptyState
@@ -254,6 +259,25 @@ fun LibraryScreen(
     }
 }
 
+/** 无图时的首字渐变头像。 */
+@Composable
+private fun LibraryAvatarFallback(name: String) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Brush.linearGradient(listOf(Brand, BrandLight))),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = name.take(1),
+            style = MaterialTheme.typography.titleSmall,
+            color = Color.White,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
 /** 列表卡：整卡点进详情；「加入」为次级文案按钮，避免抢主次。 */
 @Composable
 private fun LibraryCard(
@@ -270,19 +294,23 @@ private fun LibraryCard(
                 .semantics { contentDescription = "查看 ${item.displayName} 详情" },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Brush.linearGradient(listOf(Brand, BrandLight))),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = item.displayName.take(1),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
+            val image = MediaUrls.resolve(item.imageUrl)
+            if (image != null) {
+                SubcomposeAsyncImage(
+                    model = image,
+                    contentDescription = item.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                ) {
+                    when (painter.state) {
+                        is AsyncImagePainter.State.Success -> SubcomposeAsyncImageContent()
+                        else -> LibraryAvatarFallback(item.displayName)
+                    }
+                }
+            } else {
+                LibraryAvatarFallback(item.displayName)
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {

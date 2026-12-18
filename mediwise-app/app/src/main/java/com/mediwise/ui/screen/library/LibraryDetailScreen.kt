@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -43,6 +44,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImagePainter
+import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
+import com.mediwise.common.MediaUrls
 import com.mediwise.data.model.MedicineLibraryItem
 import com.mediwise.data.remote.UnauthorizedException
 import com.mediwise.data.repository.LibraryRepository
@@ -61,6 +66,25 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** 无图详情头像兜底：白底药房图标。 */
+@Composable
+private fun LibraryHeroFallback() {
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.22f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            Icons.Filled.LocalPharmacy,
+            null,
+            tint = Color.White,
+            modifier = Modifier.size(28.dp)
+        )
+    }
+}
 
 data class LibraryDetailUiState(
     val loading: Boolean = true,
@@ -219,19 +243,23 @@ fun LibraryDetailScreen(
                         ) {
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(52.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(Color.White.copy(alpha = 0.22f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.LocalPharmacy,
-                                            null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(28.dp)
-                                        )
+                                    val heroImage = MediaUrls.resolve(item.imageUrl)
+                                    if (heroImage != null) {
+                                        SubcomposeAsyncImage(
+                                            model = heroImage,
+                                            contentDescription = item.displayName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                        ) {
+                                            when (painter.state) {
+                                                is AsyncImagePainter.State.Success -> SubcomposeAsyncImageContent()
+                                                else -> LibraryHeroFallback()
+                                            }
+                                        }
+                                    } else {
+                                        LibraryHeroFallback()
                                     }
                                     Spacer(Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {

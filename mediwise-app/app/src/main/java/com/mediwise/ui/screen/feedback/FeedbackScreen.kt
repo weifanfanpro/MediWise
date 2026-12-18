@@ -33,6 +33,7 @@ import com.mediwise.data.remote.UnauthorizedException
 import com.mediwise.data.repository.FeedbackRepository
 import com.mediwise.ui.components.AppCard
 import com.mediwise.ui.components.AppHeader
+import com.mediwise.ui.theme.AppBackground
 import com.mediwise.ui.theme.Brand
 import com.mediwise.ui.theme.Danger
 import com.mediwise.ui.theme.TextPrimary
@@ -112,7 +113,7 @@ fun FeedbackScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(AppBackground)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()

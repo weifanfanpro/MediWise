@@ -70,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -85,6 +86,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImagePainter
+import coil.compose.SubcomposeAsyncImage
+import coil.compose.SubcomposeAsyncImageContent
+import com.mediwise.common.MediaUrls
 import com.mediwise.data.remote.DrugCardData
 import com.mediwise.data.remote.QuickReplyOption
 import com.mediwise.ui.animation.StackedSideDrawer
@@ -682,6 +687,26 @@ private fun MessageBubble(
     }
 }
 
+/** 小卡片无图兜底图标。 */
+@Composable
+private fun DrugCardIconFallback() {
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(Color.White)
+            .border(1.dp, Brand.copy(alpha = 0.15f), RoundedCornerShape(13.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Info,
+            contentDescription = null,
+            tint = Brand,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
 /** 药品小卡片：审核标识、名称层级与说明书摘要分区展示。 */
 @Composable
 private fun DrugCardView(
@@ -710,20 +735,25 @@ private fun DrugCardView(
                 .padding(horizontal = 16.dp, vertical = 15.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(Color.White)
-                        .border(1.dp, Brand.copy(alpha = 0.15f), RoundedCornerShape(13.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Info,
-                        contentDescription = null,
-                        tint = Brand,
-                        modifier = Modifier.size(22.dp)
-                    )
+                val cardImage = MediaUrls.resolve(card.imageUrl)
+                if (cardImage != null) {
+                    SubcomposeAsyncImage(
+                        model = cardImage,
+                        contentDescription = card.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(Color.White)
+                            .border(1.dp, Brand.copy(alpha = 0.15f), RoundedCornerShape(13.dp))
+                    ) {
+                        when (painter.state) {
+                            is AsyncImagePainter.State.Success -> SubcomposeAsyncImageContent()
+                            else -> DrugCardIconFallback()
+                        }
+                    }
+                } else {
+                    DrugCardIconFallback()
                 }
                 Spacer(Modifier.width(11.dp))
                 Column(modifier = Modifier.weight(1f)) {

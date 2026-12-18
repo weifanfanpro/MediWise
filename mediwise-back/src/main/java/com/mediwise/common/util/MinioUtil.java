@@ -33,6 +33,9 @@ public class MinioUtil {
     @Value("${minio.bucket-mall}")
     private String bucketMall;
 
+    @Value("${minio.bucket-medicine}")
+    private String bucketMedicine;
+
     @Value("${minio.bucket-feedback}")
     private String bucketFeedback;
 
@@ -43,6 +46,7 @@ public class MinioUtil {
         createBucketIfNotExists(bucketAvatars);
         createBucketIfNotExists(bucketScans);
         createBucketIfNotExists(bucketMall);
+        createBucketIfNotExists(bucketMedicine);
         createBucketIfNotExists(bucketFeedback);
     }
 
@@ -86,6 +90,12 @@ public class MinioUtil {
     public String uploadMallImage(MultipartFile file, String productId) {
         String objectName = "products/" + productId + "/" + UUID.randomUUID() + getExtension(file.getOriginalFilename());
         return uploadFile(bucketMall, objectName, file);
+    }
+
+    /** 药品库图片上传，返回可直接访问的 URL。 */
+    public String uploadMedicineImage(MultipartFile file) {
+        String objectName = UUID.randomUUID() + getExtension(file.getOriginalFilename());
+        return uploadFile(bucketMedicine, objectName, file);
     }
 
     public String uploadFeedback(MultipartFile file, String userId) {

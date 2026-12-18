@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,8 +63,10 @@ import coil.compose.AsyncImage
 import com.mediwise.common.MediaUrls
 import com.mediwise.ui.components.AppCard
 import com.mediwise.ui.components.AppHeader
+import com.mediwise.ui.components.FluidGlassBackground
 import com.mediwise.ui.components.ThinDivider
 import com.mediwise.ui.theme.AppBackground
+import com.mediwise.ui.theme.AppBorder
 import com.mediwise.ui.theme.Brand
 import com.mediwise.ui.theme.BrandLight
 import com.mediwise.ui.theme.BrandLighter
@@ -139,131 +142,57 @@ fun MineScreen(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
-
-            EnterItem(enterState, 2) {
-                AppCard(
-                    modifier = Modifier.shadow(
-                        elevation = 8.dp,
-                        shape = RoundedCornerShape(18.dp),
-                        ambientColor = Brand.copy(alpha = 0.07f),
-                        spotColor = Brand.copy(alpha = 0.12f)
-                    ),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = 12.dp,
-                        vertical = 6.dp
-                    )
-                ) {
-                    MenuRow(
-                        icon = Icons.Filled.Medication,
-                        title = "我的药品",
-                        subtitle = "管理家庭药箱",
-                        onClick = onOpenMedicineList
-                    )
-                    ThinDivider()
-                    MenuRow(
-                        icon = Icons.Filled.History,
-                        title = "服药记录",
-                        subtitle = "查看历史打卡",
-                        onClick = onOpenHistory
-                    )
-                    ThinDivider()
-                    MenuRow(
-                        icon = Icons.Outlined.BarChart,
-                        title = "漏服统计",
-                        subtitle = "用药依从性分析",
-                        onClick = onOpenHistory
-                    )
-                    ThinDivider()
-                    MenuRow(
-                        icon = Icons.Filled.Inventory2,
-                        title = "药品余量监控",
-                        subtitle = "按用量估算可用天数",
-                        onClick = onOpenStock
-                    )
-                    ThinDivider()
-                    MenuRow(
-                        icon = Icons.Filled.FamilyRestroom,
-                        title = "家庭关怀",
-                        subtitle = "绑定家人远程查看",
-                        onClick = onOpenFamily
-                    )
-                    ThinDivider()
-                    MenuRow(
-                        icon = Icons.Filled.LocalPharmacy,
-                        title = "附近药店",
-                        subtitle = "查找周边药店",
-                        onClick = onOpenPharmacy
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            EnterItem(enterState, 3) {
-                AppCard(
-                    modifier = Modifier.shadow(
-                        elevation = 8.dp,
-                        shape = RoundedCornerShape(18.dp),
-                        ambientColor = Brand.copy(alpha = 0.07f),
-                        spotColor = Brand.copy(alpha = 0.12f)
-                    ),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = 12.dp,
-                        vertical = 6.dp
-                    )
-                ) {
-                    MenuRow(
-                        icon = Icons.Filled.CardGiftcard,
-                        title = "积分商城",
-                        subtitle = "兑换健康好物",
-                        onClick = onOpenMall
-                    )
-                    ThinDivider()
-                    MenuRow(
-                        icon = Icons.Filled.LocationOn,
-                        title = "收货地址",
-                        subtitle = "管理配送地址",
-                        onClick = onOpenAddress
-                    )
-                    ThinDivider()
-                    MenuRow(
-                        icon = Icons.AutoMirrored.Filled.HelpOutline,
-                        title = "帮助中心",
-                        subtitle = "常见问题与用药提示",
-                        onClick = onOpenHelp
-                    )
-                    ThinDivider()
-                    MenuRow(
-                        icon = Icons.Filled.Feedback,
-                        title = "意见反馈",
-                        subtitle = "告诉我们你的建议",
-                        onClick = onOpenFeedback
-                    )
-                    ThinDivider()
-                    MenuRow(
-                        icon = Icons.Filled.Info,
-                        title = "关于我们",
-                        subtitle = "MediWise 智药助理",
-                        onClick = onOpenAbout
-                    )
-                }
-            }
-
             Spacer(Modifier.height(20.dp))
 
+            EnterItem(enterState, 2) {
+                MenuGroup(
+                    title = "用药管理",
+                    items = listOf(
+                        MineMenuItem(Icons.Filled.Medication, "我的药品", "管理家庭药箱", onOpenMedicineList),
+                        MineMenuItem(Icons.Filled.History, "服药记录", "查看历史打卡", onOpenHistory),
+                        MineMenuItem(Icons.Outlined.BarChart, "漏服统计", "用药依从性分析", onOpenHistory),
+                        MineMenuItem(Icons.Filled.Inventory2, "药品余量监控", "按用量估算可用天数", onOpenStock)
+                    )
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            EnterItem(enterState, 3) {
+                MenuGroup(
+                    title = "生活与服务",
+                    items = listOf(
+                        MineMenuItem(Icons.Filled.FamilyRestroom, "家庭关怀", "绑定家人远程查看", onOpenFamily),
+                        MineMenuItem(Icons.Filled.LocalPharmacy, "附近药店", "查找周边药店", onOpenPharmacy),
+                        MineMenuItem(Icons.Filled.CardGiftcard, "积分商城", "兑换健康好物", onOpenMall),
+                        MineMenuItem(Icons.Filled.LocationOn, "收货地址", "管理配送地址", onOpenAddress)
+                    )
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+
             EnterItem(enterState, 4) {
+                MenuGroup(
+                    title = "支持与关于",
+                    items = listOf(
+                        MineMenuItem(Icons.AutoMirrored.Filled.HelpOutline, "帮助中心", "常见问题与用药提示", onOpenHelp),
+                        MineMenuItem(Icons.Filled.Feedback, "意见反馈", "告诉我们你的建议", onOpenFeedback),
+                        MineMenuItem(Icons.Filled.Info, "关于我们", "MediWise 智药助理", onOpenAbout)
+                    )
+                )
+            }
+
+            Spacer(Modifier.height(22.dp))
+
+            EnterItem(enterState, 5) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(
-                            elevation = 4.dp,
-                            shape = RoundedCornerShape(14.dp),
-                            ambientColor = Danger.copy(alpha = 0.05f),
-                            spotColor = Danger.copy(alpha = 0.08f)
-                        )
-                        .clip(RoundedCornerShape(14.dp))
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(Color.White)
+                        .border(1.dp, AppBorder, RoundedCornerShape(16.dp))
                         .clickable {
                             viewModel.logout()
                             onLoggedOut()
@@ -273,12 +202,21 @@ fun MineScreen(
                 ) {
                     Text(
                         text = "退出登录",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.titleSmall,
                         color = Danger,
                         fontWeight = FontWeight.Medium
                     )
                 }
             }
+
+            Spacer(Modifier.height(16.dp))
+
+            Text(
+                text = "MediWise 智药助理",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextTertiary,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
 
             Spacer(Modifier.height(32.dp))
         }
@@ -323,52 +261,43 @@ private fun ViewScopeBar(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(tint.copy(alpha = 0.10f))
+            .background(Color.White.copy(alpha = 0.85f))
+            .border(1.dp, AppBorder, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .semantics { contentDescription = "切换查看视角" },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(tint.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (viewingFamily) Icons.Filled.FamilyRestroom else Icons.Filled.Person,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        Icon(
+            imageVector = if (viewingFamily) Icons.Filled.FamilyRestroom else Icons.Filled.Person,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
         Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "当前视角：$viewLabel",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextPrimary,
-                fontWeight = FontWeight.Medium
-            )
-            if (viewingFamily) {
-                Text(
-                    text = "正在查看家人的用药数据",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Warning
-                )
-            }
-        }
+        Text(
+            text = "当前视角",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = viewLabel,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (viewingFamily) Warning else TextPrimary,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
         Icon(
             imageVector = Icons.Filled.SwapHoriz,
             contentDescription = null,
             tint = Brand,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
 
-/** 渐变资料英雄卡：有头像则展示圆形图，否则回退到昵称首字。 */
+/** 液态流体资料卡：背景为原生 OpenGL 流体层，点击卡片进入个人资料编辑。 */
 @Composable
 private fun ProfileHeroCard(
     nickName: String,
@@ -387,17 +316,31 @@ private fun ProfileHeroCard(
                 spotColor = Brand.copy(alpha = 0.30f)
             )
             .clip(RoundedCornerShape(22.dp))
-            .background(
-                Brush.linearGradient(listOf(Brand, BrandLight))
-            )
+            .background(Brush.linearGradient(listOf(Brand, BrandLight)))
             .clickable(onClick = onClick)
-            .padding(20.dp)
             .semantics { contentDescription = "编辑个人资料" }
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        FluidGlassBackground(modifier = Modifier.matchParentSize())
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Brand.copy(alpha = 0.12f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(20.dp)
+        ) {
             Box(
                 modifier = Modifier
                     .size(58.dp)
+                    .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.25f)),
                 contentAlignment = Alignment.Center
@@ -453,7 +396,40 @@ private fun ProfileHeroCard(
     }
 }
 
-/** 带图标的菜单行，热区 ≥ 48dp。 */
+private data class MineMenuItem(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun MenuGroup(title: String, items: List<MineMenuItem>) {
+    Column {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = TextSecondary,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+        )
+        AppCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+            items.forEachIndexed { index, item ->
+                if (index > 0) {
+                    ThinDivider(modifier = Modifier.padding(start = 34.dp))
+                }
+                MenuRow(
+                    icon = item.icon,
+                    title = item.title,
+                    subtitle = item.subtitle,
+                    onClick = item.onClick
+                )
+            }
+        }
+    }
+}
+
+/** 清爽图标菜单行：无重色底块，热区 ≥ 56dp。 */
 @Composable
 private fun MenuRow(
     icon: ImageVector,
@@ -464,34 +440,25 @@ private fun MenuRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+            .height(62.dp)
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(BrandTint),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Brand,
-                modifier = Modifier.size(22.dp)
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Brand,
+            modifier = Modifier.size(22.dp)
+        )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.titleSmall,
                 color = TextPrimary,
                 fontWeight = FontWeight.Medium
             )
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
@@ -501,8 +468,8 @@ private fun MenuRow(
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
-            tint = TextSecondary,
-            modifier = Modifier.size(22.dp)
+            tint = TextTertiary,
+            modifier = Modifier.size(20.dp)
         )
     }
 }

@@ -25,7 +25,9 @@ data class FamilyUiState(
     val error: String? = null,
     val unauthorized: Boolean = false,
     val toast: String? = null,
-    val pendingActionId: Long? = null
+    val pendingActionId: Long? = null,
+    val showScanner: Boolean = false,
+    val showQrDialog: Boolean = false
 ) {
     val pendingInbox: List<FamilyPendingMedicine>
         get() = inbox.filter { it.status == null || it.status == "pending" }
@@ -70,9 +72,29 @@ class FamilyViewModel(
 
     fun onBindInputChange(v: String) = _state.update { it.copy(bindInput = v) }
 
-    fun bind() {
+    fun openScanner() = _state.update { it.copy(showScanner = true) }
+
+    fun closeScanner() = _state.update { it.copy(showScanner = false) }
+
+    fun openQrDialog() = _state.update { it.copy(showQrDialog = true) }
+
+    fun closeQrDialog() = _state.update { it.copy(showQrDialog = false) }
+
+    fun bind() = bindTarget(_state.value.bindInput)
+
+    fun onQrScanned(raw: String) {
+        val target = FamilyQr.parseAccount(raw)
+        _state.update { it.copy(showScanner = false) }
+        if (target == null) {
+            _state.update { it.copy(toast = "不是有效的家庭绑定二维码") }
+            return
+        }
+        bindTarget(target)
+    }
+
+    fun bindTarget(rawTarget: String) {
         val s = _state.value
-        val target = s.bindInput.trim()
+        val target = FamilyQr.parseAccount(rawTarget) ?: rawTarget.trim()
         if (target.isEmpty() || s.binding) return
         if (target == s.myAccountId) {
             _state.update { it.copy(toast = "不能绑定自己") }
