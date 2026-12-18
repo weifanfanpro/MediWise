@@ -38,12 +38,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
@@ -77,6 +83,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mediwise.data.remote.DrugCardData
+import com.mediwise.data.remote.QuickReplyOption
 import com.mediwise.ui.animation.StackedSideDrawer
 import com.mediwise.ui.components.MarkdownContent
 import com.mediwise.ui.theme.AppBorder
@@ -220,7 +228,8 @@ fun ChatScreen(
                     items(state.messages, key = { it.id }) { message ->
                         MessageBubble(
                             message = message,
-                            streaming = state.sending && message.id == state.messages.lastOrNull()?.id
+                            streaming = state.sending && message.id == state.messages.lastOrNull()?.id,
+                            onQuickReply = viewModel::sendQuickPrompt
                         )
                     }
                 }
@@ -312,48 +321,117 @@ private fun IniChatHeader(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WelcomeCard(onPick: (String) -> Unit) {
+    val promptIcons = listOf(
+        Icons.Filled.Search,
+        Icons.Filled.Favorite,
+        Icons.Filled.Notifications,
+        Icons.Filled.Psychology
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color.White.copy(alpha = 0.72f))
-            .border(1.dp, AppBorder, RoundedCornerShape(24.dp))
-            .padding(18.dp)
+            .shadow(10.dp, RoundedCornerShape(26.dp), ambientColor = Brand.copy(alpha = 0.08f))
+            .clip(RoundedCornerShape(26.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.White, Color(0xFFF4F9FF))
+                )
+            )
+            .border(1.dp, Color.White, RoundedCornerShape(26.dp))
+            .padding(20.dp)
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(Brush.linearGradient(listOf(Brand, BrandLighter))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Psychology,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(25.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = "MEDIWISE AI ASSISTANT",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Brand,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "你好，我是依尼",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         Text(
-            text = "今天想了解什么？",
-            style = MaterialTheme.typography.titleMedium,
-            color = TextPrimary,
-            fontWeight = FontWeight.Bold
+            text = "药品咨询 · 健康知识 · 用药提醒\n也可以随时和我聊聊",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+            lineHeight = 22.sp
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "点选快捷问法，或直接在下方输入",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextTertiary
-        )
-        Spacer(Modifier.height(14.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Spacer(Modifier.height(18.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.White.copy(alpha = 0.86f))
+                .border(1.dp, AppBorder.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            ChatViewModel.quickPrompts.forEach { prompt ->
+            ChatViewModel.quickPrompts.forEachIndexed { index, prompt ->
                 Surface(
                     onClick = { onPick(prompt) },
-                    shape = RoundedCornerShape(999.dp),
-                    color = BrandTint,
-                    modifier = Modifier.semantics { contentDescription = "快捷问法：$prompt" }
+                    color = Color.Transparent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "快捷问法：$prompt" }
                 ) {
-                    Text(
-                        text = prompt,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Brand,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Row(
+                        modifier = Modifier.padding(vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(BrandTint),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = promptIcons[index % promptIcons.size],
+                                contentDescription = null,
+                                tint = Brand,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(11.dp))
+                        Text(
+                            text = prompt,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = TextTertiary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }
@@ -361,7 +439,11 @@ private fun WelcomeCard(onPick: (String) -> Unit) {
 }
 
 @Composable
-private fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
+private fun MessageBubble(
+    message: ChatMessage,
+    streaming: Boolean = false,
+    onQuickReply: (String) -> Unit = {}
+) {
     val isUser = message.role == ChatMessage.Role.USER
     var reasoningOpen by remember(message.id) { mutableStateOf(false) }
 
@@ -442,11 +524,26 @@ private fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
                     message.content.isBlank() && streaming -> {
                         TypingIndicator()
                     }
-                    message.content.isNotBlank() -> {
-                        MarkdownContent(
-                            markdown = message.content,
-                            textColor = TextPrimary
-                        )
+                    else -> {
+                        message.drugCard?.let { card ->
+                            DrugCardView(card = card)
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        if (message.content.isNotBlank()) {
+                            MarkdownContent(
+                                markdown = message.content,
+                                textColor = TextPrimary
+                            )
+                        }
+                        message.quickReplies?.takeIf { it.isNotEmpty() }?.let { options ->
+                            Spacer(Modifier.height(8.dp))
+                            QuickReplyChips(
+                                question = message.quickReplyQuestion,
+                                options = options,
+                                enabled = !streaming,
+                                onPick = onQuickReply
+                            )
+                        }
                     }
                 }
             }
@@ -477,6 +574,235 @@ private fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White
             )
+        }
+    }
+}
+
+/** 药品小卡片：审核标识、名称层级与说明书摘要分区展示。 */
+@Composable
+private fun DrugCardView(card: DrugCardData) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(12.dp, RoundedCornerShape(22.dp), ambientColor = Brand.copy(alpha = 0.10f))
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color.White)
+            .border(1.dp, Brand.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(BrandTint.copy(alpha = 0.82f), Color.White)
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 15.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(Color.White)
+                        .border(1.dp, Brand.copy(alpha = 0.15f), RoundedCornerShape(13.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = Brand,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = card.name ?: "药品信息",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "药品说明书资料",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+                }
+            }
+            Spacer(Modifier.height(11.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = Brand,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "系统已审核收录",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Brand,
+                    fontWeight = FontWeight.SemiBold
+                )
+                card.section?.takeIf { it.isNotBlank() }?.let { section ->
+                    Spacer(Modifier.width(8.dp))
+                    Surface(shape = RoundedCornerShape(999.dp), color = Color.White.copy(alpha = 0.9f)) {
+                        Text(
+                            text = section,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            val sub = listOfNotNull(
+                card.tradeName?.takeIf { it.isNotBlank() && it != card.name },
+                card.genericName?.takeIf { it.isNotBlank() && it != card.name }
+            ).distinct().joinToString(" · ")
+            if (sub.isNotBlank()) {
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            card.summary?.takeIf { it.isNotBlank() }?.let { summary ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFFF6F8FB))
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = "资料摘要",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        lineHeight = 20.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "详细解答见下方 · 用药请遵医嘱",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextTertiary
+            )
+        }
+    }
+}
+
+/** 引导选项卡片：清晰的选项列表，点选后作为用户消息回流工作流。 */
+@Composable
+private fun QuickReplyChips(
+    question: String?,
+    options: List<QuickReplyOption>,
+    enabled: Boolean,
+    onPick: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White.copy(alpha = 0.94f))
+            .border(1.dp, AppBorder.copy(alpha = 0.75f), RoundedCornerShape(20.dp))
+            .padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(BrandTint),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Psychology,
+                    contentDescription = null,
+                    tint = Brand,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            Spacer(Modifier.width(9.dp))
+            Text(
+                text = question ?: "请选择一项继续",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 19.sp
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEachIndexed { index, option ->
+                val label = option.label ?: option.value ?: return@forEachIndexed
+                Surface(
+                    onClick = { onPick(option.value ?: label) },
+                    enabled = enabled,
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (enabled) Color(0xFFF4F8FE) else Color(0xFFF7F8FA),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (enabled) Brand.copy(alpha = 0.16f) else AppBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "选项：$label" }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (enabled) BrandTint else ComposerChipIdle),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${index + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (enabled) Brand else TextTertiary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = label,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (enabled) TextPrimary else TextTertiary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = if (enabled) Brand.copy(alpha = 0.7f) else TextTertiary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

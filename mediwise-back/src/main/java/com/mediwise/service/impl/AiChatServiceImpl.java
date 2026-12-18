@@ -7,6 +7,8 @@ import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.agent.config.AgentPromptProperties;
 import com.mediwise.agent.service.AgentRagChatService;
+import com.mediwise.agent.workflow.ChatWorkflowDispatcher;
+import com.mediwise.agent.workflow.WorkflowProperties;
 import com.mediwise.common.exception.BizException;
 import com.mediwise.common.util.RedisUtil;
 import com.mediwise.config.AiProperties;
@@ -70,6 +72,8 @@ public class AiChatServiceImpl implements AiChatService {
     private final AgentPromptProperties promptProperties;
     private final AgentRagChatService agentRagChatService;
     private final DeepSeekMedicineClient deepSeekMedicineClient;
+    private final ChatWorkflowDispatcher chatWorkflowDispatcher;
+    private final WorkflowProperties workflowProperties;
 
     /** 流式调用上游模型专用 HTTP 客户端与线程池。 */
     private final HttpClient streamHttpClient = HttpClient.newBuilder()
@@ -320,53 +324,10 @@ public class AiChatServiceImpl implements AiChatService {
             evictSessionsCache(userId);
         }
 
-        String drugNameHint = null;
-        Medicine consultMedicine = null;
-        if (request.getConsultMedicineId() != null) {
-            consultMedicine = medicineMapper.selectById(request.getConsultMedicineId());
-            if (consultMedicine != null && StringUtils.hasText(consultMedicine.getTradeName())) {
-                drugNameHint = consultMedicine.getTradeName();
-            }
-        }
-
-        boolean wantRag = !Boolean.FALSE.equals(request.getUseKnowledgeBase());
-        AgentRagChatService.AugmentResult rag = wantRag
-                ? agentRagChatService.tryAugment(request.getMessage(), drugNameHint)
-                : AgentRagChatService.AugmentResult.inactive();
-
-        List<JSONObject> messages = new ArrayList<>();
-        String fallbackSystem = StringUtils.hasText(promptProperties.getChatSystem())
-                ? promptProperties.getChatSystem()
-                : promptProperties.getPersona();
-        String systemContent = rag.used() ? rag.systemPrompt() : fallbackSystem;
-        messages.add(JSONUtil.createObj().set("role", "system").set("content", systemContent));
-
         int existingCount = 0;
         if (session.getMessages() != null) {
-            JSONArray existing = JSONUtil.parseArray(session.getMessages());
-            existingCount = existing.size();
-            for (int i = 0; i < existing.size(); i++) {
-                messages.add(existing.getJSONObject(i));
-            }
+            existingCount = JSONUtil.parseArray(session.getMessages()).size();
         }
-
-        if (consultMedicine != null) {
-            String context = String.format("用户正在咨询药品：%s\n适应症：%s\n用量：%s\n禁忌：%s",
-                    consultMedicine.getTradeName(), consultMedicine.getIndication(),
-                    consultMedicine.getDosageSummary(), consultMedicine.getContraindications());
-            messages.add(JSONUtil.createObj().set("role", "system").set("content", context));
-        }
-
-        boolean deepThinking = Boolean.TRUE.equals(request.getDeepThinking());
-        boolean webSearch = Boolean.TRUE.equals(request.getWebSearch());
-
-        if (webSearch && isOfficialDeepSeek()) {
-            appendWebSearchContext(messages, request.getMessage());
-        }
-
-        messages.add(JSONUtil.createObj().set("role", "user").set("content", request.getMessage()));
-
-        JSONObject body = buildChatRequestBody(messages, deepThinking, webSearch, true);
 
         SseEmitter emitter = new SseEmitter(Math.max(120_000L, aiProperties.getChatTimeoutMs() + 30_000L));
         AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -379,10 +340,82 @@ public class AiChatServiceImpl implements AiChatService {
         AiChatSession finalSession = session;
         String finalCount = count;
 
-        streamExecutor.execute(() -> runDeepSeekStream(
-                emitter, cancelled, finalSession, messages, body,
-                deepThinking, webSearch, reqMsgId, respMsgId, rateKey, finalCount
-        ));
+        streamExecutor.execute(() -> {
+            // 1. Agent 工作流：意图识别 → 板块路由；handled=true 表示已完整回复
+            ChatWorkflowDispatcher.RouteResult route = ChatWorkflowDispatcher.RouteResult.pass();
+            if (workflowProperties.isEnabled()) {
+                try {
+                    route = chatWorkflowDispatcher.dispatch(
+                            userId, finalSession, request, emitter, cancelled, reqMsgId, respMsgId, finalCount);
+                } catch (Exception e) {
+                    log.warn("工作流分发异常，回退直聊流程: {}", e.getMessage(), e);
+                }
+            }
+            if (route.handled()) {
+                return;
+            }
+
+            // 2. 原有 RAG 直聊流程（药名提示可被意图识别结果增强）
+            String drugNameHint = null;
+            Medicine consultMedicine = null;
+            if (request.getConsultMedicineId() != null) {
+                consultMedicine = medicineMapper.selectById(request.getConsultMedicineId());
+                if (consultMedicine != null && StringUtils.hasText(consultMedicine.getTradeName())) {
+                    drugNameHint = consultMedicine.getTradeName();
+                }
+            }
+            if (StringUtils.hasText(route.drugNameHint())) {
+                drugNameHint = route.drugNameHint();
+            }
+
+            boolean wantRag = !Boolean.FALSE.equals(request.getUseKnowledgeBase());
+            AgentRagChatService.AugmentResult rag = wantRag
+                    ? agentRagChatService.tryAugment(request.getMessage(), drugNameHint)
+                    : AgentRagChatService.AugmentResult.inactive();
+
+            List<JSONObject> messages = new ArrayList<>();
+            String fallbackSystem = StringUtils.hasText(promptProperties.getChatSystem())
+                    ? promptProperties.getChatSystem()
+                    : promptProperties.getPersona();
+            String systemContent = rag.used() ? rag.systemPrompt() : fallbackSystem;
+            messages.add(JSONUtil.createObj().set("role", "system").set("content", systemContent));
+            // 工作流板块注入的额外 system 上下文（如健康主题引导）
+            messages.addAll(route.extraSystemMessages());
+
+            if (finalSession.getMessages() != null) {
+                JSONArray existing = JSONUtil.parseArray(finalSession.getMessages());
+                for (int i = 0; i < existing.size(); i++) {
+                    JSONObject history = existing.getJSONObject(i);
+                    messages.add(JSONUtil.createObj()
+                            .set("role", history.getStr("role"))
+                            .set("content", history.getStr("content")));
+                }
+            }
+
+            if (consultMedicine != null) {
+                String context = String.format("用户正在咨询药品：%s\n适应症：%s\n用量：%s\n禁忌：%s",
+                        consultMedicine.getTradeName(), consultMedicine.getIndication(),
+                        consultMedicine.getDosageSummary(), consultMedicine.getContraindications());
+                messages.add(JSONUtil.createObj().set("role", "system").set("content", context));
+            }
+
+            boolean deepThinking = Boolean.TRUE.equals(request.getDeepThinking());
+            boolean webSearch = Boolean.TRUE.equals(request.getWebSearch());
+
+            if (webSearch && isOfficialDeepSeek()) {
+                appendWebSearchContext(messages, request.getMessage());
+            }
+
+            messages.add(JSONUtil.createObj().set("role", "user").set("content", request.getMessage()));
+
+            JSONObject body = buildChatRequestBody(messages, deepThinking, webSearch, true);
+
+            runDeepSeekStream(
+                    emitter, cancelled, finalSession, messages, body,
+                    deepThinking, webSearch, reqMsgId, respMsgId, rateKey, finalCount,
+                    route.afterFinish(), route.drugCard(), route.quickReply()
+            );
+        });
 
         return emitter;
     }
@@ -401,7 +434,10 @@ public class AiChatServiceImpl implements AiChatService {
             int reqMsgId,
             int respMsgId,
             String rateKey,
-            String rateCountBefore
+            String rateCountBefore,
+            Runnable afterFinish,
+            JSONObject drugCard,
+            JSONObject quickReply
     ) {
         StringBuilder fullContent = new StringBuilder();
         int totalTokens = 0;
@@ -518,13 +554,25 @@ public class AiChatServiceImpl implements AiChatService {
 
             // 持久化已生成的正文（即使中途停止，只要有正文也保留）
             if (!fullContent.isEmpty()) {
-                messages.add(JSONUtil.createObj().set("role", "assistant").set("content", fullContent.toString()));
-                JSONArray msgArray = JSONUtil.createArray();
-                for (JSONObject msg : messages) {
-                    if (!"system".equals(msg.getStr("role"))) {
-                        msgArray.add(msg);
-                    }
+                JSONObject assistantMsg = JSONUtil.createObj()
+                        .set("role", "assistant")
+                        .set("content", fullContent.toString());
+                if (drugCard != null) {
+                    assistantMsg.set("drugCard", drugCard);
                 }
+                if (quickReply != null) {
+                    assistantMsg.set("quickReplyQuestion", quickReply.getStr("question"));
+                    assistantMsg.set("quickReplies", quickReply.getJSONArray("options"));
+                }
+                messages.add(assistantMsg);
+                // 在原历史 JSON 后追加本轮问答，保留历史消息上的 drugCard / quickReplies 扩展字段
+                JSONArray msgArray = StringUtils.hasText(session.getMessages())
+                        ? JSONUtil.parseArray(session.getMessages())
+                        : JSONUtil.createArray();
+                msgArray.put(JSONUtil.createObj()
+                        .set("role", "user")
+                        .set("content", messages.get(messages.size() - 2).getStr("content")));
+                msgArray.put(assistantMsg);
                 session.setMessages(msgArray.toString());
                 session.setUpdatedAt(LocalDateTime.now());
                 sessionMapper.updateById(session);
@@ -537,6 +585,15 @@ public class AiChatServiceImpl implements AiChatService {
             }
 
             if (cancelled.get()) return;
+
+            // 工作流收尾钩子（如健康知识追问的 quick_reply），在结束批次事件之前触发
+            if (afterFinish != null) {
+                try {
+                    afterFinish.run();
+                } catch (Exception e) {
+                    log.warn("工作流收尾钩子执行失败: {}", e.getMessage());
+                }
+            }
 
             // 结束批次事件（对齐 DeepSeek 协议）
             JSONArray batch = JSONUtil.createArray()

@@ -11,6 +11,8 @@ import com.mediwise.data.model.AiChatSession
 import com.mediwise.data.remote.ApiService
 import com.mediwise.data.remote.ChatStreamClient
 import com.mediwise.data.remote.ChatStreamEvent
+import com.mediwise.data.remote.DrugCardData
+import com.mediwise.data.remote.QuickReplyOption
 import com.mediwise.data.remote.UnauthorizedException
 import com.mediwise.data.remote.apiCall
 import kotlinx.coroutines.Job
@@ -26,7 +28,12 @@ data class ChatMessage(
     val role: Role,
     val content: String,
     val reasoning: String? = null,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    /** 工作流下发的药品小卡片（药品咨询板块） */
+    val drugCard: DrugCardData? = null,
+    /** 工作流下发的引导选项（健康知识板块），点选后作为用户消息回流 */
+    val quickReplyQuestion: String? = null,
+    val quickReplies: List<QuickReplyOption>? = null
 ) {
     enum class Role { USER, ASSISTANT }
 }
@@ -128,7 +135,7 @@ class ChatViewModel(
 
         _state.update {
             it.copy(
-                messages = it.messages +
+                messages = it.messages.map { m -> m.copy(quickReplies = null, quickReplyQuestion = null) } +
                     ChatMessage(role = ChatMessage.Role.USER, content = text) +
                     ChatMessage(id = assistantMsgId, role = ChatMessage.Role.ASSISTANT, content = ""),
                 input = "",
@@ -168,6 +175,28 @@ class ChatViewModel(
                                 messages = state.messages.map { m ->
                                     if (m.id == assistantMsgId) {
                                         m.copy(content = m.content + event.text)
+                                    } else m
+                                }
+                            )
+                        }
+                    }
+                    is ChatStreamEvent.DrugCard -> {
+                        _state.update { state ->
+                            val targetId = state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.id
+                            state.copy(
+                                messages = state.messages.map { m ->
+                                    if (m.id == targetId) m.copy(drugCard = event.card) else m
+                                }
+                            )
+                        }
+                    }
+                    is ChatStreamEvent.QuickReply -> {
+                        _state.update { state ->
+                            val targetId = state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.id
+                            state.copy(
+                                messages = state.messages.map { m ->
+                                    if (m.id == targetId) {
+                                        m.copy(quickReplyQuestion = event.question, quickReplies = event.options)
                                     } else m
                                 }
                             )
@@ -349,7 +378,13 @@ class ChatViewModel(
                     "assistant" -> ChatMessage.Role.ASSISTANT
                     else -> return@mapNotNull null
                 }
-                ChatMessage(role = role, content = content)
+                ChatMessage(
+                    role = role,
+                    content = content,
+                    drugCard = dto.drugCard,
+                    quickReplyQuestion = dto.quickReplyQuestion,
+                    quickReplies = dto.quickReplies
+                )
             }
         } catch (_: Exception) {
             emptyList()
@@ -358,10 +393,10 @@ class ChatViewModel(
 
     companion object {
         val quickPrompts = listOf(
-            "漏服一次药怎么办？",
-            "饭前饭后怎么吃更合适？",
-            "两种药能一起吃吗？",
-            "常见感冒药要注意什么？"
+            "999复方感冒灵颗粒怎么服用？",
+            "感冒发烧期间要注意什么？",
+            "帮我设置用药提醒",
+            "你好，介绍一下你自己"
         )
 
         fun welcomeMessage() = ChatMessage(

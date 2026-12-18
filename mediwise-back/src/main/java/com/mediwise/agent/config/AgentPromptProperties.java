@@ -31,4 +31,10 @@ public class AgentPromptProperties {
 
     /** 联网复查：根据搜索摘要整理药品字段。 */
     private String webVerify = "";
+
+    /** 意图路由分类提示词（工作流入口）。 */
+    private String workflowRouter = "";
+
+    /** 用药提醒设置专员的 system 提示词。 */
+    private String workflowReminderSystem = "";
 }

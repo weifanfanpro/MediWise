@@ -2,6 +2,7 @@ package com.mediwise;
 
 import com.mediwise.agent.config.AgentPromptProperties;
 import com.mediwise.agent.config.AgentProperties;
+import com.mediwise.agent.workflow.WorkflowProperties;
 import com.mediwise.config.AiProperties;
 import com.mediwise.config.MapProperties;
 import com.mediwise.config.ReminderProperties;
@@ -34,7 +35,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         MapProperties.class,
         AiProperties.class,
         AgentProperties.class,
-        AgentPromptProperties.class
+        AgentPromptProperties.class,
+        WorkflowProperties.class
 })
 public class MediWiseApplication {
     public static void main(String[] args) {

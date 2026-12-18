@@ -30,6 +30,8 @@
         <spring-cloud.version>2024.0.1</spring-cloud.version>
         <spring-cloud-alibaba.version>2023.0.3.3</spring-cloud-alibaba.version>
         <spring-ai.version>1.0.0</spring-ai.version>
+        <!-- Agent 工作流（意图路由 / 提醒工具调用） -->
+        <langchain4j.version>1.0.1</langchain4j.version>
     </properties>
 
     <dependencyManagement>
@@ -114,6 +116,18 @@
             <groupId>io.grpc</groupId>
             <artifactId>grpc-netty-shaded</artifactId>
             <version>1.69.1</version>
+        </dependency>
+
+        <!-- LangChain4j：AI 工作流编排（不引 spring-boot-starter，避免与 Spring AI 自动装配冲突） -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-open-ai</artifactId>
+            <version>${langchain4j.version}</version>
         </dependency>
 
         <!-- MySQL -->

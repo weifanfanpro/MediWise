@@ -29,7 +29,29 @@ sealed interface ChatStreamEvent {
     data class Error(val message: String) : ChatStreamEvent
     data object Unauthorized : ChatStreamEvent
     data object Finished : ChatStreamEvent
+
+    /** 工作流：药品小卡片（药品咨询板块下发） */
+    data class DrugCard(val card: DrugCardData) : ChatStreamEvent
+
+    /** 工作流：引导选项（健康知识板块下发，点选后作为用户消息回流） */
+    data class QuickReply(val question: String?, val options: List<QuickReplyOption>) : ChatStreamEvent
 }
+
+/** 药品小卡片数据（对齐后端 drug_card 事件）。 */
+data class DrugCardData(
+    val name: String? = null,
+    val tradeName: String? = null,
+    val genericName: String? = null,
+    val section: String? = null,
+    val summary: String? = null,
+    val score: Double? = null
+)
+
+/** 引导选项（对齐后端 quick_reply 事件）。 */
+data class QuickReplyOption(
+    val label: String? = null,
+    val value: String? = null
+)
 
 /**
  * SSE 流式聊天客户端：解析 DeepSeek 协议格式（ready / fragments / APPEND / 简写 v / title / close）。
@@ -116,6 +138,20 @@ class ChatStreamClient(private val tokenStore: TokenStore) {
                                 trySend(ChatStreamEvent.Finished)
                             }
                             "update_session", "update_chat_status" -> Unit
+                            "drug_card" -> {
+                                val cardEl = obj.get("card")?.takeIf { it.isJsonObject } ?: obj
+                                val card = runCatching {
+                                    gson.fromJson(cardEl, DrugCardData::class.java)
+                                }.getOrNull()
+                                if (card != null) trySend(ChatStreamEvent.DrugCard(card))
+                            }
+                            "quick_reply" -> {
+                                val question = obj.get("question")?.takeIf { !it.isJsonNull }?.asString
+                                val options = obj.getAsJsonArray("options")?.mapNotNull { el ->
+                                    runCatching { gson.fromJson(el, QuickReplyOption::class.java) }.getOrNull()
+                                }.orEmpty()
+                                trySend(ChatStreamEvent.QuickReply(question, options))
+                            }
                             else -> {
                                 // 无名 data 事件：DeepSeek 增量协议
                                 currentFragmentType = handlePatchEvent(obj, currentFragmentType) { ev ->
