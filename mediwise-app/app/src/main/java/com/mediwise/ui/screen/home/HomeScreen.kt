@@ -143,15 +143,14 @@ fun HomeScreen(
                             listCenterRootY.floatValue = rootY + it.size.height * 0.46f
                             listBottomRootY.floatValue = rootY + it.size.height
                             listBandPx.floatValue = it.size.height.toFloat() * 0.28f
-                        }
-                        .statusBarsPadding(),
+                        },
                     contentPadding = PaddingValues(
                         start = 18.dp, end = 18.dp, top = 12.dp, bottom = HomeListBottomPadding
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item(key = "topbar") {
-                        Box {
+                        Box(modifier = Modifier.statusBarsPadding()) {
                             HomeTopBar(
                                 displayName = state.displayName,
                                 points = state.wallet?.pointsBalance
