@@ -1,15 +1,11 @@
 package com.mediwise.controller.admin;
 
-import com.mediwise.agent.workflow.WorkflowConfigService;
 import com.mediwise.agent.workflow.WorkflowProperties;
 import com.mediwise.agent.workflow.WorkflowTraceService;
 import com.mediwise.common.result.R;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -18,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 管理端：工作流指标、可视化配置草稿与发布。
+ * 管理端：工作流指标与只读流程图。节点提示词、运行参数均来自当前 Nacos 绑定值。
  *
  * @author mediwise
  * @date 2026/12/18
@@ -30,7 +26,6 @@ public class AdminWorkflowController {
 
     private final WorkflowTraceService traceService;
     private final WorkflowProperties workflowProperties;
-    private final WorkflowConfigService configService;
     private final com.mediwise.agent.config.AgentProperties agentProperties;
     private final com.mediwise.agent.config.AgentPromptProperties promptProperties;
     private final com.mediwise.config.AiProperties aiProperties;
@@ -41,7 +36,7 @@ public class AdminWorkflowController {
         return R.ok(traceService.metrics(days));
     }
 
-    /** 当前工作流草稿：节点、连线、每步提示词、工具与向量库配置。 */
+    /** 当前工作流只读视图：节点、连线、每步提示词、工具与向量库配置。 */
     @GetMapping("/graph")
     public R<Map<String, Object>> graph() {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -49,8 +44,8 @@ public class AdminWorkflowController {
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("agentName", agentProperties.getName());
         meta.put("agentEnabled", agentProperties.isEnabled());
-        meta.put("version", configService.getPublishedVersion());
-        meta.put("storageReady", configService.isStorageReady());
+        meta.put("readonly", true);
+        meta.put("configSource", "nacos");
         Map<String, Object> vector = new LinkedHashMap<>();
         vector.put("enabled", agentProperties.getRag().isEnabled());
         vector.put("provider", "Qdrant");
@@ -167,12 +162,13 @@ public class AdminWorkflowController {
         nodes.add(node("chitchat", "llm", "闲聊 / 通用问答", "ChitchatHandler", 3, 7,
                 "问候、生活闲聊和通用问题正常回答，不拒答、不强行转医疗话题；只有用户主动咨询用药/健康时才给专业建议。",
                 Map.of("stream", "SSE DeepSeek 协议"),
-                "用户正在进行日常闲聊或通用问答。请以依尼的身份自然、友好地回应，可以聊生活、情绪、常识或一般知识，不需要拒答，也不需要强行转到医疗话题。回答简洁口语化；只有用户主动咨询用药或健康问题时，才提供相应专业建议。"));
+                promptText(promptProperties.getWorkflowChitchat(),
+                        "（闲聊提示词）")));
         nodes.add(node("end", "end", "SSE 输出与持久化", "双表 + 埋点", 8, 3,
                 "统一 DeepSeek 协议 SSE 输出；正文写入 conversation_messages，卡片/选项写入 message_interactions，全链路写入 ai_workflow_traces。",
                 Map.of("messages", "conversation_messages", "interactions", "message_interactions", "traces", "ai_workflow_traces"),
                 null));
-        result.put("nodes", configService.decorate(nodes));
+        result.put("nodes", nodes);
 
         List<Map<String, Object>> edges = new java.util.ArrayList<>();
         edges.add(edge("start", "router", "用户输入"));
@@ -203,48 +199,6 @@ public class AdminWorkflowController {
         edges.add(edge("chitchat", "end", "流式回答"));
         result.put("edges", edges);
         return R.ok(result);
-    }
-
-    /**
-     * 保存工作流草稿。
-     *
-     * @param body 包含完整节点列表的请求体
-     * @return 保存结果
-     */
-    @PutMapping("/draft")
-    public R<Map<String, Object>> saveDraft(@RequestBody Map<String, Object> body) {
-        configService.saveDraft(nodesOf(body));
-        return R.ok(Map.of("saved", true));
-    }
-
-    /**
-     * 发布当前节点配置，运行时立即采用新参数。
-     *
-     * @param body 包含完整节点列表的请求体
-     * @return 新版本号
-     */
-    @PostMapping("/publish")
-    public R<Map<String, Object>> publish(@RequestBody Map<String, Object> body) {
-        int version = configService.publish(nodesOf(body));
-        return R.ok(Map.of("version", version));
-    }
-
-    /**
-     * 放弃草稿并恢复为当前发布版本。
-     *
-     * @return 操作结果
-     */
-    @PostMapping("/draft/discard")
-    public R<Map<String, Object>> discardDraft() {
-        configService.discardDraft();
-        return R.ok(Map.of("discarded", true));
-    }
-
-    @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> nodesOf(Map<String, Object> body) {
-        Object nodes = body.get("nodes");
-        if (!(nodes instanceof List)) throw new IllegalArgumentException("nodes 必须为数组");
-        return (List<Map<String, Object>>) nodes;
     }
 
     private Map<String, Object> node(String id, String type, String title, String subtitle,

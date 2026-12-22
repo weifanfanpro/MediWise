@@ -3,25 +3,12 @@
     <header class="workflow-header">
       <div class="workflow-name">
         <span class="product-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 7h5v5H5zM14 12h5v5h-5zM10 9h4v6M8 12v5h6"/></svg></span>
-        <div><h2>依尼 AI 咨询</h2><p>可视化工作流编排</p></div>
-        <span class="version-tag">V{{ meta.version || 0 }}</span>
-        <span class="save-state" :class="{ dirty: isDirty }"><i />{{ isDirty ? '有未保存修改' : '所有更改已保存' }}</span>
-      </div>
-      <div class="header-actions">
-        <button class="action-btn secondary" :disabled="!isDirty || saving" @click="discard">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor"><path d="M4 5v5h5M4.5 10a6 6 0 1 0 1-5"/></svg>撤销修改
-        </button>
-        <button class="action-btn secondary" :disabled="!isDirty || saving || publishing" @click="saveDraft">
-          {{ saving ? '保存中…' : '保存草稿' }} <kbd>Ctrl S</kbd>
-        </button>
-        <button class="action-btn primary" :disabled="publishing || saving" @click="publish">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor"><path d="M10 13V3m0 0L6 7m4-4 4 4M4 12v4h12v-4"/></svg>
-          {{ publishing ? '发布中…' : '发布更新' }}
-        </button>
+        <div><h2>依尼 AI 咨询</h2><p>工作流只读预览</p></div>
+        <span class="version-tag">只读</span>
+        <span class="save-state"><i />配置来自 Nacos</span>
       </div>
     </header>
 
-    <div v-if="!meta.storageReady && !loading" class="storage-warning">配置存储表尚未初始化，请先执行 sql/init_ai_workflow_configs.sql；当前可浏览配置，保存和发布需要该表。</div>
     <div v-if="error" class="error-banner">{{ error }}<button @click="load">重新加载</button></div>
 
     <div class="workflow-body">
@@ -50,6 +37,7 @@
             :nodes-connectable="false"
             :elements-selectable="true"
             @init="onFlowInit"
+            @nodes-initialized="onNodesInitialized"
             @node-click="onNodeClick"
             @pane-click="selectedId = ''"
           >
@@ -74,23 +62,18 @@
           </div>
           <div class="inspector-scroll">
             <div class="node-description">{{ selected.description }}</div>
-            <section v-if="editableFields.length" class="config-section">
-              <div class="section-title"><h4>运行参数</h4><span>发布后生效</span></div>
-              <div v-for="field in editableFields" :key="field.key" class="field-group">
-                <label :for="`field-${field.key}`">{{ field.label }}<small v-if="field.hint">{{ field.hint }}</small></label>
-                <div v-if="field.type === 'number'" class="number-input">
-                  <input :id="`field-${field.key}`" type="number" v-model.number="selected.config[field.key]" :min="field.min" :max="field.max" :step="field.step" />
-                  <span v-if="field.unit">{{ field.unit }}</span>
-                </div>
-                <textarea v-else-if="field.type === 'textarea'" :id="`field-${field.key}`" v-model="selected.config[field.key]" rows="3" />
-                <input v-else :id="`field-${field.key}`" v-model="selected.config[field.key]" type="text" />
+            <section v-if="paramFields.length" class="config-section">
+              <div class="section-title"><h4>运行参数</h4><span>只读</span></div>
+              <div v-for="field in paramFields" :key="field.key" class="field-group">
+                <label>{{ field.label }}<small v-if="field.hint">{{ field.hint }}</small></label>
+                <pre class="readonly-value">{{ formatValue(selected.config[field.key]) }}{{ field.unit ? ` ${field.unit}` : '' }}</pre>
               </div>
             </section>
 
             <section v-if="selected.prompt != null" class="config-section prompt-section">
               <div class="section-title"><h4>提示词</h4><span>{{ (selected.prompt || '').length }} 字符</span></div>
-              <textarea v-model="selected.prompt" class="prompt-editor" rows="12" spellcheck="false" />
-              <p class="field-help">提示词会作为该节点的系统指令。发布后对新对话立即生效。</p>
+              <pre class="prompt-view">{{ selected.prompt }}</pre>
+              <p class="field-help">提示词来自当前运行配置。本页仅供查看，修改请到 Nacos。</p>
             </section>
 
             <section v-if="selected.config?.tools" class="config-section">
@@ -108,11 +91,11 @@
               </dl>
             </section>
           </div>
-          <footer class="inspector-footer"><span><i :class="{ dirty: isDirty }" />{{ isDirty ? '修改仅保存在当前画布' : '当前节点已同步' }}</span><button :disabled="!isDirty" @click="publish">发布生效</button></footer>
+          <footer class="inspector-footer"><span><i />只读预览，配置以 Nacos 为准</span></footer>
         </template>
         <div v-else class="inspector-empty">
           <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 5h16v14H4zM9 5v14M12 9h5M12 13h5"/></svg></div>
-          <h3>选择一个节点</h3><p>查看并修改提示词、模型参数、工具与知识库配置</p>
+          <h3>选择一个节点</h3><p>查看提示词、模型参数、工具与知识库配置</p>
         </div>
       </aside>
     </div>
@@ -126,23 +109,19 @@ import { Background } from '@xyflow/vue'
 import { Controls } from '@xyflow/vue'
 import { MiniMap } from '@xyflow/vue'
 import WorkflowNode from '../components/WorkflowNode.vue'
-import { get, post, put } from '../utils/request'
-import { confirmDialog, toast } from '../utils/dialog'
+import { get } from '../utils/request'
 import '@xyflow/vue/dist/style.css'
 
 const sourceNodes = ref([])
 const flowNodes = ref([])
 const flowEdges = ref([])
-const meta = ref({})
 const selectedId = ref('router')
-const original = ref('')
 const search = ref('')
 const loading = ref(true)
-const saving = ref(false)
-const publishing = ref(false)
 const error = ref('')
 const activeScene = ref('drug')
 let flowInstance = null
+let nodesInitialized = false
 const sceneNodeIds = {
   drug: ['start', 'router', 'drug_handler', 'drug_index', 'drug_qdrant', 'drug_confirm', 'drug_card', 'drug_answer', 'end'],
   health: ['start', 'router', 'health_handler', 'health_topic', 'health_clarify', 'health_answer', 'health_followup', 'end'],
@@ -178,9 +157,8 @@ const schemas = {
 const labelMap = { endpoint: '接口地址', persist: '持久化', model: '模型', timeoutMs: '超时时间', table: '数据表', statusFilter: '状态过滤', normalize: '归一化规则', collection: '知识库集合', embeddingModel: '向量模型', event: '事件类型', actions: '卡片动作', stream: '输出协议', agentModel: 'Agent 模型', options: '选项', api: '业务接口', autoAddMedicine: '自动加入药箱', messages: '消息表', interactions: '交互表', traces: '追踪表', vectorStore: '知识库' }
 
 const selected = computed(() => sourceNodes.value.find(n => n.id === selectedId.value))
-const isDirty = computed(() => original.value && JSON.stringify(payloadNodes()) !== original.value)
-const editableFields = computed(() => (schemas[selected.value?.id] || []).filter(f => selected.value?.config?.[f.key] != null))
-const readonlyEntries = computed(() => Object.entries(selected.value?.config || {}).filter(([key]) => !editableFields.value.some(f => f.key === key) && !['tools', 'mcp'].includes(key)).map(([key, value]) => ({ key, value })))
+const paramFields = computed(() => (schemas[selected.value?.id] || []).filter(f => selected.value?.config?.[f.key] != null))
+const readonlyEntries = computed(() => Object.entries(selected.value?.config || {}).filter(([key]) => !paramFields.value.some(f => f.key === key) && !['tools', 'mcp'].includes(key)).map(([key, value]) => ({ key, value })))
 const toolList = computed(() => String(selected.value?.config?.tools || '').split('/').map(v => v.trim()).filter(Boolean))
 const currentScene = computed(() => scenes.find(scene => scene.id === activeScene.value) || scenes[0])
 const visibleCount = computed(() => activeScene.value === 'all' ? sourceNodes.value.length : sceneNodeIds[activeScene.value].length)
@@ -204,11 +182,16 @@ function onFlowInit(instance) {
   flowInstance = instance
   nextTick(fitVisible)
 }
+function onNodesInitialized() {
+  // 先让全部节点完成尺寸测量，再按场景隐藏，否则未展示过的节点会一直 visibility:hidden
+  nodesInitialized = true
+  switchScene(activeScene.value)
+}
 
 function decoratedData(data) {
   const query = search.value.trim().toLowerCase()
   const haystack = `${data.title} ${data.subtitle} ${data.description} ${data.prompt || ''} ${JSON.stringify(data.config || {})}`.toLowerCase()
-  return { ...data, dirty: isDirty.value, dimmed: query && !haystack.includes(query) }
+  return { ...data, dimmed: query && !haystack.includes(query) }
 }
 function fieldLabel(key) { return labelMap[key] || key }
 function formatValue(value) { return value == null ? '-' : typeof value === 'object' ? JSON.stringify(value) : String(value) }
@@ -217,11 +200,6 @@ function toFlowNode(n) {
   return { id: n.id, type: 'custom', position: positionOf(n), data: n, draggable: true }
 }
 function syncFlow() { flowNodes.value = sourceNodes.value.map(toFlowNode) }
-function payloadNodes() {
-  const positions = Object.fromEntries(flowNodes.value.map(n => [n.id, n.position]))
-  return sourceNodes.value.map(n => ({ id: n.id, config: n.config || {}, prompt: n.prompt, position: positions[n.id] || positionOf(n) }))
-}
-function snapshot() { original.value = JSON.stringify(payloadNodes()) }
 function onNodeClick({ node }) { selectedId.value = node.id }
 
 async function load() {
@@ -231,46 +209,16 @@ async function load() {
     const data = await get('/admin/agent/workflow/graph')
     sourceNodes.value = data.nodes || []
     flowEdges.value = (data.edges || []).map((e, i) => ({ id: `edge-${i}`, source: e.source, target: e.target, label: e.label, type: 'smoothstep', animated: false, style: { stroke: '#9fb3c4', strokeWidth: 1.4 }, labelStyle: { fill: '#73899b', fontSize: 10, fontWeight: 500 }, labelBgStyle: { fill: '#f5f8fa', fillOpacity: .92 } }))
-    meta.value = data.meta || {}
     selectedId.value = sourceNodes.value.some(n => n.id === 'router') ? 'router' : sourceNodes.value[0]?.id || ''
+    nodesInitialized = false
     syncFlow()
     await nextTick()
-    snapshot()
-    await switchScene(activeScene.value)
+    if (nodesInitialized) await switchScene(activeScene.value)
   } catch (e) {
     error.value = e.message || '加载工作流失败'
   } finally { loading.value = false }
 }
-async function saveDraft() {
-  if (!isDirty.value) return
-  saving.value = true
-  try {
-    await put('/admin/agent/workflow/draft', { nodes: payloadNodes() })
-    snapshot()
-    toast('草稿已保存，线上配置尚未变更', { tone: 'success' })
-  } catch (e) { toast(e.message || '草稿保存失败', { tone: 'danger' }) }
-  finally { saving.value = false }
-}
-async function publish() {
-  const ok = await confirmDialog(`将当前 ${sourceNodes.value.length} 个节点的配置发布为 V${(meta.value.version || 0) + 1}？提示词、路由与检索参数会对新对话立即生效。`, { title: '发布工作流', confirmText: '确认发布', tone: 'info' })
-  if (!ok) return
-  publishing.value = true
-  try {
-    const result = await post('/admin/agent/workflow/publish', { nodes: payloadNodes() })
-    meta.value.version = result.version
-    snapshot()
-    toast(`工作流 V${result.version} 已发布并生效`, { tone: 'success' })
-  } catch (e) { toast(e.message || '发布失败', { tone: 'danger' }) }
-  finally { publishing.value = false }
-}
-async function discard() {
-  const ok = await confirmDialog('放弃当前画布中所有未发布修改，恢复已发布配置？', { title: '撤销草稿修改', confirmText: '放弃修改', tone: 'warn' })
-  if (!ok) return
-  try { await post('/admin/agent/workflow/draft/discard'); await load(); toast('已恢复已发布配置') }
-  catch (e) { toast(e.message || '恢复失败', { tone: 'danger' }) }
-}
 function keyboard(e) {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveDraft() }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); document.querySelector('.search-box input')?.focus() }
 }
 onMounted(() => { load(); window.addEventListener('keydown', keyboard) })
@@ -341,7 +289,9 @@ kbd { font: 9px inherit; color: #8b9aa7; border: 1px solid #dce4ea; border-radiu
 .inspector-scroll { padding: 20px; }.node-description { padding: 0 0 16px; background: transparent; color: var(--wf-muted); font-size: 13px; line-height: 1.7; border-bottom: 1px solid var(--wf-line); }
 .config-section { padding: 20px 0; border-bottom-color: var(--wf-line); }.section-title { margin-bottom: 16px; }.section-title h4 { font-size: 13px; }.section-title > span { font-size: 12px; color: var(--wf-muted); }
 .field-group { margin-bottom: 16px; }.field-group label { font-size: 13px; color: #405563; }.field-group small { font-size: 12px; color: var(--wf-muted); }
-.field-group input, .field-group textarea, .prompt-editor { border-color: #d7dfe4; border-radius: 6px; background: #fff; color: var(--wf-ink); font-size: 13px; }.prompt-editor { background: #f7f8f9; line-height: 1.75; }.field-help { color: var(--wf-muted); font-size: 12px; }
+.readonly-value, .prompt-view { margin: 0; white-space: pre-wrap; word-break: break-word; border: 1px solid #d7dfe4; border-radius: 6px; background: #f7f8f9; color: var(--wf-ink); font-size: 13px; line-height: 1.7; padding: 8px 9px; }
+.prompt-view { min-height: 220px; font: 12px/1.75 Consolas,'Microsoft YaHei',monospace; }
+.field-help { color: var(--wf-muted); font-size: 12px; }
 .tool-list > div { border-color: var(--wf-line); padding: 9px; }.tool-list code, .mcp-setting, .readonly-list > div { font-size: 12px; }.inspector-footer { padding: 14px 20px; }.inspector-footer > span, .inspector-footer button { font-size: 12px; }
 .inspector-empty h3 { font-size: 15px; }.inspector-empty p { font-size: 13px; }
 @media (max-width: 1100px) { .save-state, .action-btn kbd, .canvas-help { display: none; }.inspector { width: 330px; flex-basis: 330px; }.workflow-header { padding: 10px 14px; }.action-btn { padding: 0 9px; }.scene-tabs button { padding: 0 9px; }.scene-tabs button :deep(svg) { display: none; }.search-box { width: 170px; } }

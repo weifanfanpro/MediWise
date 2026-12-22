@@ -7,7 +7,6 @@
         <span class="node-kind">{{ typeLabel }}</span>
         <strong>{{ data.title }}</strong>
       </div>
-      <span v-if="data.dirty" class="draft-dot" title="有未发布修改" />
     </div>
     <div class="node-summary">
       <div v-if="primaryValue" class="summary-row">

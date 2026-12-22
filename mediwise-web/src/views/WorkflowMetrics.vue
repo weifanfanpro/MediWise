@@ -6,7 +6,7 @@
         <p class="sub">意图分布、路由耗时、药品确认、工具成功率、LLM 调用与用户反馈</p>
       </div>
       <div class="head-actions">
-        <router-link to="/agent-workflow-graph" class="link-graph">查看工作流设计图</router-link>
+        <router-link to="/agent-workflow-graph" class="link-graph">查看工作流预览</router-link>
         <select v-model.number="days" class="select" @change="load">
           <option :value="7">最近 7 天</option>
           <option :value="30">最近 30 天</option>

@@ -57,7 +57,7 @@ const routes = [
     path: '/agent-workflow-graph',
     name: 'AgentWorkflowGraph',
     component: () => import('../views/WorkflowGraph.vue'),
-    meta: { title: '工作流设计图', icon: 'agent' }
+    meta: { title: '工作流预览', icon: 'agent' }
   },
   {
     path: '/agent-workflow',

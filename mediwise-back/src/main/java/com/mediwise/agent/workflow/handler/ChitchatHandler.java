@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * 闲聊与通用问答处理器，使用已发布的对话提示词。
+ * 闲聊与通用问答处理器，使用当前运行时对话提示词。
  *
  * @author mediwise
  * @date 2026/12/22

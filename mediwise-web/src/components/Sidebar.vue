@@ -91,7 +91,7 @@ const navItems = [
   },
   {
     path: '/agent-workflow-graph',
-    label: '工作流设计图',
+    label: '工作流预览',
     icon: '<svg viewBox="0 0 20 20" fill="currentColor"><path d="M4 3a1 1 0 000 2h1v10a1 1 0 102 0V9h2.2a3.5 3.5 0 106.9-1H7V5h7.1a3.5 3.5 0 106.9-1H4zm12.5 1.5a1 1 0 100 2 1 1 0 000-2zm0 4a1 1 0 100 2 1 1 0 000-2z"/></svg>'
   },
   {
