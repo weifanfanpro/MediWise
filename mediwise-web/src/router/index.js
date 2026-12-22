@@ -60,12 +60,6 @@ const routes = [
     meta: { title: '工作流预览', icon: 'agent' }
   },
   {
-    path: '/agent-workflow',
-    name: 'AgentWorkflow',
-    component: () => import('../views/WorkflowMetrics.vue'),
-    meta: { title: 'AI 工作流看板', icon: 'agent' }
-  },
-  {
     path: '/feedback',
     name: 'Feedback',
     component: () => import('../views/Feedback.vue'),

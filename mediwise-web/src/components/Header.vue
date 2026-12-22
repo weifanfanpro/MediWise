@@ -1,24 +1,62 @@
 <template>
   <header class="header">
     <div class="header-left">
-      <h1 class="page-title">{{ $route.meta.title }}</h1>
-      <span class="page-context">工作台</span>
+      <div class="header-crumb">
+        <span class="crumb-group">{{ currentGroup }}</span>
+        <span class="crumb-sep" aria-hidden="true">/</span>
+        <h1 class="page-title">{{ $route.meta.title || '工作台' }}</h1>
+      </div>
     </div>
+
     <div class="header-right">
-      <div class="header-user" @click="showDropdown = !showDropdown" @keydown.escape="showDropdown = false">
-        <div class="user-avatar">{{ (appStore.username || 'A')[0] }}</div>
+      <div
+        class="header-user"
+        role="button"
+        tabindex="0"
+        :aria-expanded="showDropdown"
+        aria-haspopup="menu"
+        @click="showDropdown = !showDropdown"
+        @keydown.enter.prevent="showDropdown = !showDropdown"
+        @keydown.space.prevent="showDropdown = !showDropdown"
+        @keydown.escape="showDropdown = false"
+      >
+        <div class="user-avatar" aria-hidden="true">{{ avatarLetter }}</div>
         <div class="user-info">
-          <span class="user-name">{{ appStore.username }}</span>
+          <span class="user-name">{{ appStore.username || '管理员' }}</span>
           <span class="user-role">{{ roleLabel }}</span>
         </div>
-        <svg class="chevron" :class="{ open: showDropdown }" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-          <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd"/>
+        <svg
+          class="chevron"
+          :class="{ open: showDropdown }"
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M6 8l4 4 4-4" />
         </svg>
+
         <transition name="dropdown">
-          <div v-if="showDropdown" class="user-dropdown" @click.stop>
-            <button type="button" class="dropdown-item danger" @click="handleLogout">
-              <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                <path fill-rule="evenodd" d="M3 3a1 1 0 00-1 1v12a1 1 0 102 0V4a1 1 0 00-1-1zm10.293 9.293a1 1 0 001.414 1.414l3-3a1 1 0 000-1.414l-3-3a1 1 0 10-1.414 1.414L14.586 9H7a1 1 0 100 2h7.586l-1.293 1.293z" clip-rule="evenodd"/>
+          <div v-if="showDropdown" class="user-dropdown" role="menu" @click.stop>
+            <div class="dropdown-header">
+              <p class="dropdown-user">{{ appStore.username || '管理员' }}</p>
+              <p class="dropdown-role">{{ roleLabel }}</p>
+            </div>
+            <button type="button" class="dropdown-item danger" role="menuitem" @click="handleLogout">
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 4H5a1.5 1.5 0 00-1.5 1.5v9A1.5 1.5 0 005 16h3" />
+                <path d="M12.5 13.5L16 10l-3.5-3.5M16 10H8" />
               </svg>
               退出登录
             </button>
@@ -31,12 +69,30 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '../stores/app'
 
+const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
 const showDropdown = ref(false)
+
+const routeGroupMap = {
+  '/dashboard': '概览',
+  '/drugs': '药事与交易',
+  '/products': '药事与交易',
+  '/orders': '药事与交易',
+  '/points': '药事与交易',
+  '/agent-knowledge': '依尼智能',
+  '/agent-workflow-graph': '依尼智能',
+  '/users': '服务与权限',
+  '/feedback': '服务与权限',
+  '/admins': '服务与权限'
+}
+
+const currentGroup = computed(() => routeGroupMap[route.path] || '工作台')
+
+const avatarLetter = computed(() => (appStore.username || 'A').trim()[0].toUpperCase())
 
 const roleLabel = computed(() => {
   const map = {
@@ -65,35 +121,53 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
 
 <style scoped>
 .header {
-  height: 60px;
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(10px);
+  height: 64px;
+  padding: 0 28px;
+  background: var(--bg-card);
   border-bottom: 1px solid var(--border-light);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 28px;
   position: sticky;
   top: 0;
   z-index: 50;
   flex-shrink: 0;
 }
+
 .header-left {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
+  align-items: center;
   min-width: 0;
 }
-.page-title {
-  font-size: 1.15rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  letter-spacing: -0.01em;
+
+.header-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
-.page-context {
-  font-size: 0.75rem;
-  color: var(--text-tertiary);
+
+.crumb-group {
+  font-size: 0.84rem;
   font-weight: 500;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.crumb-sep {
+  color: var(--border);
+  font-size: 0.84rem;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--brand-navy);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .header-right {
@@ -102,76 +176,153 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
 }
 
 .header-user {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px 8px 4px 4px;
-  border-radius: var(--radius-sm);
+  padding: 5px 10px 5px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
   cursor: pointer;
-  transition: background var(--duration-fast);
-  position: relative;
+  user-select: none;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
 }
-.header-user:hover { background: var(--bg-muted); }
+
+.header-user:hover {
+  background: var(--bg-root);
+  border-color: var(--border-light);
+}
+
+.header-user:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
 
 .user-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: linear-gradient(145deg, var(--primary-light), var(--primary-dark));
-  color: #fff;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-ghost);
+  color: var(--primary-dark);
+  border: 1px solid rgba(20, 130, 245, 0.16);
+  display: grid;
+  place-items: center;
+  font-family: 'Outfit', sans-serif;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.user-info {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.85rem;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.user-name {
+  font-size: 0.84rem;
   font-weight: 600;
-  box-shadow: 0 4px 12px rgba(47, 127, 209, 0.28);
+  color: var(--brand-navy);
 }
-.user-info { display: flex; flex-direction: column; gap: 0; }
-.user-name { font-size: 0.85rem; font-weight: 600; color: var(--text-primary); line-height: 1.2; }
-.user-role { font-size: 0.7rem; color: var(--text-tertiary); }
-.chevron {
-  width: 16px;
-  height: 16px;
+
+.user-role {
+  margin-top: 2px;
+  font-size: 0.72rem;
   color: var(--text-tertiary);
-  transition: transform var(--duration-fast);
 }
-.chevron.open { transform: rotate(180deg); }
+
+.chevron {
+  width: 15px;
+  height: 15px;
+  color: var(--text-tertiary);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.chevron.open {
+  transform: rotate(180deg);
+}
 
 .user-dropdown {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  width: 160px;
-  background: var(--bg-card);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  border: 1px solid var(--border-light);
+  width: 184px;
   padding: 6px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-lg);
   z-index: 200;
 }
+
+.dropdown-header {
+  padding: 8px 10px 9px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.dropdown-user {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--brand-navy);
+}
+
+.dropdown-role {
+  margin: 2px 0 0;
+  font-size: 0.74rem;
+  color: var(--text-tertiary);
+}
+
 .dropdown-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
   padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  font-size: 0.85rem;
-  color: var(--text-secondary);
-  transition: background var(--duration-fast), color var(--duration-fast);
-  cursor: pointer;
   border: none;
+  border-radius: var(--radius-sm);
   background: transparent;
-  font: inherit;
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+  font-weight: 500;
   text-align: left;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-.dropdown-item:hover { background: var(--bg-muted); color: var(--text-primary); }
-.dropdown-item svg { width: 16px; height: 16px; }
-.dropdown-item.danger { color: var(--danger); }
-.dropdown-item.danger:hover { background: rgba(224, 69, 69, 0.08); }
 
-.dropdown-enter-active { transition: all 0.18s var(--ease-out); }
-.dropdown-leave-active { transition: all 0.12s var(--ease-out); }
-.dropdown-enter-from { opacity: 0; transform: translateY(-6px); }
-.dropdown-leave-to { opacity: 0; transform: translateY(-4px); }
+.dropdown-item svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.dropdown-item:hover {
+  background: var(--bg-muted);
+  color: var(--brand-navy);
+}
+
+.dropdown-item.danger {
+  color: var(--danger);
+}
+
+.dropdown-item.danger:hover {
+  background: rgba(217, 62, 62, 0.08);
+  color: #b82e2e;
+}
+
+.dropdown-enter-active {
+  transition: all 0.16s var(--ease-out);
+}
+.dropdown-leave-active {
+  transition: all 0.12s var(--ease-out);
+}
+.dropdown-enter-from {
+  opacity: 0;
+  transform: translateY(-5px);
+}
+.dropdown-leave-to {
+  opacity: 0;
+  transform: translateY(-3px);
+}
 </style>

@@ -1,33 +1,99 @@
 <template>
   <div class="page-shell">
-    <div class="metric-strip">
-      <div class="metric-item" v-for="s in summary" :key="s.label">
-        <span class="metric-value">{{ s.value }}</span>
-        <span class="metric-label">{{ s.label }}</span>
-      </div>
-    </div>
+    <!-- 顶部 4 列临床指标卡 -->
+    <section class="page-metrics" aria-label="用户概览">
+      <article v-for="s in summary" :key="s.key" class="metric-card">
+        <div class="metric-card__top">
+          <span class="metric-dot" :class="`metric-dot--${s.tone}`" aria-hidden="true"></span>
+          <span class="metric-card__label">{{ s.label }}</span>
+        </div>
+        <div class="metric-card__bottom">
+          <span class="metric-card__value">{{ s.value }}</span>
+          <span class="metric-card__sub">{{ s.sub }}</span>
+        </div>
+      </article>
+    </section>
 
     <DataTable
-      title="用户列表"
-      subtitle="对齐 users 表字段（不含密码哈希）"
+      title="用户档案列表"
+      subtitle="管理 App 注册用户基础资料、会员等级与账号启用状态"
       :columns="columns"
-      :data="filteredUsers"
-      :show-pagination="false"
+      :data="paginatedUsers"
+      :show-pagination="true"
+      :current-page="currentPage"
+      :page-size="pageSize"
+      :total="filteredUsers.length"
+      @page-change="currentPage = $event"
     >
       <template #filters>
-        <input v-model="searchQuery" type="text" placeholder="搜索账号 / 昵称 / 手机 / 邮箱 / ID…" class="filter-input" />
-        <select v-model="statusFilter" class="filter-select">
-          <option value="">全部状态</option>
-          <option value="active">正常</option>
-          <option value="disabled">禁用</option>
-        </select>
-        <select v-model="levelFilter" class="filter-select">
-          <option value="">全部会员</option>
-          <option value="normal">普通</option>
-          <option value="silver">白银</option>
-          <option value="gold">黄金</option>
-          <option value="diamond">钻石</option>
-        </select>
+        <div class="filters-bar">
+          <div class="filters-left">
+            <div class="search-box">
+              <svg class="search-box__icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="9" cy="9" r="5.5" />
+                <path d="M13.5 13.5L17 17" />
+              </svg>
+              <input
+                v-model="searchQuery"
+                type="text"
+                placeholder="搜索账号 / 昵称 / 手机 / 邮箱 / ID…"
+                class="search-box__input"
+              />
+              <button
+                v-if="searchQuery"
+                type="button"
+                class="search-box__clear"
+                aria-label="清空搜索"
+                @click="searchQuery = ''"
+              >
+                ×
+              </button>
+            </div>
+
+            <!-- 自定义会员等级下拉框 -->
+            <div ref="levelDropdownRef" class="custom-select" :class="{ open: levelOpen }">
+              <button
+                type="button"
+                class="custom-select__trigger"
+                :aria-expanded="levelOpen"
+                aria-haspopup="listbox"
+                @click="levelOpen = !levelOpen"
+                @keydown.escape="levelOpen = false"
+              >
+                <span class="custom-select__value" :class="{ placeholder: !levelFilter }">
+                  {{ currentLevelLabel }}
+                </span>
+                <svg class="custom-select__arrow" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 8l4 4 4-4" />
+                </svg>
+              </button>
+              <transition name="dropdown">
+                <ul v-if="levelOpen" class="custom-select__menu" role="listbox">
+                  <li
+                    v-for="opt in levelOptions"
+                    :key="opt.value"
+                    role="option"
+                    :aria-selected="levelFilter === opt.value"
+                    class="custom-select__option"
+                    :class="{ active: levelFilter === opt.value }"
+                    @click="selectLevel(opt.value)"
+                  >
+                    <span>{{ opt.label }}</span>
+                    <svg v-if="levelFilter === opt.value" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true">
+                      <path d="M4.5 10.5l3.5 3.5 7.5-8" />
+                    </svg>
+                  </li>
+                </ul>
+              </transition>
+            </div>
+          </div>
+
+          <SegmentedControl
+            v-model="statusFilter"
+            :options="statusOptions"
+            aria-label="按账号状态筛选"
+          />
+        </div>
       </template>
 
       <template #cell-nickName="{ row }">
@@ -35,18 +101,18 @@
           <img v-if="row.avatarUrl" :src="row.avatarUrl" class="user-avatar-img" alt="" />
           <div v-else class="user-avatar">{{ (row.nickName || row.account || '?')[0] }}</div>
           <div class="user-meta">
-            <span class="user-name">{{ row.nickName || '未设置' }}</span>
+            <span class="user-name">{{ row.nickName || '未设置昵称' }}</span>
             <span class="user-account">{{ row.id }}</span>
           </div>
         </div>
       </template>
 
       <template #cell-account="{ value }">
-        <span>{{ value || '-' }}</span>
+        <span class="mono-text">{{ value || '-' }}</span>
       </template>
 
       <template #cell-phone="{ value }">
-        <span>{{ value || '-' }}</span>
+        <span class="mono-text">{{ value || '-' }}</span>
       </template>
 
       <template #cell-email="{ value }">
@@ -54,39 +120,53 @@
       </template>
 
       <template #cell-gender="{ value }">
-        <span>{{ genderLabel(value) }}</span>
+        <span class="gender-text">{{ genderLabel(value) }}</span>
       </template>
 
       <template #cell-memberLevel="{ value }">
-        <span class="level-badge" :class="value">{{ levelLabel(value) }}</span>
+        <span class="level-badge" :class="value || 'normal'">{{ levelLabel(value) }}</span>
       </template>
 
       <template #cell-status="{ value }">
-        <span class="status-badge" :class="value === 'active' ? 'active' : 'inactive'">
-          {{ value === 'active' ? '正常' : '禁用' }}
+        <span class="pill-badge" :class="value === 'active' ? 'pill-badge--mint' : 'pill-badge--neutral'">
+          <span class="pill-dot" aria-hidden="true"></span>
+          {{ value === 'active' ? '正常' : '已禁用' }}
         </span>
       </template>
 
       <template #cell-createdAt="{ value }">
-        <span>{{ formatTime(value) }}</span>
+        <span class="mono-text">{{ formatTime(value) }}</span>
       </template>
 
       <template #cell-updatedAt="{ value }">
-        <span>{{ formatTime(value) }}</span>
+        <span class="mono-text">{{ formatTime(value) }}</span>
       </template>
 
       <template #cell-lastLoginAt="{ value }">
-        <span>{{ formatTime(value) }}</span>
+        <span class="mono-text">{{ formatTime(value) }}</span>
       </template>
 
       <template #cell-actions="{ row }">
         <div class="action-btns">
-          <button class="icon-btn" :title="row.status === 'active' ? '禁用' : '启用'" @click="toggleStatus(row)">
-            <svg v-if="row.status === 'active'" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h4a1 1 0 001-1V8a1 1 0 00-1-1H8z" clip-rule="evenodd"/></svg>
-            <svg v-else viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"/></svg>
+          <button
+            type="button"
+            class="icon-btn"
+            :title="row.status === 'active' ? '禁用账号' : '启用账号'"
+            @click="toggleStatus(row)"
+          >
+            <svg v-if="row.status === 'active'" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="10" r="7" />
+              <path d="M5.5 5.5l9 9" />
+            </svg>
+            <svg v-else viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="10" r="7" />
+              <path d="M7.2 10.2l2 2 3.8-4.2" />
+            </svg>
           </button>
-          <button class="icon-btn danger" title="删除" @click="deleteUser(row)">
-            <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9z" clip-rule="evenodd"/></svg>
+          <button type="button" class="icon-btn danger" title="删除用户" @click="deleteUser(row)">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.5 6h11M8 6V4.5A1.5 1.5 0 019.5 3h1A1.5 1.5 0 0112 4.5V6m-6 0l.7 9.5A1.5 1.5 0 008.2 17h3.6a1.5 1.5 0 001.5-1.5L14 6" />
+            </svg>
           </button>
         </div>
       </template>
@@ -95,8 +175,9 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import DataTable from '../components/DataTable.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import { get, post, del } from '@/utils/request'
 import { confirmDialog, alertDialog, toast } from '@/utils/dialog'
 
@@ -104,33 +185,61 @@ const users = ref([])
 const searchQuery = ref('')
 const statusFilter = ref('')
 const levelFilter = ref('')
+const levelOpen = ref(false)
+const levelDropdownRef = ref(null)
+const currentPage = ref(1)
+const pageSize = 10
 
-const summary = computed(() => [
-  { label: '用户总数', value: users.value.length },
-  { label: '正常用户', value: users.value.filter(u => u.status === 'active').length },
-  { label: '已禁用', value: users.value.filter(u => u.status === 'disabled').length },
-  { label: '会员用户', value: users.value.filter(u => u.memberLevel && u.memberLevel !== 'normal').length }
-])
+const statusOptions = [
+  { value: '', label: '全部' },
+  { value: 'active', label: '正常' },
+  { value: 'disabled', label: '已禁用' }
+]
+
+const levelOptions = [
+  { value: '', label: '全部会员等级' },
+  { value: 'normal', label: '普通会员' },
+  { value: 'silver', label: '白银会员' },
+  { value: 'gold', label: '黄金会员' },
+  { value: 'diamond', label: '钻石会员' }
+]
+
+const currentLevelLabel = computed(
+  () => levelOptions.find(o => o.value === levelFilter.value)?.label || '全部会员等级'
+)
+
+const summary = computed(() => {
+  const total = users.value.length
+  const active = users.value.filter(u => u.status === 'active').length
+  const disabled = users.value.filter(u => u.status === 'disabled').length
+  const vip = users.value.filter(u => u.memberLevel && u.memberLevel !== 'normal').length
+  return [
+    { key: 'total', label: '用户总数', value: total, sub: '注册账号总量', tone: 'blue' },
+    { key: 'active', label: '正常用户', value: active, sub: '可正常登录使用', tone: 'mint' },
+    { key: 'disabled', label: '已禁用', value: disabled, sub: '已限制访问', tone: 'amber' },
+    { key: 'vip', label: '高等级会员', value: vip, sub: '白银及以上等级', tone: 'navy' }
+  ]
+})
 
 /** 与 users 表 / AdminUserResponse 对齐（不含 password_hash） */
 const columns = [
-  { key: 'nickName', label: '昵称 / ID', width: '200px' },
-  { key: 'account', label: '登录账号', width: '120px' },
-  { key: 'phone', label: '手机号', width: '120px' },
-  { key: 'email', label: '邮箱', width: '160px' },
+  { key: 'nickName', label: '昵称 / ID', width: '210px' },
+  { key: 'account', label: '登录账号', width: '130px' },
+  { key: 'phone', label: '手机号', width: '130px' },
+  { key: 'email', label: '邮箱', width: '170px' },
   { key: 'gender', label: '性别', width: '70px' },
-  { key: 'memberLevel', label: '会员等级', width: '90px' },
-  { key: 'status', label: '状态', width: '80px' },
-  { key: 'createdAt', label: '创建时间', width: '160px' },
-  { key: 'updatedAt', label: '更新时间', width: '160px' },
-  { key: 'lastLoginAt', label: '最近登录', width: '160px' },
-  { key: 'actions', label: '操作', width: '100px' }
+  { key: 'memberLevel', label: '会员等级', width: '96px' },
+  { key: 'status', label: '状态', width: '96px' },
+  { key: 'createdAt', label: '创建时间', width: '165px' },
+  { key: 'updatedAt', label: '更新时间', width: '165px' },
+  { key: 'lastLoginAt', label: '最近登录', width: '165px' },
+  { key: 'actions', label: '操作', width: '96px' }
 ]
 
 const filteredUsers = computed(() =>
   users.value.filter(u => {
     if (searchQuery.value) {
-      const q = searchQuery.value.toLowerCase()
+      const q = searchQuery.value.trim().toLowerCase()
       const hit =
         (u.nickName || '').toLowerCase().includes(q) ||
         (u.account || '').toLowerCase().includes(q) ||
@@ -144,6 +253,20 @@ const filteredUsers = computed(() =>
     return true
   })
 )
+
+const paginatedUsers = computed(() => {
+  const start = (currentPage.value - 1) * pageSize
+  return filteredUsers.value.slice(start, start + pageSize)
+})
+
+watch([searchQuery, statusFilter, levelFilter], () => {
+  currentPage.value = 1
+})
+
+function selectLevel(val) {
+  levelFilter.value = val
+  levelOpen.value = false
+}
 
 function genderLabel(g) {
   return { 0: '未知', 1: '男', 2: '女' }[g] ?? '未知'
@@ -202,57 +325,395 @@ async function deleteUser(row) {
   }
 }
 
-onMounted(loadUsers)
+function onDocClick(e) {
+  if (levelDropdownRef.value && !levelDropdownRef.value.contains(e.target)) {
+    levelOpen.value = false
+  }
+}
+
+onMounted(() => {
+  loadUsers()
+  document.addEventListener('click', onDocClick)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', onDocClick)
+})
 </script>
 
 <style scoped>
-.user-cell { display: flex; align-items: center; gap: 10px; }
-.user-avatar,
-.user-avatar-img {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
+.page-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.metric-card {
+  padding: 16px 20px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+}
+
+.metric-card:hover {
+  border-color: var(--border);
+  transform: translateY(-1px);
+}
+
+.metric-card__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.metric-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   flex-shrink: 0;
 }
+.metric-dot--blue { background: var(--primary); }
+.metric-dot--mint { background: var(--accent); }
+.metric-dot--amber { background: var(--accent-amber); }
+.metric-dot--navy { background: var(--brand-navy); }
+
+.metric-card__label {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.metric-card__bottom {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.metric-card__value {
+  font-family: 'Outfit', sans-serif;
+  font-size: 1.65rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--brand-navy);
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-card__sub {
+  font-size: 0.76rem;
+  color: var(--text-tertiary);
+}
+
+.filters-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.filters-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 360px;
+  min-width: 300px;
+}
+
+.search-box__icon {
+  position: absolute;
+  left: 11px;
+  width: 16px;
+  height: 16px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.search-box__input {
+  width: 100%;
+  height: 36px;
+  padding: 0 30px 0 34px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--brand-navy);
+  font-size: 0.85rem;
+  outline: none;
+  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+.search-box__input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-glow);
+}
+
+.search-box__clear {
+  position: absolute;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 1rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+}
+
+.search-box__clear:hover {
+  background: var(--bg-muted);
+  color: var(--brand-navy);
+}
+
+.custom-select {
+  position: relative;
+  min-width: 148px;
+}
+
+.custom-select__trigger {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--brand-navy);
+  font-size: 0.85rem;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+.custom-select__trigger:hover {
+  border-color: #b7cce2;
+}
+
+.custom-select.open .custom-select__trigger,
+.custom-select__trigger:focus-visible {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-glow);
+  outline: none;
+}
+
+.custom-select__value.placeholder {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.custom-select__arrow {
+  width: 15px;
+  height: 15px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.custom-select.open .custom-select__arrow {
+  transform: rotate(180deg);
+  color: var(--primary);
+}
+
+.custom-select__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 100%;
+  width: 164px;
+  padding: 5px;
+  margin: 0;
+  list-style: none;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  box-shadow: var(--shadow-lg);
+  z-index: 60;
+}
+
+.custom-select__option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.custom-select__option:hover {
+  background: var(--bg-muted);
+  color: var(--brand-navy);
+}
+
+.custom-select__option.active {
+  background: var(--primary-ghost);
+  color: var(--primary-dark);
+  font-weight: 600;
+}
+
+.dropdown-enter-active { transition: all 0.16s var(--ease-out); }
+.dropdown-leave-active { transition: all 0.12s var(--ease-out); }
+.dropdown-enter-from { opacity: 0; transform: translateY(-4px); }
+.dropdown-leave-to { opacity: 0; transform: translateY(-2px); }
+
+.user-cell {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.user-avatar,
+.user-avatar-img {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-light);
+}
+
 .user-avatar {
   color: var(--primary-dark);
   background: var(--primary-ghost);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
+  font-family: 'Outfit', sans-serif;
   font-weight: 600;
   font-size: 0.88rem;
 }
-.user-avatar-img { object-fit: cover; background: var(--bg-muted); }
-.user-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.user-name { font-weight: 600; color: var(--text-primary); }
+
+.user-avatar-img {
+  object-fit: cover;
+  background: var(--bg-muted);
+}
+
+.user-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.user-name {
+  font-weight: 600;
+  color: var(--brand-navy);
+}
+
 .user-account {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.72rem;
   color: var(--text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 140px;
+  max-width: 150px;
 }
+
+.mono-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
 .ellipsis {
   display: inline-block;
-  max-width: 150px;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: bottom;
 }
 
+.gender-text {
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+}
+
 .level-badge {
   display: inline-block;
-  padding: 3px 10px;
+  padding: 2px 9px;
   border-radius: 6px;
   font-size: 0.78rem;
   font-weight: 500;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+}
+
+.level-badge.silver {
+  background: #edf2f7;
+  color: #4a5568;
+}
+
+.level-badge.gold {
+  background: var(--accent-amber-soft);
+  color: #a36214;
+}
+
+.level-badge.diamond {
   background: var(--primary-ghost);
   color: var(--primary-dark);
 }
-.level-badge.gold { background: var(--accent-amber-soft); color: #B36F14; }
-.level-badge.diamond { background: rgba(27, 95, 168, 0.12); color: #1B5FA8; }
-.level-badge.silver { background: var(--bg-muted); color: #6B7280; }
+
+.pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  font-size: 0.78rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pill-badge--mint {
+  background: var(--accent-soft);
+  color: #0f8a70;
+}
+
+.pill-badge--neutral {
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 1100px) {
+  .page-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .page-metrics {
+    grid-template-columns: 1fr;
+  }
+  .search-box {
+    width: 100%;
+    min-width: 0;
+  }
+}
 </style>

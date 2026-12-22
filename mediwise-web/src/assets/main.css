@@ -1,53 +1,58 @@
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=DM+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap');
 
 :root {
-  /* Ice blue primary */
-  --primary: #2F7FD1;
-  --primary-light: #5BA3E0;
-  --primary-dark: #1B5FA8;
-  --primary-ghost: rgba(47, 127, 209, 0.08);
-  --primary-glow: rgba(47, 127, 209, 0.18);
+  /* ─── 智药助理 MediWise · Clinical Clarity 主题色板（源自 Logo，零紫色） ─── */
+  --brand-navy: #0B2447;
+  --brand-navy-soft: #133461;
 
-  /* Accents — medical mint + amber (no violet) */
-  --accent: #1FA89A;
-  --accent-soft: rgba(31, 168, 154, 0.12);
-  --accent-amber: #D9922F;
-  --accent-amber-soft: rgba(217, 146, 47, 0.12);
+  /* Brand Blue — 取自 MediWise 字标与图标海蓝 */
+  --primary: #1482F5;
+  --primary-light: #54A9FF;
+  --primary-dark: #0E66C8;
+  --primary-ghost: rgba(20, 130, 245, 0.08);
+  --primary-glow: rgba(20, 130, 245, 0.16);
 
-  /* Medical white canvas */
-  --bg-root: #F7FBFE;
+  /* Capsule Mint — 取自胶囊薄荷绿 + 警示琥珀 */
+  --accent: #17B897;
+  --accent-bright: #3CE4B8;
+  --accent-soft: rgba(23, 184, 151, 0.12);
+  --accent-amber: #D98A2B;
+  --accent-amber-soft: rgba(217, 138, 43, 0.12);
+
+  /* Clinical White Canvas — 清澈医疗白画布 */
+  --bg-root: #F5F8FC;
   --bg-card: #FFFFFF;
-  --bg-muted: #EEF5FB;
-  --bg-sidebar: #0C1B2A;
-  --bg-sidebar-hover: #152A3E;
-  --bg-sidebar-active: rgba(47, 127, 209, 0.22);
+  --bg-muted: #EDF3F9;
+  --bg-sidebar: #0B2447;
+  --bg-sidebar-hover: #13315C;
+  --bg-sidebar-active: rgba(20, 130, 245, 0.24);
 
-  --text-primary: #0F2438;
-  --text-secondary: #4A6074;
-  --text-tertiary: #8396A8;
-  --text-inverse: #F0F6FB;
-  --text-sidebar: #8FA3B8;
+  --text-primary: #0B2447;
+  --text-secondary: #475E75;
+  --text-tertiary: #7D92A8;
+  --text-inverse: #F2F7FC;
+  --text-sidebar: #93AAC4;
   --text-sidebar-active: #FFFFFF;
 
-  --border: #D5E3F0;
-  --border-light: #E8F0F7;
+  --border: #D6E2EE;
+  --border-light: #E8EFF6;
 
-  --success: #1FA89A;
-  --warning: #D9922F;
-  --danger: #E04545;
-  --info: #2F7FD1;
+  --success: #17B897;
+  --warning: #D98A2B;
+  --danger: #D93E3E;
+  --info: #1482F5;
 
-  /* Cold-blue tinted elevation */
-  --shadow-sm: 0 1px 2px rgba(15, 36, 56, 0.04), 0 1px 3px rgba(47, 127, 209, 0.04);
-  --shadow-md: 0 4px 14px rgba(15, 36, 56, 0.06), 0 2px 6px rgba(47, 127, 209, 0.06);
-  --shadow-lg: 0 12px 32px rgba(15, 36, 56, 0.08), 0 4px 12px rgba(47, 127, 209, 0.08);
-  --shadow-xl: 0 24px 48px rgba(15, 36, 56, 0.12), 0 8px 20px rgba(47, 127, 209, 0.1);
-  --shadow-float: 0 10px 28px rgba(27, 95, 168, 0.16), 0 2px 8px rgba(15, 36, 56, 0.06);
+  /* 克制冷色调阴影 */
+  --shadow-sm: 0 1px 2px rgba(11, 36, 71, 0.04), 0 1px 3px rgba(20, 130, 245, 0.03);
+  --shadow-md: 0 4px 14px rgba(11, 36, 71, 0.06), 0 2px 6px rgba(20, 130, 245, 0.05);
+  --shadow-lg: 0 12px 32px rgba(11, 36, 71, 0.08), 0 4px 12px rgba(20, 130, 245, 0.06);
+  --shadow-xl: 0 24px 48px rgba(11, 36, 71, 0.11), 0 8px 20px rgba(20, 130, 245, 0.08);
+  --shadow-float: 0 10px 28px rgba(14, 102, 200, 0.16), 0 2px 8px rgba(11, 36, 71, 0.06);
 
   --radius-sm: 8px;
   --radius-md: 10px;
   --radius-lg: 12px;
-  --radius-xl: 14px;
+  --radius-xl: 16px;
   --radius-full: 9999px;
 
   --ease-out: cubic-bezier(0.25, 0.46, 0.45, 0.94);
@@ -69,7 +74,7 @@ html {
 }
 
 body {
-  font-family: 'DM Sans', sans-serif;
+  font-family: 'DM Sans', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   background: var(--bg-root);
   color: var(--text-primary);
   line-height: 1.55;
@@ -77,7 +82,7 @@ body {
 }
 
 h1, h2, h3, h4, h5, h6 {
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Outfit', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-weight: 600;
   line-height: 1.3;
   color: var(--text-primary);

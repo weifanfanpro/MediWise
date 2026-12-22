@@ -102,7 +102,7 @@ function getCellClass(col, value) {
 
 <style scoped>
 .data-table-wrapper {
-  overflow: hidden;
+  overflow: visible;
 }
 
 .table-toolbar {
@@ -137,7 +137,11 @@ function getCellClass(col, value) {
   align-items: center;
 }
 
-.table-scroll { overflow-x: auto; }
+.table-scroll {
+  overflow-x: auto;
+  /* 保持空列表与少量数据时的容器高度稳定，避免筛选切换时页面上下跳动 */
+  min-height: 440px;
+}
 
 .data-table {
   width: 100%;
@@ -177,11 +181,16 @@ function getCellClass(col, value) {
 .status-tag.info { background: var(--primary-ghost); color: var(--primary-dark); }
 .status-tag.default { background: var(--bg-muted); color: var(--text-secondary); }
 
-.empty-cell { padding: 48px 20px !important; }
+.empty-cell {
+  height: 396px;
+  padding: 0 20px !important;
+  border-bottom: none !important;
+}
 .empty-state {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 10px;
   color: var(--text-tertiary);
 }

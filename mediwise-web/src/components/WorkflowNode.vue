@@ -1,27 +1,38 @@
 <template>
-  <div class="workflow-node" :class="[`tone-${data.type}`, { selected, dimmed: data.dimmed }]">
-    <Handle type="target" :position="Position.Left" class="node-handle" />
-    <div class="node-heading">
-      <span class="node-icon" v-html="icon" />
-      <div class="node-name">
-        <span class="node-kind">{{ typeLabel }}</span>
-        <strong>{{ data.title }}</strong>
+  <div
+    class="wf-node"
+    :class="[
+      `role-${roleGroup}`,
+      {
+        selected,
+        related: data.related,
+        dimmed: data.dimmed
+      }
+    ]"
+  >
+    <Handle type="target" :position="Position.Left" class="wf-handle" />
+
+    <div class="wf-node__bar" aria-hidden="true"></div>
+
+    <div class="wf-node__head">
+      <span class="wf-node__icon" aria-hidden="true" v-html="icon"></span>
+      <div class="wf-node__titles">
+        <div class="wf-node__meta">
+          <span class="wf-node__kind">{{ typeLabel }}</span>
+          <code class="wf-node__id">{{ data.id }}</code>
+        </div>
+        <strong class="wf-node__title" :title="data.title">{{ data.title }}</strong>
       </div>
     </div>
-    <div class="node-summary">
-      <div v-if="primaryValue" class="summary-row">
-        <span>{{ primaryLabel }}</span>
-        <strong :title="primaryValue">{{ primaryValue }}</strong>
-      </div>
-      <div v-if="data.config?.collection" class="summary-row">
-        <span>知识库</span><strong>{{ data.config.collection }}</strong>
-      </div>
-      <div v-if="data.prompt" class="prompt-preview">{{ data.prompt }}</div>
-      <div v-if="data.config?.tools" class="meta-row">
-        <span>{{ tools.length }} 个工具</span><i>·</i><span>MCP {{ data.config?.mcp?.includes('未接入') ? '未接入' : '已接入' }}</span>
+
+    <div v-if="rows.length" class="wf-node__body">
+      <div v-for="row in rows" :key="row.label" class="wf-kv">
+        <span class="wf-kv__k">{{ row.label }}</span>
+        <span class="wf-kv__v" :title="row.value">{{ row.value }}</span>
       </div>
     </div>
-    <Handle type="source" :position="Position.Right" class="node-handle" />
+
+    <Handle type="source" :position="Position.Right" class="wf-handle" />
   </div>
 </template>
 
@@ -29,73 +40,239 @@
 import { computed } from 'vue'
 import { Handle, Position } from '@xyflow/vue'
 
-const props = defineProps({ data: { type: Object, required: true }, selected: Boolean })
-const labels = { start: '触发器', end: '输出', router: '意图路由', agent: '智能体', retrieval: '知识检索', confirm: '用户交互', card: '业务卡片', llm: '大模型', tool: '工具调用', action: '业务执行' }
+const props = defineProps({
+  data: { type: Object, required: true },
+  selected: Boolean
+})
+
+const labels = {
+  start: '触发器',
+  end: '输出',
+  router: '意图路由',
+  agent: '智能体',
+  retrieval: '知识检索',
+  confirm: '用户交互',
+  card: '业务卡片',
+  llm: '大模型',
+  tool: '工具调用',
+  action: '业务执行'
+}
+
 const icons = {
   start: '<path d="M8 5v14l11-7z"/>',
-  router: '<path d="M4 6h10m0 0-3-3m3 3-3 3M20 18H10m0 0 3-3m-3 3 3 3M6 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm12 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/>',
-  agent: '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4M8 12h.01M16 12h.01M8 16h8"/>',
-  retrieval: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/>',
-  confirm: '<path d="M21 11.5a8.4 8.4 0 0 1-9 8.5 9.5 9.5 0 0 1-4-.9L3 21l1.8-4.5A8.3 8.3 0 0 1 3 11.5a8.4 8.4 0 0 1 9-8.5 8.4 8.4 0 0 1 9 8.5z"/><path d="M8 11h8M8 15h5"/>',
-  card: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 13h6M7 16h9"/>',
-  llm: '<path d="m12 3 2.3 5.7L20 11l-5.7 2.3L12 19l-2.3-5.7L4 11l5.7-2.3L12 3z"/>',
-  tool: '<path d="m14.7 6.3 3-3a4 4 0 0 1-5 5L5 16v3h3l7.7-7.7a4 4 0 0 1 5-5l-3 3"/>',
-  action: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/>',
+  router: '<path d="M4 6h10m0 0-3-3m3 3-3 3M20 18H10m0 0 3-3m-3 3 3 3"/>',
+  agent: '<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 15.5h6"/>',
+  retrieval: '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v6.5c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V5.5M4.5 12v6.5c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V12"/>',
+  confirm: '<path d="M20 11.5a8 8 0 01-8.5 8 9 9 0 01-3.8-.85L4 20l1.4-3.7A7.8 7.8 0 014 11.5a8 8 0 0116 0z"/><path d="M8.5 11h7M8.5 14.5h4.5"/>',
+  card: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M7.5 13.5h5M7.5 16.5h8"/>',
+  llm: '<path d="M12 3.5l2.1 5.4 5.4 2.1-5.4 2.1L12 18.5l-2.1-5.4-5.4-2.1 5.4-2.1L12 3.5z"/>',
+  tool: '<path d="M14.7 6.3a4 4 0 00-5.4 5.4L4.5 16.5V19.5h3l4.8-4.8a4 4 0 005.4-5.4l-2.2 2.2-2-2 1.2-3.2z"/>',
+  action: '<path d="M13 3L5 13.5h6.5L10.5 21 19 10.5h-6.5L13 3z"/>',
   end: '<path d="M5 12h14m-5-5 5 5-5 5"/>'
 }
-const typeLabel = computed(() => labels[props.data.type] || props.data.type)
-const icon = computed(() => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[props.data.type] || icons.agent}</svg>`)
-const tools = computed(() => String(props.data.config?.tools || '').split('/').map(v => v.trim()).filter(Boolean))
-const primaryLabel = computed(() => props.data.type === 'router' ? '模型' : props.data.type === 'retrieval' ? '检索' : '配置')
-const primaryValue = computed(() => {
+
+// 将 10 种节点归类为 5 组临床语义色，便于在画布中快速识别链路角色
+const roleGroup = computed(() => {
+  const t = props.data.type
+  if (t === 'start' || t === 'end') return 'io'
+  if (t === 'retrieval') return 'retrieval'
+  if (t === 'confirm' || t === 'card') return 'interact'
+  if (t === 'tool' || t === 'action') return 'exec'
+  return 'ai'
+})
+
+const typeLabel = computed(() => labels[props.data.type] || props.data.type || '节点')
+const icon = computed(
+  () => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${icons[props.data.type] || icons.agent}</svg>`
+)
+
+// 提取最多 2 条标准化核心属性，保持画布节点高度齐整、信息可读
+const rows = computed(() => {
   const c = props.data.config || {}
-  if (c.model) return c.model
-  if (c.topK != null) return `Top ${c.topK} · 阈值 ${c.similarityThreshold ?? '默认'}`
-  if (c.candidateCount != null) return `${c.candidateCount} 个候选 · ${c.broadMatchScore} 分`
-  if (c.question) return c.question
-  if (c.endpoint) return c.endpoint
-  return props.data.subtitle
+  const list = []
+  if (c.model) list.push({ label: '模型', value: c.model })
+  if (c.agentModel) list.push({ label: '模型', value: c.agentModel })
+  if (c.topK != null) {
+    const th = c.similarityThreshold != null ? ` · ≥${c.similarityThreshold}` : ''
+    list.push({ label: '召回', value: `Top ${c.topK}${th}` })
+  }
+  if (c.collection) list.push({ label: '集合', value: c.collection })
+  if (c.candidateCount != null) {
+    list.push({ label: '候选', value: `${c.candidateCount} 项 · ≥${c.broadMatchScore ?? '-'}` })
+  }
+  if (c.tools) {
+    const count = String(c.tools).split('/').map(v => v.trim()).filter(Boolean).length
+    list.push({ label: '工具', value: `${count} 个已绑定` })
+  }
+  if (c.endpoint) list.push({ label: '接口', value: c.endpoint })
+  if (c.api) list.push({ label: '接口', value: c.api })
+  if (!list.length && props.data.subtitle) {
+    list.push({ label: '摘要', value: props.data.subtitle })
+  }
+  return list.slice(0, 2)
 })
 </script>
 
 <style scoped>
-.workflow-node { width: 248px; background: #fff; border: 1px solid #dce5ee; border-radius: 12px; box-shadow: 0 3px 12px rgba(15,36,56,.06); color: #0f2438; transition: border-color .15s, box-shadow .15s, transform .15s; overflow: hidden; }
-.workflow-node:hover { border-color: #8eb7db; box-shadow: 0 7px 22px rgba(15,36,56,.11); transform: translateY(-2px); }
-.workflow-node.selected { border-color: #2f7fd1; box-shadow: 0 0 0 2px rgba(47,127,209,.16), 0 8px 24px rgba(15,36,56,.1); }
-.workflow-node.dimmed { opacity: .22; }
-.node-heading { display: flex; align-items: center; gap: 10px; padding: 13px 14px 10px; }
-.node-icon { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: 0 0 auto; color: #2f7fd1; background: #eef5fb; }
-.node-icon :deep(svg) { width: 18px; height: 18px; }
-.tone-retrieval .node-icon { color: #168d80; background: #eaf8f5; }
-.tone-confirm .node-icon { color: #b67720; background: #fff6e8; }
-.tone-tool .node-icon { color: #b45b35; background: #fff1eb; }
-.tone-router .node-icon, .tone-llm .node-icon { color: #376fc0; background: #eef3ff; }
-.node-name { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.node-kind { font-size: 10px; line-height: 1; color: #8396a8; }
-.node-name strong { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.draft-dot { width: 7px; height: 7px; border-radius: 50%; background: #d9922f; margin-left: auto; }
-.node-summary { padding: 0 14px 11px; }
-.summary-row { display: flex; gap: 8px; font-size: 11px; line-height: 1.5; }
-.summary-row span { color: #8396a8; flex: 0 0 auto; }
-.summary-row strong { font-weight: 500; color: #4a6074; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prompt-preview { margin-top: 8px; padding: 7px 8px; border-radius: 6px; background: #f6f8fa; color: #667b8e; font-size: 10px; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.tool-preview { display: flex; flex-wrap: wrap; gap: 4px; }
-.tool-preview span { padding: 2px 5px; border: 1px solid #e1e9ef; border-radius: 4px; color: #526a7d; font: 9px Consolas,monospace; }
-.mcp-row { display: flex; align-items: center; gap: 5px; margin-top: 7px; font-size: 10px; color: #8396a8; }
-.mcp-badge { color: #376fc0; background: #eef3ff; border-radius: 4px; padding: 1px 4px; font-size: 9px; font-weight: 700; }
-.node-footer { display: flex; align-items: center; gap: 5px; border-top: 1px solid #edf2f6; padding: 7px 14px; color: #8396a8; font-size: 10px; }
-.status-dot { width: 5px; height: 5px; background: #1fa89a; border-radius: 50%; }
-.edit-hint { margin-left: auto; opacity: 0; transition: opacity .15s; }
-.workflow-node:hover .edit-hint, .selected .edit-hint { opacity: 1; }
-.node-handle { width: 8px; height: 8px; border: 2px solid #fff; background: #9db3c4; }
-.workflow-node { width: 232px; border-radius: 10px; border-color: #dce3e8; box-shadow: 0 1px 3px rgba(23,39,51,.05), 0 5px 14px rgba(23,39,51,.04); }
-.workflow-node:hover { border-color: #a9bac6; box-shadow: 0 2px 4px rgba(23,39,51,.05), 0 8px 20px rgba(23,39,51,.08); }
-.workflow-node.selected { border-color: #377ba8; box-shadow: 0 0 0 2px rgba(55,123,168,.13), 0 8px 20px rgba(23,39,51,.08); }
-.node-heading { padding: 12px 13px 9px; gap: 9px; }.node-icon { width: 28px; height: 28px; border-radius: 7px; color: #4d6c82; background: #edf2f5; }.node-icon :deep(svg) { width: 16px; height: 16px; }
-.tone-retrieval .node-icon, .tone-confirm .node-icon, .tone-tool .node-icon, .tone-router .node-icon, .tone-llm .node-icon { color: #4d6c82; background: #edf2f5; }
-.node-kind { font-size: 11px; color: #748693; }.node-name strong { font-size: 13px; color: #172733; letter-spacing: -.01em; }
-.node-summary { padding: 0 13px 12px; }.summary-row { font-size: 12px; }.summary-row span { color: #748693; }.summary-row strong { color: #405563; }
-.prompt-preview { margin-top: 8px; padding: 7px 8px; border-radius: 5px; background: #f6f8f9; color: #657885; font-size: 12px; line-height: 1.55; }
-.stats-row, .meta-row { display: flex; align-items: center; gap: 5px; margin-top: 8px; color: #748693; font-size: 12px; }.meta-row i { font-style: normal; }
-.tool-preview, .mcp-row { display: none; }
+.wf-node {
+  position: relative;
+  width: 244px;
+  border: 1px solid #d6e2ee;
+  border-radius: 11px;
+  background: #ffffff;
+  color: var(--brand-navy);
+  box-shadow: 0 1px 3px rgba(11, 36, 71, 0.05), 0 4px 12px rgba(11, 36, 71, 0.04);
+  overflow: hidden;
+  transition:
+    border-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out),
+    transform 160ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+}
+
+.wf-node:hover {
+  border-color: #9dc2e6;
+  box-shadow: 0 6px 20px rgba(11, 36, 71, 0.09);
+  transform: translateY(-1px);
+}
+
+.wf-node.related {
+  border-color: #7ab6f7;
+}
+
+.wf-node.selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-glow), 0 8px 22px rgba(20, 130, 245, 0.14);
+}
+
+.wf-node.dimmed {
+  opacity: 0.24;
+}
+
+/* 顶部 3px 角色色条 */
+.wf-node__bar {
+  height: 3px;
+  width: 100%;
+  background: var(--primary);
+}
+.role-io .wf-node__bar { background: var(--brand-navy); }
+.role-ai .wf-node__bar { background: var(--primary); }
+.role-retrieval .wf-node__bar { background: var(--accent); }
+.role-interact .wf-node__bar { background: var(--accent-amber); }
+.role-exec .wf-node__bar { background: #0284c7; }
+
+.wf-node__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px 10px;
+}
+
+.wf-node__icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--primary-dark);
+  background: var(--primary-ghost);
+}
+.role-io .wf-node__icon { color: var(--brand-navy); background: rgba(11, 36, 71, 0.07); }
+.role-retrieval .wf-node__icon { color: #0f8a70; background: var(--accent-soft); }
+.role-interact .wf-node__icon { color: #a36214; background: var(--accent-amber-soft); }
+.role-exec .wf-node__icon { color: #0369a1; background: rgba(2, 132, 199, 0.1); }
+
+.wf-node__icon :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+
+.wf-node__titles {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wf-node__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.wf-node__kind {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  letter-spacing: 0.02em;
+}
+
+.wf-node__id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  max-width: 104px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-node__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--brand-navy);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wf-node__body {
+  padding: 8px 13px 10px;
+  border-top: 1px solid var(--border-light);
+  background: #fafcfe;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wf-kv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.wf-kv__k {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.wf-kv__v {
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-handle {
+  width: 8px;
+  height: 8px;
+  border: 2px solid #ffffff;
+  background: #9db3c4;
+  transition: background 150ms;
+}
+
+.wf-node.selected .wf-handle,
+.wf-node.related .wf-handle {
+  background: var(--primary);
+}
 </style>

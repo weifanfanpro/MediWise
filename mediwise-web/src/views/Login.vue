@@ -1,91 +1,110 @@
 <template>
-  <div class="login-page">
-    <aside class="brand-pane">
-      <div class="brand-top">
-        <div class="logo-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" fill="none">
-            <rect width="32" height="32" rx="8" fill="#2F7FD1"/>
-            <path d="M10 16h12M16 10v12" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
-          </svg>
-        </div>
-        <div>
-          <p class="brand-name">智药助理</p>
-          <p class="brand-sub">管理端</p>
-        </div>
-      </div>
-
-      <div class="brand-copy">
-        <h2>药品库、订单和依尼问答，<br>在同一工作台处理。</h2>
-        <p>登录后进入数据看板，再处理药品库和反馈。</p>
-      </div>
-
-      <!-- 左侧是进入后的真实工作台结构，不含业务数字，避免登录页编造数据 -->
-      <div class="console" aria-hidden="true">
-        <div class="console-rail">
-          <p class="rail-brand">智药助理</p>
-          <ul>
-            <li class="on">数据看板</li>
-            <li>商品管理</li>
-            <li>订单管理</li>
-            <li>积分管理</li>
-            <li>用户管理</li>
-            <li>药品库管理</li>
-            <li>依尼知识库</li>
-            <li>用户反馈</li>
-          </ul>
-        </div>
-        <div class="console-main">
-          <p class="console-kicker">数据看板</p>
-          <p class="console-title">管理模块</p>
-          <ul class="console-rows">
-            <li><span>数据看板</span><span>用户、订单、商品和反馈</span></li>
-            <li><span>商品管理</span><span>维护在售商品</span></li>
-            <li><span>订单管理</span><span>处理订单状态</span></li>
-            <li><span>积分管理</span><span>查看积分变动</span></li>
-            <li><span>用户管理</span><span>查看用户资料</span></li>
-            <li><span>药品库管理</span><span>维护药品资料</span></li>
-            <li><span>依尼知识库</span><span>维护问答知识</span></li>
-            <li><span>用户反馈</span><span>处理用户反馈</span></li>
-          </ul>
-        </div>
-      </div>
-    </aside>
-
-    <section class="form-pane">
-      <div class="form-block">
-        <header class="form-head">
-          <h1>登录管理端</h1>
-          <p>使用管理员账号进入工作台</p>
+  <main class="login-shell">
+    <!-- 左栏：临床白 + 极淡冰蓝结构面，确立品牌气质与真实业务域 -->
+    <section class="brand-stage" aria-label="智药助理系统概览">
+      <div class="brand-stage__inner">
+        <header class="brand-header">
+          <BrandLogo size="md" />
+          <span class="env-badge">管理工作台</span>
         </header>
 
-        <form class="login-form" novalidate @submit.prevent="handleLogin">
-          <div class="form-group" :class="{ bad: fieldErrors.username, shake: shakeField === 'username' }">
-            <label for="login-user">用户名</label>
+        <div class="brand-statement">
+          <p class="statement-kicker">PHARMACY OPERATIONS CONSOLE</p>
+          <h1>药品库、订单履约与依尼问答，<br />在同一工作台协同处理。</h1>
+          <p class="statement-desc">
+            面向药事运营与审核团队的内部管理系统，统一维护标准药品资料、在售商品、用户订单及知识库工作流。
+          </p>
+        </div>
+
+        <!-- 真实业务域结构卡片：不含编造的假统计数字，清晰传达登录后可处理的四类核心事务 -->
+        <div class="domain-grid" aria-hidden="true">
+          <article class="domain-card">
+            <div class="domain-card__head">
+              <span class="domain-dot domain-dot--blue"></span>
+              <span class="domain-code">01 · 药事资料</span>
+            </div>
+            <h2>药品库与商品维护</h2>
+            <p>标准药品说明书、通用名检索、在售商品上下架与规格管理。</p>
+          </article>
+
+          <article class="domain-card">
+            <div class="domain-card__head">
+              <span class="domain-dot domain-dot--mint"></span>
+              <span class="domain-code">02 · 履约与账务</span>
+            </div>
+            <h2>订单流转与积分台账</h2>
+            <p>订单状态核验、发货处理、用户积分变动记录与异常排查。</p>
+          </article>
+
+          <article class="domain-card">
+            <div class="domain-card__head">
+              <span class="domain-dot domain-dot--blue"></span>
+              <span class="domain-code">03 · 智能问答</span>
+            </div>
+            <h2>依尼知识库与工作流</h2>
+            <p>问答语料维护、意图路由节点配置与线上调用指标监控。</p>
+          </article>
+
+          <article class="domain-card">
+            <div class="domain-card__head">
+              <span class="domain-dot domain-dot--mint"></span>
+              <span class="domain-code">04 · 服务闭环</span>
+            </div>
+            <h2>用户档案与反馈工单</h2>
+            <p>查看用户基础资料、跟进用药反馈并完成处理闭环。</p>
+          </article>
+        </div>
+
+        <footer class="brand-footer">
+          <span>智药助理 MediWise</span>
+          <span class="brand-footer__sep" aria-hidden="true">·</span>
+          <span>内部管理端，仅限授权管理员访问</span>
+        </footer>
+      </div>
+    </section>
+
+    <!-- 右栏：纯白专注登录区 -->
+    <section class="auth-stage" aria-label="管理员登录">
+      <div class="auth-panel">
+        <div class="auth-mobile-brand">
+          <BrandLogo size="sm" />
+        </div>
+
+        <header class="auth-head">
+          <h2>登录工作台</h2>
+          <p>请输入管理员账号与密码</p>
+        </header>
+
+        <form class="auth-form" novalidate @submit.prevent="handleLogin">
+          <div class="field" :class="{ bad: fieldErrors.username, shake: shakeField === 'username' }">
+            <label for="login-user">管理员账号</label>
             <input
               id="login-user"
               ref="userInput"
               v-model="form.username"
               type="text"
-              class="form-input"
-              placeholder="管理员用户名"
+              class="field-input"
+              placeholder="请输入用户名"
               autocomplete="username"
               :aria-invalid="fieldErrors.username ? 'true' : 'false'"
               :aria-describedby="fieldErrors.username ? 'login-user-error' : undefined"
               @input="clearField('username')"
             />
-            <p v-if="fieldErrors.username" id="login-user-error" class="field-error">{{ fieldErrors.username }}</p>
+            <p v-if="fieldErrors.username" id="login-user-error" class="field-error">
+              {{ fieldErrors.username }}
+            </p>
           </div>
 
-          <div class="form-group" :class="{ bad: fieldErrors.password, shake: shakeField === 'password' }">
-            <label for="login-pass">密码</label>
-            <div class="password-field">
+          <div class="field" :class="{ bad: fieldErrors.password, shake: shakeField === 'password' }">
+            <label for="login-pass">登录密码</label>
+            <div class="password-wrap">
               <input
                 id="login-pass"
                 ref="passInput"
                 v-model="form.password"
                 :type="showPassword ? 'text' : 'password'"
-                class="form-input"
-                placeholder="管理员密码"
+                class="field-input"
+                placeholder="请输入密码"
                 autocomplete="current-password"
                 :aria-invalid="fieldErrors.password ? 'true' : 'false'"
                 :aria-describedby="passwordDescribedBy"
@@ -110,26 +129,35 @@
                 </svg>
               </button>
             </div>
-            <p v-if="fieldErrors.password" id="login-pass-error" class="field-error">{{ fieldErrors.password }}</p>
-            <p v-else-if="capsOn && passFocused" id="login-caps" class="field-hint-line">大写锁定已打开</p>
+            <p v-if="fieldErrors.password" id="login-pass-error" class="field-error">
+              {{ fieldErrors.password }}
+            </p>
+            <p v-else-if="capsOn && passFocused" id="login-caps" class="field-hint">
+              大写锁定（Caps Lock）已开启
+            </p>
           </div>
 
-          <p v-if="error" class="error-msg" role="alert">{{ error }}</p>
+          <p v-if="error" class="auth-alert" role="alert">{{ error }}</p>
 
-          <button type="submit" class="login-btn" :disabled="loading">
-            <span v-if="loading" class="login-spin" aria-hidden="true"></span>
-            <span>{{ loading ? '正在进入工作台' : '进入工作台' }}</span>
+          <button type="submit" class="submit-btn" :disabled="loading">
+            <span v-if="loading" class="submit-spin" aria-hidden="true"></span>
+            <span>{{ loading ? '正在验证身份…' : '进入工作台' }}</span>
           </button>
         </form>
+
+        <p class="auth-footnote">
+          忘记密码或需要开通权限，请联系系统管理员处理。
+        </p>
       </div>
     </section>
-  </div>
+  </main>
 </template>
 
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
+import BrandLogo from '@/components/BrandLogo.vue'
 
 const router = useRouter()
 const appStore = useAppStore()
@@ -167,11 +195,12 @@ function readCaps(event) {
 
 function togglePassword() {
   showPassword.value = !showPassword.value
-  // 密码可见：切换时眼睛眨一下，斜线随状态收回或画出
   eyeBlink.value = false
   requestAnimationFrame(() => {
     eyeBlink.value = true
-    window.setTimeout(() => { eyeBlink.value = false }, 280)
+    window.setTimeout(() => {
+      eyeBlink.value = false
+    }, 280)
   })
 }
 
@@ -186,10 +215,10 @@ function shake(name) {
 }
 
 async function handleLogin() {
-  // 登录只在提交时校验空值；输入过程中不打断
+  // 提交时统一校验空值，输入过程中不打断用户
   const username = form.username.trim()
-  fieldErrors.username = username ? '' : '请填写用户名'
-  fieldErrors.password = form.password ? '' : '请填写密码'
+  fieldErrors.username = username ? '' : '请填写管理员账号'
+  fieldErrors.password = form.password ? '' : '请填写登录密码'
 
   if (fieldErrors.username || fieldErrors.password) {
     const first = fieldErrors.username ? 'username' : 'password'
@@ -205,8 +234,7 @@ async function handleLogin() {
     await appStore.login(username, form.password)
     router.push('/dashboard')
   } catch (e) {
-    // 后端未启动时 axios 只给 Network Error，登录页改成可读说明
-    error.value = e.message === 'Network Error' ? '暂时连不上服务，请稍后重试' : (e.message || '登录失败，请重试')
+    error.value = e.message === 'Network Error' ? '暂时无法连接后端服务，请稍后重试' : (e.message || '账号或密码有误，请重试')
     shake('password')
   } finally {
     loading.value = false
@@ -215,252 +243,296 @@ async function handleLogin() {
 </script>
 
 <style scoped>
-.login-page {
+.login-shell {
   min-height: 100vh;
   height: 100vh;
   display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(400px, 0.88fr);
-  background: var(--bg-root);
+  grid-template-columns: minmax(0, 1.12fr) minmax(420px, 0.88fr);
+  background: var(--bg-card);
   overflow: auto;
 }
 
-.brand-pane {
+/* ─── 左栏：临床冰蓝画布 ─── */
+.brand-stage {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  padding: 40px 56px 32px;
+  background-color: var(--bg-root);
+  background-image:
+    radial-gradient(circle at 12% 10%, rgba(20, 130, 245, 0.08) 0%, transparent 44%),
+    radial-gradient(circle at 88% 92%, rgba(23, 184, 151, 0.07) 0%, transparent 42%);
+  border-right: 1px solid var(--border-light);
+}
+
+.brand-stage__inner {
+  width: min(100%, 620px);
   height: 100%;
-  min-height: 0;
-  padding: 36px 40px 32px;
-  overflow: hidden;
-  background: var(--bg-sidebar);
-  color: var(--text-inverse);
-}
-
-.brand-top {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.logo-mark svg {
-  width: 36px;
-  height: 36px;
-  display: block;
-}
-
-.brand-name {
-  margin: 0;
-  font-family: 'Outfit', sans-serif;
-  font-size: 1.15rem;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-.brand-sub {
-  margin: 2px 0 0;
-  font-size: 0.8rem;
-  color: var(--text-sidebar);
-}
-
-.brand-copy h2 {
-  margin: 0 0 10px;
-  color: #fff;
-  font-size: clamp(1.7rem, 2.2vw, 2.2rem);
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  line-height: 1.25;
-}
-
-.brand-copy p {
-  margin: 0;
-  max-width: 32em;
-  color: #b7c7d6;
-  font-size: 0.95rem;
-  line-height: 1.6;
-}
-
-.console {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 156px minmax(0, 1fr);
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 16px;
-  background: #09141f;
-}
-
-.console-rail {
-  padding: 16px 12px;
-  background: #0c1b2a;
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.rail-brand {
-  margin: 0 0 14px;
-  padding: 0 8px;
-  font-family: 'Outfit', sans-serif;
-  font-size: 0.82rem;
-  font-weight: 600;
-}
-
-.console-rail ul,
-.console-rows {
-  list-style: none;
-}
-
-.console-rail li {
-  padding: 6px 8px;
-  border-radius: 8px;
-  color: var(--text-sidebar);
-  font-size: 0.76rem;
-}
-
-.console-rail li.on {
-  background: var(--bg-sidebar-active);
-  color: #fff;
-}
-
-.console-main {
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  padding: 20px 18px 16px;
-  background: #f7fbfe;
-  color: var(--text-primary);
+  justify-content: space-between;
+  gap: 28px;
+  animation: stage-enter 0.42s var(--ease-out) both;
 }
 
-.console-kicker {
-  margin: 0 0 4px;
-  color: var(--text-tertiary);
-  font-size: 0.75rem;
-}
-
-.console-title {
-  margin: 0 0 12px;
-  font-family: 'Outfit', sans-serif;
-  font-size: 1.05rem;
-  font-weight: 600;
-}
-
-.console-rows {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.console-rows li {
-  flex: 1;
+.brand-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  min-height: 0;
-  padding: 0 14px;
+}
+
+.env-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.brand-statement {
+  margin-top: 4px;
+}
+
+.statement-kicker {
+  margin: 0 0 12px;
+  font-family: 'Outfit', sans-serif;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--primary);
+}
+
+.brand-statement h1 {
+  margin: 0 0 14px;
+  color: var(--brand-navy);
+  font-size: clamp(1.65rem, 2.25vw, 2.15rem);
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: -0.02em;
+}
+
+.statement-desc {
+  margin: 0;
+  max-width: 38em;
+  color: var(--text-secondary);
+  font-size: 0.94rem;
+  line-height: 1.65;
+}
+
+/* 真实业务域 2x2 网格 */
+.domain-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.domain-card {
+  padding: 18px 20px;
   border: 1px solid var(--border-light);
-  border-radius: 10px;
-  background: #fff;
-  font-size: 0.9rem;
+  border-radius: var(--radius-lg);
+  background: #ffffff;
+  box-shadow: var(--shadow-sm);
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
 }
 
-.console-rows span:last-child {
+.domain-card:hover {
+  border-color: var(--border);
+  transform: translateY(-2px);
+}
+
+.domain-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.domain-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.domain-dot--blue {
+  background: var(--primary);
+}
+
+.domain-dot--mint {
+  background: var(--accent);
+}
+
+.domain-code {
+  font-family: 'Outfit', 'PingFang SC', sans-serif;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
   color: var(--text-tertiary);
-  font-size: 0.76rem;
-  text-align: right;
 }
 
-.form-pane {
+.domain-card h2 {
+  margin: 0 0 6px;
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: var(--brand-navy);
+}
+
+.domain-card p {
+  margin: 0;
+  font-size: 0.83rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.brand-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-light);
+  color: var(--text-tertiary);
+  font-size: 0.8rem;
+}
+
+.brand-footer__sep {
+  opacity: 0.55;
+}
+
+/* ─── 右栏：纯白专注登录区 ─── */
+.auth-stage {
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 48px 56px;
-  background: var(--bg-root);
+  background: #ffffff;
 }
 
-.form-block {
-  width: min(100%, 400px);
+.auth-panel {
+  width: min(100%, 380px);
+  animation: stage-enter 0.42s var(--ease-out) 0.06s both;
 }
 
-.form-head {
+.auth-mobile-brand {
+  display: none;
   margin-bottom: 28px;
 }
 
-.form-head h1 {
-  margin: 0 0 8px;
-  font-size: 2rem;
-  font-weight: 600;
-  letter-spacing: -0.03em;
+.auth-head {
+  margin-bottom: 30px;
 }
 
-.form-head p {
+.auth-head h2 {
+  margin: 0 0 8px;
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--brand-navy);
+}
+
+.auth-head p {
   margin: 0;
   color: var(--text-secondary);
-  font-size: 0.95rem;
+  font-size: 0.94rem;
 }
 
-.login-form {
+.auth-form {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
 }
 
-.form-group label {
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.field label {
   font-size: 0.86rem;
   font-weight: 500;
-  color: var(--text-primary);
+  color: var(--brand-navy);
 }
 
-.login-form .form-input {
+.field-input {
   width: 100%;
-  height: 48px;
+  height: 46px;
   padding: 0 14px;
-  border-radius: 10px;
-  font-size: 16px;
-  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  color: var(--brand-navy);
+  font-size: 0.98rem;
+  outline: none;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
 }
 
-.login-form .form-input:focus {
+.field-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.field-input:hover {
+  border-color: #b7cce2;
+}
+
+.field-input:focus {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px var(--primary-glow);
 }
 
-.form-group.bad .form-input {
-  border-color: #c03535;
+.field.bad .field-input {
+  border-color: var(--danger);
 }
 
-.form-group.shake .form-input,
-.form-group.shake .password-field {
+.field.bad .field-input:focus {
+  box-shadow: 0 0 0 3px rgba(217, 62, 62, 0.14);
+}
+
+.field.shake .field-input,
+.field.shake .password-wrap {
   animation: field-shake 0.42s var(--ease-press);
 }
 
-.password-field {
+.password-wrap {
   position: relative;
 }
 
-.password-field .form-input {
-  padding-right: 52px;
+.password-wrap .field-input {
+  padding-right: 48px;
 }
 
-.password-field .form-input::-ms-reveal,
-.password-field .form-input::-ms-clear {
+.password-wrap .field-input::-ms-reveal,
+.password-wrap .field-input::-ms-clear {
   display: none;
 }
 
 .toggle-visibility {
   position: absolute;
-  right: 4px;
+  right: 3px;
   top: 50%;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   transform: translateY(-50%);
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   display: grid;
   place-items: center;
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out);
 }
 
 .toggle-visibility:hover {
@@ -474,8 +546,8 @@ async function handleLogin() {
 }
 
 .toggle-visibility svg {
-  width: 20px;
-  height: 20px;
+  width: 19px;
+  height: 19px;
   stroke: currentColor;
   stroke-width: 1.8;
   stroke-linecap: round;
@@ -502,69 +574,100 @@ async function handleLogin() {
 }
 
 .field-error,
-.field-hint-line {
+.field-hint {
   margin: 0;
   font-size: 0.8rem;
   line-height: 1.4;
 }
 
-.field-error { color: #c03535; }
-.field-hint-line { color: #8a5a12; }
-
-.error-msg {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(224, 69, 69, 0.08);
-  color: #c03535;
-  font-size: 0.86rem;
+.field-error {
+  color: var(--danger);
 }
 
-.login-btn {
+.field-hint {
+  color: #9a5d13;
+}
+
+.auth-alert {
+  margin: 0;
+  padding: 11px 14px;
+  border: 1px solid rgba(217, 62, 62, 0.22);
+  border-radius: var(--radius-md);
+  background: rgba(217, 62, 62, 0.06);
+  color: #b82e2e;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.submit-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   width: 100%;
-  height: 48px;
+  height: 46px;
   margin-top: 4px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--primary);
-  color: #fff;
-  font-size: 1rem;
-  font-weight: 500;
+  color: #ffffff;
+  font-size: 0.98rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow: 0 4px 12px rgba(20, 130, 245, 0.22);
   transition:
-    background 150ms var(--ease-press),
-    transform 150ms var(--ease-press);
+    background var(--duration-fast) var(--ease-press),
+    box-shadow var(--duration-fast) var(--ease-press),
+    transform var(--duration-fast) var(--ease-press);
 }
 
-.login-btn:hover:not(:disabled) {
+.submit-btn:hover:not(:disabled) {
   background: var(--primary-dark);
+  box-shadow: 0 6px 16px rgba(14, 102, 200, 0.28);
   transform: translateY(-1px);
 }
 
-.login-btn:active:not(:disabled) {
-  transform: translateY(1px) scale(0.985);
+.submit-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.99);
 }
 
-.login-btn:focus-visible {
+.submit-btn:focus-visible {
   outline: 2px solid var(--primary-dark);
   outline-offset: 2px;
 }
 
-.login-btn:disabled {
+.submit-btn:disabled {
   opacity: 0.72;
   cursor: wait;
 }
 
-.login-spin {
-  width: 14px;
-  height: 14px;
+.submit-spin {
+  width: 15px;
+  height: 15px;
   border: 2px solid rgba(255, 255, 255, 0.35);
-  border-top-color: #fff;
+  border-top-color: #ffffff;
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
+}
+
+.auth-footnote {
+  margin: 24px 0 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-light);
+  color: var(--text-tertiary);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+@keyframes stage-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @keyframes field-shake {
@@ -582,49 +685,55 @@ async function handleLogin() {
   to { transform: rotate(360deg); }
 }
 
-@media (max-width: 980px) {
-  .login-page {
+@media (max-width: 1024px) {
+  .login-shell {
     height: auto;
     min-height: 100vh;
     grid-template-columns: 1fr;
   }
 
-  .brand-pane {
-    gap: 16px;
-    height: auto;
-    padding: 24px 24px 20px;
-    overflow: visible;
-  }
-
-  .brand-copy h2 {
-    font-size: 1.45rem;
-  }
-
-  .console {
+  .brand-stage {
     display: none;
   }
 
-  .form-pane {
-    align-items: flex-start;
-    padding: 28px 24px 40px;
+  .auth-stage {
+    min-height: 100vh;
+    padding: 36px 24px;
+    background: var(--bg-root);
+  }
+
+  .auth-panel {
+    padding: 32px 28px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-xl);
+    background: #ffffff;
+    box-shadow: var(--shadow-md);
+  }
+
+  .auth-mobile-brand {
+    display: block;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .form-group.shake .form-input,
-  .form-group.shake .password-field,
+  .brand-stage__inner,
+  .auth-panel,
+  .field.shake .field-input,
+  .field.shake .password-wrap,
   .toggle-visibility.blink svg,
-  .login-spin {
+  .submit-spin {
     animation: none;
   }
 
-  .login-btn,
+  .domain-card,
+  .submit-btn,
   .eye-slash {
     transition: none;
   }
 
-  .login-btn:hover:not(:disabled),
-  .login-btn:active:not(:disabled) {
+  .domain-card:hover,
+  .submit-btn:hover:not(:disabled),
+  .submit-btn:active:not(:disabled) {
     transform: none;
   }
 }

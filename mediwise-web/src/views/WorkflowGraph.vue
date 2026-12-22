@@ -1,206 +1,620 @@
 <template>
-  <div class="workflow-page">
-    <header class="workflow-header">
-      <div class="workflow-name">
-        <span class="product-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 7h5v5H5zM14 12h5v5h-5zM10 9h4v6M8 12v5h6"/></svg></span>
-        <div><h2>依尼 AI 咨询</h2><p>工作流只读预览</p></div>
-        <span class="version-tag">只读</span>
-        <span class="save-state"><i />配置来自 Nacos</span>
+  <div ref="wfPageRef" class="wf-page" :class="{ 'is-fullscreen': isFullscreen }">
+    <!-- 顶部单一紧凑工具栏：分支切换 + 搜索 + 适配视图 + 全屏 -->
+    <header class="wf-toolbar">
+      <div class="wf-toolbar__left">
+        <SegmentedControl
+          :model-value="activeScene"
+          :options="sceneOptions"
+          aria-label="业务分支"
+          @update:model-value="switchScene"
+        />
+        <span class="node-count">{{ visibleCount }} 节点 · {{ visibleEdgeCount }} 连线</span>
+      </div>
+
+      <div class="wf-toolbar__right">
+        <div class="search-box">
+          <svg class="search-box__icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="9" r="5.5" />
+            <path d="M13.5 13.5L17 17" />
+          </svg>
+          <input
+            ref="searchInputRef"
+            v-model="search"
+            type="text"
+            placeholder="搜索节点名称 / ID / 参数…"
+            aria-label="搜索节点"
+            class="search-box__input"
+          />
+          <button
+            v-if="search"
+            type="button"
+            class="search-box__clear"
+            aria-label="清空搜索"
+            @click="search = ''"
+          >
+            ×
+          </button>
+          <kbd v-else class="search-box__kbd">⌘K</kbd>
+        </div>
+
+        <button type="button" class="tool-btn" title="适配画布视角" @click="fitVisible">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true">
+            <path d="M3.5 7.5V4.5a1 1 0 011-1h3M16.5 7.5V4.5a1 1 0 00-1-1h-3M3.5 12.5v3a1 1 0 001 1h3M16.5 12.5v3a1 1 0 01-1 1h-3" />
+          </svg>
+          适配画布
+        </button>
+
+        <button
+          type="button"
+          class="tool-btn"
+          :class="{ active: isFullscreen }"
+          :title="isFullscreen ? '退出全屏' : '全屏展示'"
+          @click="toggleFullscreen"
+        >
+          <svg v-if="!isFullscreen" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true">
+            <path d="M4 8V4h4M16 8V4h-4M4 12v4h4M16 12v4h-4" />
+          </svg>
+          <svg v-else viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true">
+            <path d="M8 4v4H4M12 4v4h4M8 16v-4H4M12 16v-4h4" />
+          </svg>
+          {{ isFullscreen ? '退出全屏' : '全屏' }}
+        </button>
+
+        <span class="nacos-chip" title="运行配置来源">
+          <i aria-hidden="true"></i>Nacos
+        </span>
       </div>
     </header>
 
-    <div v-if="error" class="error-banner">{{ error }}<button @click="load">重新加载</button></div>
+    <div v-if="error" class="error-banner" role="alert">
+      <span>{{ error }}</span>
+      <button type="button" @click="load">重新加载</button>
+    </div>
 
-    <div class="workflow-body">
-      <section class="canvas-section">
-        <div class="canvas-toolbar">
-          <nav class="scene-tabs" aria-label="业务分支">
-            <button v-for="scene in scenes" :key="scene.id" :class="{ active: activeScene === scene.id }" @click="switchScene(scene.id)">
-              <span v-html="scene.icon" />{{ scene.label }}
-            </button>
-          </nav>
-          <div class="search-box">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
-            <input v-model="search" placeholder="搜索当前流程" aria-label="搜索节点" />
-            <kbd>⌘ K</kbd>
-          </div>
-        </div>
-        <div class="flow-canvas">
-          <VueFlow
-            v-model:nodes="flowNodes"
-            v-model:edges="flowEdges"
-            :min-zoom="0.25"
-            :max-zoom="1.6"
-            :default-viewport="{ zoom: 0.75 }"
-            fit-view-on-init
-            :nodes-draggable="true"
-            :nodes-connectable="false"
-            :elements-selectable="true"
-            @init="onFlowInit"
-            @nodes-initialized="onNodesInitialized"
-            @node-click="onNodeClick"
-            @pane-click="selectedId = ''"
-          >
-            <Background :gap="20" :size="1" pattern-color="#cfdae4" />
-            <Controls position="bottom-left" :show-interactive="false" />
-            <MiniMap position="bottom-right" :pannable="true" :zoomable="true" node-color="#cbd9e5" mask-color="rgba(240,245,249,.76)" />
-            <template #node-custom="nodeProps">
-              <WorkflowNode v-bind="nodeProps" :data="decoratedData(nodeProps.data)" />
-            </template>
-            <Panel position="top-left" class="canvas-title"><strong>{{ currentScene.label }}</strong><span>{{ visibleCount }} 个节点</span></Panel>
-            <Panel position="top-right" class="canvas-help">拖动空白处移动画布 · 滚轮缩放</Panel>
-          </VueFlow>
-          <div v-if="loading" class="loading-state"><span class="spinner" />正在加载工作流…</div>
-        </div>
-      </section>
+    <!-- 主体：全视口画布 + 右侧滑入式节点详情抽屉 -->
+    <div class="wf-stage">
+      <div class="flow-canvas">
+        <VueFlow
+          v-model:nodes="flowNodes"
+          v-model:edges="decoratedEdges"
+          :min-zoom="0.25"
+          :max-zoom="1.6"
+          :default-viewport="{ zoom: 0.78 }"
+          fit-view-on-init
+          :nodes-draggable="true"
+          :nodes-connectable="false"
+          :elements-selectable="true"
+          @init="onFlowInit"
+          @nodes-initialized="onNodesInitialized"
+          @node-click="onNodeClick"
+          @pane-click="selectedId = ''"
+        >
+          <Background :gap="22" :size="1" pattern-color="#d2dde8" />
+          <Controls position="bottom-left" :show-interactive="false" />
+          <MiniMap
+            position="bottom-right"
+            :pannable="true"
+            :zoomable="true"
+            :node-color="miniMapNodeColor"
+            :node-border-radius="4"
+            mask-color="rgba(11, 36, 71, 0.08)"
+          />
+          <template #node-custom="nodeProps">
+            <WorkflowNode v-bind="nodeProps" :data="decoratedData(nodeProps.data)" />
+          </template>
+        </VueFlow>
 
-      <aside v-if="selected" class="inspector">
-        <template v-if="selected">
-          <div class="inspector-header">
-            <div><span class="eyebrow">节点配置</span><h3>{{ selected.title }}</h3><code>{{ selected.id }}</code></div>
-            <button class="close-btn" aria-label="关闭配置" @click="selectedId = ''">×</button>
-          </div>
-          <div class="inspector-scroll">
-            <div class="node-description">{{ selected.description }}</div>
-            <section v-if="paramFields.length" class="config-section">
-              <div class="section-title"><h4>运行参数</h4><span>只读</span></div>
-              <div v-for="field in paramFields" :key="field.key" class="field-group">
-                <label>{{ field.label }}<small v-if="field.hint">{{ field.hint }}</small></label>
-                <pre class="readonly-value">{{ formatValue(selected.config[field.key]) }}{{ field.unit ? ` ${field.unit}` : '' }}</pre>
+        <div v-if="loading" class="loading-state">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>正在加载工作流…</span>
+        </div>
+      </div>
+
+      <!-- 右侧结构化节点详情抽屉 -->
+      <transition name="drawer">
+        <aside v-if="selected" class="inspector" aria-label="节点详情">
+          <header class="inspector__head">
+            <div class="inspector__titles">
+              <div class="inspector__badges">
+                <span class="kind-pill">{{ nodeTypeLabel(selected.type) }}</span>
+                <code class="id-pill">{{ selected.id }}</code>
+              </div>
+              <h3>{{ selected.title }}</h3>
+            </div>
+            <button type="button" class="close-btn" aria-label="关闭详情" @click="selectedId = ''">×</button>
+          </header>
+
+          <div class="inspector__body">
+            <p v-if="selected.description" class="node-desc">{{ selected.description }}</p>
+
+            <!-- 上下游链路导航 -->
+            <section v-if="upstreamLinks.length || downstreamLinks.length" class="spec-block">
+              <div class="spec-block__head">
+                <h4>链路关系</h4>
+                <span>{{ upstreamLinks.length }} 入 · {{ downstreamLinks.length }} 出</span>
+              </div>
+
+              <div v-if="upstreamLinks.length" class="link-group">
+                <span class="link-group__label">上游输入</span>
+                <div class="link-chips">
+                  <button
+                    v-for="link in upstreamLinks"
+                    :key="`in-${link.nodeId}-${link.label}`"
+                    type="button"
+                    class="link-chip"
+                    @click="focusNode(link.nodeId)"
+                  >
+                    <span class="link-chip__name">{{ link.title }}</span>
+                    <span v-if="link.label" class="link-chip__cond">{{ link.label }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="downstreamLinks.length" class="link-group">
+                <span class="link-group__label">下游去向</span>
+                <div class="link-chips">
+                  <button
+                    v-for="link in downstreamLinks"
+                    :key="`out-${link.nodeId}-${link.label}`"
+                    type="button"
+                    class="link-chip link-chip--out"
+                    @click="focusNode(link.nodeId)"
+                  >
+                    <span class="link-chip__name">{{ link.title }}</span>
+                    <span v-if="link.label" class="link-chip__cond">{{ link.label }}</span>
+                  </button>
+                </div>
               </div>
             </section>
 
-            <section v-if="selected.prompt != null" class="config-section prompt-section">
-              <div class="section-title"><h4>提示词</h4><span>{{ (selected.prompt || '').length }} 字符</span></div>
-              <pre class="prompt-view">{{ selected.prompt }}</pre>
-              <p class="field-help">提示词来自当前运行配置。本页仅供查看，修改请到 Nacos。</p>
+            <!-- 运行参数（标准 Key-Value 格式） -->
+            <section v-if="paramFields.length" class="spec-block">
+              <div class="spec-block__head">
+                <h4>运行参数</h4>
+                <span>{{ paramFields.length }} 项</span>
+              </div>
+              <dl class="kv-table">
+                <div v-for="field in paramFields" :key="field.key" class="kv-row">
+                  <dt>
+                    <span>{{ field.label }}</span>
+                    <small v-if="field.hint">{{ field.hint }}</small>
+                  </dt>
+                  <dd>{{ formatValue(selected.config[field.key]) }}{{ field.unit ? ` ${field.unit}` : '' }}</dd>
+                </div>
+              </dl>
             </section>
 
-            <section v-if="selected.config?.tools" class="config-section">
-              <div class="section-title"><h4>已绑定工具</h4><span>{{ toolList.length }} 个</span></div>
+            <!-- 提示词代码块（带一键复制） -->
+            <section v-if="selected.prompt != null" class="spec-block">
+              <div class="spec-block__head">
+                <h4>Prompt</h4>
+                <div class="spec-block__actions">
+                  <span>{{ (selected.prompt || '').length }} 字符</span>
+                  <button type="button" class="copy-btn" @click="copyPrompt(selected.prompt)">
+                    {{ copied ? '已复制' : '复制' }}
+                  </button>
+                </div>
+              </div>
+              <pre class="prompt-code">{{ selected.prompt }}</pre>
+            </section>
+
+            <!-- 工具绑定 -->
+            <section v-if="selected.config?.tools" class="spec-block">
+              <div class="spec-block__head">
+                <h4>绑定工具</h4>
+                <span>{{ toolList.length }} 个</span>
+              </div>
               <div class="tool-list">
-                <div v-for="tool in toolList" :key="tool"><span class="tool-symbol">ƒ</span><code>{{ tool }}</code><i>已连接</i></div>
+                <div v-for="tool in toolList" :key="tool" class="tool-item">
+                  <span class="tool-item__fn">fn</span>
+                  <code>{{ tool }}</code>
+                  <span class="tool-item__state">已绑定</span>
+                </div>
               </div>
-              <div class="mcp-setting"><span>MCP 服务</span><strong>{{ selected.config.mcp || '未接入' }}</strong></div>
+              <div class="mcp-row">
+                <span>MCP 服务</span>
+                <strong>{{ selected.config.mcp || '未接入' }}</strong>
+              </div>
             </section>
 
-            <section v-if="readonlyEntries.length" class="config-section">
-              <div class="section-title"><h4>执行信息</h4><span>系统定义</span></div>
-              <dl class="readonly-list">
-                <div v-for="item in readonlyEntries" :key="item.key"><dt>{{ fieldLabel(item.key) }}</dt><dd :title="formatValue(item.value)">{{ formatValue(item.value) }}</dd></div>
+            <!-- 执行元数据 -->
+            <section v-if="readonlyEntries.length" class="spec-block">
+              <div class="spec-block__head">
+                <h4>执行属性</h4>
+                <span>{{ readonlyEntries.length }} 项</span>
+              </div>
+              <dl class="kv-table">
+                <div v-for="item in readonlyEntries" :key="item.key" class="kv-row">
+                  <dt>{{ fieldLabel(item.key) }}</dt>
+                  <dd :title="formatValue(item.value)">{{ formatValue(item.value) }}</dd>
+                </div>
               </dl>
             </section>
           </div>
-          <footer class="inspector-footer"><span><i />只读预览，配置以 Nacos 为准</span></footer>
-        </template>
-        <div v-else class="inspector-empty">
-          <div class="empty-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 5h16v14H4zM9 5v14M12 9h5M12 13h5"/></svg></div>
-          <h3>选择一个节点</h3><p>查看提示词、模型参数、工具与知识库配置</p>
-        </div>
-      </aside>
+        </aside>
+      </transition>
     </div>
   </div>
 </template>
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { VueFlow, Panel } from '@xyflow/vue'
-import { Background } from '@xyflow/vue'
-import { Controls } from '@xyflow/vue'
-import { MiniMap } from '@xyflow/vue'
+import { VueFlow, Background, Controls, MiniMap, MarkerType } from '@xyflow/vue'
 import WorkflowNode from '../components/WorkflowNode.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import { get } from '../utils/request'
 import '@xyflow/vue/dist/style.css'
 
+const wfPageRef = ref(null)
+const isFullscreen = ref(false)
 const sourceNodes = ref([])
+const rawEdges = ref([])
 const flowNodes = ref([])
-const flowEdges = ref([])
-const selectedId = ref('router')
+const selectedId = ref('')
 const search = ref('')
+const searchInputRef = ref(null)
 const loading = ref(true)
 const error = ref('')
-const activeScene = ref('drug')
+const activeScene = ref('all')
+const copied = ref(false)
+
 let flowInstance = null
 let nodesInitialized = false
+
 const sceneNodeIds = {
   drug: ['start', 'router', 'drug_handler', 'drug_index', 'drug_qdrant', 'drug_confirm', 'drug_card', 'drug_answer', 'end'],
   health: ['start', 'router', 'health_handler', 'health_topic', 'health_clarify', 'health_answer', 'health_followup', 'end'],
   reminder: ['start', 'router', 'reminder_handler', 'reminder_agent', 'reminder_times', 'reminder_confirm', 'reminder_exec', 'reminder_delete', 'end'],
   chitchat: ['start', 'router', 'chitchat', 'end']
 }
-const sceneIcons = {
-  all: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor"><rect x="3" y="3" width="5" height="5" rx="1"/><rect x="12" y="3" width="5" height="5" rx="1"/><rect x="3" y="12" width="5" height="5" rx="1"/><rect x="12" y="12" width="5" height="5" rx="1"/></svg>',
-  drug: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor"><path d="m6 3 8 8a4 4 0 0 1-6 6l-5-5a4 4 0 0 1 6-6l8-2"/><path d="m6 14 7-7"/></svg>',
-  health: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor"><path d="M10 17S3 13 3 8a4 4 0 0 1 7-2 4 4 0 0 1 7 2c0 5-7 9-7 9z"/></svg>',
-  reminder: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor"><circle cx="10" cy="11" r="6"/><path d="M10 7v4l3 2M7 3h6"/></svg>',
-  chitchat: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor"><path d="M16 10a6 6 0 0 1-6 6H5l-3 2 1-4a7 7 0 0 1-1-4 6 6 0 0 1 6-6h2a6 6 0 0 1 6 6z"/></svg>'
+
+const sceneOptions = [
+  { value: 'all', label: '完整流程' },
+  { value: 'drug', label: '药品咨询' },
+  { value: 'health', label: '健康知识' },
+  { value: 'reminder', label: '用药提醒' },
+  { value: 'chitchat', label: '通用对话' }
+]
+
+const typeLabels = {
+  start: '触发器',
+  end: '输出',
+  router: '意图路由',
+  agent: '智能体',
+  retrieval: '知识检索',
+  confirm: '用户交互',
+  card: '业务卡片',
+  llm: '大模型',
+  tool: '工具调用',
+  action: '业务执行'
 }
-const scenes = [
-  { id: 'all', label: '完整流程' }, { id: 'drug', label: '药品咨询' },
-  { id: 'health', label: '健康知识' }, { id: 'reminder', label: '用药提醒' },
-  { id: 'chitchat', label: '通用对话' }
-].map(scene => ({ ...scene, icon: sceneIcons[scene.id] }))
 
 const schemas = {
-  router: [{ key: 'minConfidence', label: '最低置信度', type: 'number', min: 0, max: 1, step: .05, hint: '低于此值将触发二次识别' }, { key: 'fallbackPrompt', label: '低置信度引导语', type: 'textarea' }],
-  drug_handler: [{ key: 'candidateCount', label: '候选药品数量', type: 'number', min: 1, max: 10, step: 1, unit: '个' }, { key: 'broadMatchScore', label: '语义召回最低分', type: 'number', min: 0, max: 1, step: .05 }, { key: 'noMatchOption', label: '无匹配选项文案' }],
-  drug_qdrant: [{ key: 'topK', label: '召回数量 TopK', type: 'number', min: 1, max: 50, step: 1 }, { key: 'similarityThreshold', label: '相似度阈值', type: 'number', min: 0, max: 1, step: .05 }],
-  drug_confirm: [{ key: 'confirmPrompt', label: '候选确认提示语', type: 'textarea' }, { key: 'quickQuestion', label: '补充说明', type: 'textarea' }],
-  drug_answer: [{ key: 'drugNotFoundReply', label: '药品未收录兜底回复', type: 'textarea' }],
-  health_handler: [{ key: 'topics', label: '健康主题选项', type: 'textarea', hint: '标签|值，逗号分隔' }, { key: 'durationOptions', label: '持续时间选项', type: 'textarea' }, { key: 'followupOptions', label: '追问选项', type: 'textarea' }, { key: 'invite', label: '首次进入邀请语', type: 'textarea' }],
-  health_topic: [{ key: 'question', label: '主题选择问题', type: 'textarea' }],
-  health_clarify: [{ key: 'question', label: '持续时间问题', type: 'textarea', hint: '支持 {topic} 变量' }, { key: 'options', label: '快捷选项', type: 'textarea' }],
-  health_answer: [{ key: 'topK', label: '知识召回数量', type: 'number', min: 1, max: 50, step: 1 }],
-  health_followup: [{ key: 'question', label: '回答后追问', type: 'textarea' }, { key: 'options', label: '快捷选项', type: 'textarea' }],
-  reminder_handler: [{ key: 'confirmOption', label: '创建确认按钮' }, { key: 'deleteConfirmOption', label: '删除确认按钮' }]
+  router: [
+    { key: 'minConfidence', label: '最低置信度', hint: '低于此值触发二次识别' },
+    { key: 'fallbackPrompt', label: '低置信度引导语' }
+  ],
+  drug_handler: [
+    { key: 'candidateCount', label: '候选药品数', unit: '个' },
+    { key: 'broadMatchScore', label: '语义召回最低分' },
+    { key: 'noMatchOption', label: '无匹配选项文案' }
+  ],
+  drug_qdrant: [
+    { key: 'topK', label: '召回数量 TopK' },
+    { key: 'similarityThreshold', label: '相似度阈值' }
+  ],
+  drug_confirm: [
+    { key: 'confirmPrompt', label: '候选确认提示语' },
+    { key: 'quickQuestion', label: '补充说明' }
+  ],
+  drug_answer: [{ key: 'drugNotFoundReply', label: '未收录兜底回复' }],
+  health_handler: [
+    { key: 'topics', label: '健康主题选项', hint: '标签|值，逗号分隔' },
+    { key: 'durationOptions', label: '持续时间选项' },
+    { key: 'followupOptions', label: '追问选项' },
+    { key: 'invite', label: '首次进入邀请语' }
+  ],
+  health_topic: [{ key: 'question', label: '主题选择问题' }],
+  health_clarify: [
+    { key: 'question', label: '持续时间问题', hint: '支持 {topic} 变量' },
+    { key: 'options', label: '快捷选项' }
+  ],
+  health_answer: [{ key: 'topK', label: '知识召回数量' }],
+  health_followup: [
+    { key: 'question', label: '回答后追问' },
+    { key: 'options', label: '快捷选项' }
+  ],
+  reminder_handler: [
+    { key: 'confirmOption', label: '创建确认按钮' },
+    { key: 'deleteConfirmOption', label: '删除确认按钮' }
+  ]
 }
-const labelMap = { endpoint: '接口地址', persist: '持久化', model: '模型', timeoutMs: '超时时间', table: '数据表', statusFilter: '状态过滤', normalize: '归一化规则', collection: '知识库集合', embeddingModel: '向量模型', event: '事件类型', actions: '卡片动作', stream: '输出协议', agentModel: 'Agent 模型', options: '选项', api: '业务接口', autoAddMedicine: '自动加入药箱', messages: '消息表', interactions: '交互表', traces: '追踪表', vectorStore: '知识库' }
 
-const selected = computed(() => sourceNodes.value.find(n => n.id === selectedId.value))
-const paramFields = computed(() => (schemas[selected.value?.id] || []).filter(f => selected.value?.config?.[f.key] != null))
-const readonlyEntries = computed(() => Object.entries(selected.value?.config || {}).filter(([key]) => !paramFields.value.some(f => f.key === key) && !['tools', 'mcp'].includes(key)).map(([key, value]) => ({ key, value })))
-const toolList = computed(() => String(selected.value?.config?.tools || '').split('/').map(v => v.trim()).filter(Boolean))
-const currentScene = computed(() => scenes.find(scene => scene.id === activeScene.value) || scenes[0])
-const visibleCount = computed(() => activeScene.value === 'all' ? sourceNodes.value.length : sceneNodeIds[activeScene.value].length)
+const labelMap = {
+  endpoint: '接口地址',
+  persist: '持久化',
+  model: '模型',
+  timeoutMs: '超时时间',
+  table: '数据表',
+  statusFilter: '状态过滤',
+  normalize: '归一化规则',
+  collection: '知识库集合',
+  embeddingModel: '向量模型',
+  event: '事件类型',
+  actions: '卡片动作',
+  stream: '输出协议',
+  agentModel: 'Agent 模型',
+  options: '选项',
+  api: '业务接口',
+  autoAddMedicine: '自动加入药箱',
+  messages: '消息表',
+  interactions: '交互表',
+  traces: '追踪表',
+  vectorStore: '知识库'
+}
+
+const nodeMap = computed(() => {
+  const m = new Map()
+  for (const n of sourceNodes.value) m.set(n.id, n)
+  return m
+})
+
+const selected = computed(() => nodeMap.value.get(selectedId.value) || null)
+
+const visibleNodeSet = computed(() => {
+  const allowed = sceneNodeIds[activeScene.value]
+  return new Set(allowed || sourceNodes.value.map(n => n.id))
+})
+
+const visibleCount = computed(() => visibleNodeSet.value.size)
+
+// 反向 BFS 追踪选中节点的全部上游祖先节点与前置边，以及直接下游节点与出边
+const traceState = computed(() => {
+  const upstreamNodes = new Set()
+  const upstreamEdgeIdx = new Set()
+  const downstreamNodes = new Set()
+  const downstreamEdgeIdx = new Set()
+  const sid = selectedId.value
+  const visible = visibleNodeSet.value
+  if (!sid || !visible.has(sid)) {
+    return { upstreamNodes, upstreamEdgeIdx, downstreamNodes, downstreamEdgeIdx }
+  }
+
+  // 直接下游
+  rawEdges.value.forEach((e, idx) => {
+    if (!visible.has(e.source) || !visible.has(e.target)) return
+    if (e.source === sid) {
+      downstreamNodes.add(e.target)
+      downstreamEdgeIdx.add(idx)
+    }
+  })
+
+  // 反向 BFS 追踪全部上游前置链路
+  const queue = [sid]
+  const visited = new Set([sid])
+  while (queue.length) {
+    const cur = queue.shift()
+    rawEdges.value.forEach((e, idx) => {
+      if (!visible.has(e.source) || !visible.has(e.target)) return
+      if (e.target === cur) {
+        upstreamEdgeIdx.add(idx)
+        upstreamNodes.add(e.source)
+        if (!visited.has(e.source)) {
+          visited.add(e.source)
+          queue.push(e.source)
+        }
+      }
+    })
+  }
+
+  return { upstreamNodes, upstreamEdgeIdx, downstreamNodes, downstreamEdgeIdx }
+})
+
+const relatedNodeIds = computed(() => {
+  const set = new Set()
+  for (const id of traceState.value.upstreamNodes) set.add(id)
+  for (const id of traceState.value.downstreamNodes) set.add(id)
+  return set
+})
+
+// 动态装饰连线：全部带方向箭头；选中节点时高亮完整上游前置链路（品牌蓝流动）与直接下游（薄荷绿）
+const decoratedEdges = computed(() => {
+  const sid = selectedId.value
+  const visible = visibleNodeSet.value
+  const { upstreamEdgeIdx, downstreamEdgeIdx } = traceState.value
+  return rawEdges.value.map((e, i) => {
+    const hidden = !visible.has(e.source) || !visible.has(e.target)
+    const isUpstream = upstreamEdgeIdx.has(i)
+    const isDownstream = downstreamEdgeIdx.has(i)
+    const isHighlighted = isUpstream || isDownstream
+    const isDimmed = !!sid && !isHighlighted
+    const stroke = isUpstream ? '#1482F5' : isDownstream ? '#17B897' : '#a9bdd0'
+
+    return {
+      id: `edge-${i}`,
+      source: e.source,
+      target: e.target,
+      label: e.label,
+      type: 'smoothstep',
+      hidden,
+      animated: isUpstream,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 16,
+        height: 16,
+        color: stroke
+      },
+      style: {
+        stroke,
+        strokeWidth: isHighlighted ? 2.2 : 1.4,
+        opacity: isDimmed ? 0.25 : 1
+      },
+      labelStyle: {
+        fill: isUpstream ? '#0E66C8' : isDownstream ? '#0f8a70' : '#5e748a',
+        fontSize: 11,
+        fontWeight: isHighlighted ? 600 : 500
+      },
+      labelBgStyle: {
+        fill: isUpstream ? '#ebf4ff' : isDownstream ? '#e9faf5' : '#f5f8fc',
+        fillOpacity: 0.96
+      },
+      labelBgPadding: [6, 3],
+      labelBgBorderRadius: 4
+    }
+  })
+})
+
+function miniMapNodeColor(node) {
+  if (node.id === selectedId.value) return '#1482F5'
+  if (traceState.value.upstreamNodes.has(node.id)) return '#7ab6f7'
+  if (traceState.value.downstreamNodes.has(node.id)) return '#17B897'
+  const t = node.data?.type
+  if (t === 'start' || t === 'end') return '#0B2447'
+  if (t === 'retrieval') return '#66d1ba'
+  if (t === 'confirm' || t === 'card') return '#e6ae5c'
+  return '#bfd2e4'
+}
+
+const visibleEdgeCount = computed(() => decoratedEdges.value.filter(e => !e.hidden).length)
+
+const upstreamLinks = computed(() => {
+  if (!selectedId.value) return []
+  const visible = visibleNodeSet.value
+  return rawEdges.value
+    .filter(e => e.target === selectedId.value && visible.has(e.source))
+    .map(e => ({
+      nodeId: e.source,
+      title: nodeMap.value.get(e.source)?.title || e.source,
+      label: e.label || ''
+    }))
+})
+
+const downstreamLinks = computed(() => {
+  if (!selectedId.value) return []
+  const visible = visibleNodeSet.value
+  return rawEdges.value
+    .filter(e => e.source === selectedId.value && visible.has(e.target))
+    .map(e => ({
+      nodeId: e.target,
+      title: nodeMap.value.get(e.target)?.title || e.target,
+      label: e.label || ''
+    }))
+})
+
+const paramFields = computed(() =>
+  (schemas[selected.value?.id] || []).filter(f => selected.value?.config?.[f.key] != null)
+)
+
+const readonlyEntries = computed(() =>
+  Object.entries(selected.value?.config || {})
+    .filter(([key]) => !paramFields.value.some(f => f.key === key) && !['tools', 'mcp'].includes(key))
+    .map(([key, value]) => ({ key, value }))
+)
+
+const toolList = computed(() =>
+  String(selected.value?.config?.tools || '')
+    .split('/')
+    .map(v => v.trim())
+    .filter(Boolean)
+)
+
+function nodeTypeLabel(type) {
+  return typeLabels[type] || type || '节点'
+}
+
+function fieldLabel(key) {
+  return labelMap[key] || key
+}
+
+function formatValue(value) {
+  if (value == null) return '-'
+  if (typeof value === 'object') return JSON.stringify(value)
+  return String(value)
+}
+
+function positionOf(n) {
+  return n.position || { x: 40 + ((n.col || 1) - 1) * 300, y: 40 + (n.row || 0) * 156 }
+}
+
+function toFlowNode(n) {
+  return { id: n.id, type: 'custom', position: positionOf(n), data: n, draggable: true }
+}
+
+function decoratedData(data) {
+  const query = search.value.trim().toLowerCase()
+  const haystack = `${data.id} ${data.title} ${data.subtitle} ${data.description} ${data.prompt || ''} ${JSON.stringify(data.config || {})}`.toLowerCase()
+  const searchDimmed = !!query && !haystack.includes(query)
+  const related = relatedNodeIds.value.has(data.id)
+  return {
+    ...data,
+    related,
+    dimmed: searchDimmed
+  }
+}
 
 async function switchScene(id) {
   activeScene.value = id
   const allowed = sceneNodeIds[id]
-  flowNodes.value = flowNodes.value.map(node => ({ ...node, hidden: allowed ? !allowed.includes(node.id) : false }))
-  flowEdges.value = flowEdges.value.map(edge => ({ ...edge, hidden: allowed ? !allowed.includes(edge.source) || !allowed.includes(edge.target) : false }))
-  if (allowed && !allowed.includes(selectedId.value)) selectedId.value = ''
+  flowNodes.value = flowNodes.value.map(node => ({
+    ...node,
+    hidden: allowed ? !allowed.includes(node.id) : false
+  }))
+  if (allowed && selectedId.value && !allowed.includes(selectedId.value)) {
+    selectedId.value = ''
+  }
   await nextTick()
   fitVisible()
 }
 
 function fitVisible() {
   const allowed = sceneNodeIds[activeScene.value]
-  flowInstance?.fitView({ nodes: allowed || sourceNodes.value.map(node => node.id), padding: .18, duration: 280, maxZoom: .92 })
+  flowInstance?.fitView({
+    nodes: allowed || sourceNodes.value.map(node => node.id),
+    padding: 0.16,
+    duration: 280,
+    maxZoom: 0.95
+  })
+}
+
+function focusNode(nodeId) {
+  selectedId.value = nodeId
+  const target = flowNodes.value.find(n => n.id === nodeId)
+  if (target && flowInstance?.setCenter) {
+    flowInstance.setCenter(target.position.x + 122, target.position.y + 52, {
+      zoom: Math.max(flowInstance.getViewport?.().zoom || 0.8, 0.82),
+      duration: 260
+    })
+  }
 }
 
 function onFlowInit(instance) {
   flowInstance = instance
   nextTick(fitVisible)
 }
+
 function onNodesInitialized() {
-  // 先让全部节点完成尺寸测量，再按场景隐藏，否则未展示过的节点会一直 visibility:hidden
+  // 先让全部节点完成尺寸测量，再按场景隐藏，避免未展示节点一直 visibility:hidden
   nodesInitialized = true
   switchScene(activeScene.value)
 }
 
-function decoratedData(data) {
-  const query = search.value.trim().toLowerCase()
-  const haystack = `${data.title} ${data.subtitle} ${data.description} ${data.prompt || ''} ${JSON.stringify(data.config || {})}`.toLowerCase()
-  return { ...data, dimmed: query && !haystack.includes(query) }
+function onNodeClick({ node }) {
+  selectedId.value = node.id
 }
-function fieldLabel(key) { return labelMap[key] || key }
-function formatValue(value) { return value == null ? '-' : typeof value === 'object' ? JSON.stringify(value) : String(value) }
-function positionOf(n) { return n.position || { x: 40 + ((n.col || 1) - 1) * 294, y: 40 + (n.row || 0) * 154 } }
-function toFlowNode(n) {
-  return { id: n.id, type: 'custom', position: positionOf(n), data: n, draggable: true }
+
+async function copyPrompt(text) {
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    copied.value = true
+    window.setTimeout(() => {
+      copied.value = false
+    }, 1600)
+  } catch {
+    // 剪贴板不可用时静默忽略
+  }
 }
-function syncFlow() { flowNodes.value = sourceNodes.value.map(toFlowNode) }
-function onNodeClick({ node }) { selectedId.value = node.id }
 
 async function load() {
   loading.value = true
@@ -208,92 +622,667 @@ async function load() {
   try {
     const data = await get('/admin/agent/workflow/graph')
     sourceNodes.value = data.nodes || []
-    flowEdges.value = (data.edges || []).map((e, i) => ({ id: `edge-${i}`, source: e.source, target: e.target, label: e.label, type: 'smoothstep', animated: false, style: { stroke: '#9fb3c4', strokeWidth: 1.4 }, labelStyle: { fill: '#73899b', fontSize: 10, fontWeight: 500 }, labelBgStyle: { fill: '#f5f8fa', fillOpacity: .92 } }))
-    selectedId.value = sourceNodes.value.some(n => n.id === 'router') ? 'router' : sourceNodes.value[0]?.id || ''
+    rawEdges.value = data.edges || []
+    selectedId.value = ''
     nodesInitialized = false
-    syncFlow()
+    flowNodes.value = sourceNodes.value.map(toFlowNode)
     await nextTick()
     if (nodesInitialized) await switchScene(activeScene.value)
   } catch (e) {
     error.value = e.message || '加载工作流失败'
-  } finally { loading.value = false }
+  } finally {
+    loading.value = false
+  }
 }
+
+async function toggleFullscreen() {
+  const el = wfPageRef.value
+  if (!el) return
+  try {
+    if (!document.fullscreenElement) {
+      await el.requestFullscreen()
+    } else {
+      await document.exitFullscreen()
+    }
+  } catch {
+    // 浏览器不支持或被拦截时静默处理
+  }
+}
+
+function onFullscreenChange() {
+  isFullscreen.value = document.fullscreenElement === wfPageRef.value
+  window.setTimeout(fitVisible, 120)
+}
+
 function keyboard(e) {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); document.querySelector('.search-box input')?.focus() }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    searchInputRef.value?.focus()
+  } else if (e.key === 'Escape' && selectedId.value && !document.fullscreenElement) {
+    selectedId.value = ''
+  }
 }
-onMounted(() => { load(); window.addEventListener('keydown', keyboard) })
-onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
+
+onMounted(() => {
+  load()
+  window.addEventListener('keydown', keyboard)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', keyboard)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
+})
 </script>
 
 <style scoped>
-.workflow-page { height: calc(100vh - 60px); margin: -20px -28px -28px; display: flex; flex-direction: column; background: #f5f8fa; overflow: hidden; }
-.workflow-header { min-height: 70px; padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; background: #fff; border-bottom: 1px solid #e2eaf0; z-index: 5; }
-.workflow-name, .header-actions { display: flex; align-items: center; gap: 10px; }
-.product-mark { width: 38px; height: 38px; display: grid; place-items: center; background: #eaf3fb; color: #2f7fd1; border-radius: 10px; }
-.product-mark svg { width: 23px; }
-.workflow-name h2 { font-size: 16px; margin: 0; }
-.workflow-name p { margin: 2px 0 0; color: #8396a8; font-size: 11px; }
-.version-tag { font-size: 10px; color: #4a6074; background: #f0f4f7; border: 1px solid #e1e8ed; padding: 2px 7px; border-radius: 5px; margin-left: 4px; }
-.save-state { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8396a8; margin-left: 6px; }
-.save-state i { width: 6px; height: 6px; border-radius: 50%; background: #1fa89a; }
-.save-state.dirty { color: #a56d1c; }.save-state.dirty i { background: #d9922f; }
-.action-btn { height: 36px; border: 1px solid #d8e2ea; border-radius: 7px; padding: 0 12px; display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; transition: transform .12s, background .12s; }
-.action-btn:hover:not(:disabled) { transform: translateY(-1px); }.action-btn:active:not(:disabled) { transform: translateY(1px); }
-.action-btn:disabled { opacity: .45; cursor: not-allowed; }.action-btn svg { width: 15px; height: 15px; stroke-width: 1.7; }
-.action-btn.secondary { background: #fff; color: #40586b; }.action-btn.secondary:hover:not(:disabled) { background: #f5f8fa; }
-.action-btn.primary { color: #fff; background: #2675bd; border-color: #2675bd; box-shadow: 0 3px 8px rgba(38,117,189,.2); }.action-btn.primary:hover:not(:disabled) { background: #1b64a7; }
-kbd { font: 9px inherit; color: #8b9aa7; border: 1px solid #dce4ea; border-radius: 3px; padding: 1px 4px; }
-.storage-warning, .error-banner { padding: 8px 20px; font-size: 12px; color: #946219; background: #fff7e8; border-bottom: 1px solid #f2dfbd; }
-.error-banner { color: #b53939; background: #fff1f0; display: flex; justify-content: space-between; }.error-banner button { border: 0; background: transparent; color: inherit; text-decoration: underline; }
-.workflow-body { display: flex; flex: 1; min-height: 0; }
-.canvas-section { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.canvas-toolbar { height: 54px; padding: 9px 16px; display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,.82); border-bottom: 1px solid #e3eaf0; }
-.search-box { display: flex; align-items: center; gap: 7px; width: 290px; height: 34px; border: 1px solid #dce5ec; border-radius: 7px; padding: 0 9px; background: #fff; }
-.search-box:focus-within { border-color: #75a9d4; box-shadow: 0 0 0 2px rgba(47,127,209,.08); }.search-box svg { width: 15px; color: #8396a8; }.search-box input { min-width: 0; flex: 1; border: 0; outline: 0; font-size: 11px; color: #0f2438; }
-.flow-legend { display: flex; gap: 16px; font-size: 10px; color: #8396a8; }.flow-legend span { display: flex; align-items: center; gap: 5px; }.flow-legend i { width: 6px; height: 6px; border-radius: 50%; }.flow-legend .live { background: #1fa89a; }.flow-legend .draft { background: #d9922f; }
-.flow-canvas { flex: 1; min-height: 0; position: relative; }.flow-canvas :deep(.vue-flow) { background: #f5f8fa; }.flow-canvas :deep(.vue-flow__edge-textbg) { rx: 3; }.flow-canvas :deep(.vue-flow__controls) { border-radius: 8px; overflow: hidden; box-shadow: 0 3px 12px rgba(15,36,56,.1); }.flow-canvas :deep(.vue-flow__minimap) { border: 1px solid #dce5ec; border-radius: 8px; }
-.canvas-count { margin: 12px; background: rgba(255,255,255,.9); border: 1px solid #e0e8ee; border-radius: 6px; padding: 5px 9px; color: #73899b; font-size: 10px; }
-.loading-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; background: rgba(245,248,250,.8); color: #667b8e; font-size: 13px; z-index: 10; }.spinner { width: 18px; height: 18px; border: 2px solid #cddce7; border-top-color: #2f7fd1; border-radius: 50%; animation: spin .8s linear infinite; }@keyframes spin { to { transform: rotate(360deg); } }
-.inspector { width: 376px; flex: 0 0 376px; background: #fff; border-left: 1px solid #dfe7ed; display: flex; flex-direction: column; min-height: 0; transition: width .2s, flex-basis .2s; }.inspector.collapsed { width: 280px; flex-basis: 280px; }
-.inspector-header { padding: 18px 18px 14px; border-bottom: 1px solid #e7edf1; display: flex; justify-content: space-between; }.eyebrow { color: #2f7fd1; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }.inspector-header h3 { margin: 4px 0; font-size: 17px; }.inspector-header code { color: #8a9caa; font-size: 10px; }.close-btn { border: 0; background: transparent; color: #8396a8; width: 30px; height: 30px; font-size: 23px; }
-.inspector-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px 24px; }.node-description { color: #667b8e; font-size: 12px; line-height: 1.7; padding: 11px 12px; border-radius: 8px; background: #f5f8fa; }
-.config-section { padding: 19px 0; border-bottom: 1px solid #e9eff3; }.config-section:last-child { border-bottom: 0; }.section-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }.section-title h4 { margin: 0; font-size: 12px; }.section-title > span { font-size: 10px; color: #91a1ad; }
-.field-group { margin-bottom: 14px; }.field-group:last-child { margin-bottom: 0; }.field-group label { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 600; color: #4a6074; margin-bottom: 6px; }.field-group small { font-size: 9px; font-weight: 400; color: #91a1ad; }.field-group input, .field-group textarea { width: 100%; border: 1px solid #d8e2e9; border-radius: 6px; padding: 8px 9px; outline: none; color: #243d50; background: #fff; font-size: 12px; line-height: 1.6; resize: vertical; }.field-group input:focus, .field-group textarea:focus, .prompt-editor:focus { border-color: #619dcc; box-shadow: 0 0 0 2px rgba(47,127,209,.08); }.number-input { position: relative; }.number-input input { padding-right: 40px; }.number-input span { position: absolute; right: 10px; top: 8px; font-size: 11px; color: #91a1ad; }
-.prompt-editor { width: 100%; resize: vertical; min-height: 220px; border: 1px solid #d8e2e9; border-radius: 7px; background: #f8fafb; padding: 11px; color: #304b60; font: 11px/1.75 Consolas,'Microsoft YaHei',monospace; outline: 0; }.field-help { margin: 7px 0 0; color: #91a1ad; font-size: 10px; line-height: 1.5; }
-.tool-list { display: flex; flex-direction: column; gap: 6px; }.tool-list > div { display: flex; align-items: center; gap: 8px; border: 1px solid #e3eaf0; border-radius: 6px; padding: 7px 8px; }.tool-symbol { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 4px; background: #eef5fb; color: #2f7fd1; font: 12px Georgia; }.tool-list code { font-size: 10px; color: #40586b; overflow: hidden; text-overflow: ellipsis; }.tool-list i { font-style: normal; color: #1fa89a; font-size: 9px; margin-left: auto; }.mcp-setting { display: flex; justify-content: space-between; margin-top: 10px; font-size: 11px; color: #8396a8; }.mcp-setting strong { color: #4a6074; font-weight: 500; }
-.readonly-list { margin: 0; }.readonly-list > div { display: grid; grid-template-columns: 86px 1fr; gap: 8px; padding: 7px 0; font-size: 11px; }.readonly-list dt { color: #8396a8; }.readonly-list dd { margin: 0; color: #40586b; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inspector-footer { padding: 12px 18px; border-top: 1px solid #e3eaf0; display: flex; align-items: center; justify-content: space-between; }.inspector-footer > span { display: flex; align-items: center; gap: 5px; font-size: 9px; color: #8396a8; }.inspector-footer i { width: 5px; height: 5px; border-radius: 50%; background: #1fa89a; }.inspector-footer i.dirty { background: #d9922f; }.inspector-footer button { border: 0; background: transparent; color: #2f7fd1; font-size: 11px; font-weight: 600; }.inspector-footer button:disabled { color: #a7b4be; cursor: default; }
-.inspector-empty { margin: auto; padding: 30px; text-align: center; }.empty-icon { width: 48px; height: 48px; display: grid; place-items: center; margin: 0 auto 14px; background: #eef5fb; border-radius: 12px; color: #6b96ba; }.empty-icon svg { width: 25px; }.inspector-empty h3 { font-size: 14px; margin: 0 0 6px; }.inspector-empty p { font-size: 11px; color: #8396a8; line-height: 1.7; margin: 0; }
-@media (max-width: 1100px) { .save-state, .flow-legend, .action-btn kbd { display: none; }.inspector { width: 330px; flex-basis: 330px; }.workflow-header { padding: 10px 14px; }.action-btn { padding: 0 9px; } }
-.workflow-page { --wf-ink: #172733; --wf-muted: #697c8b; --wf-line: #e1e7eb; --wf-accent: #246b9e; background: #f3f5f6; color: var(--wf-ink); }
-.workflow-header { min-height: 64px; padding: 10px 20px; border-bottom-color: var(--wf-line); }
-.product-mark { width: 34px; height: 34px; border-radius: 8px; background: #eaf1f5; color: var(--wf-accent); }
-.workflow-name h2 { font-size: 15px; letter-spacing: 0; }.workflow-name p { color: var(--wf-muted); }
-.version-tag { border: 0; background: #f0f3f5; color: var(--wf-muted); }
-.action-btn { height: 34px; border-radius: 6px; border-color: #d5dde2; box-shadow: none; font-size: 12px; }
-.action-btn.primary { background: var(--wf-accent); border-color: var(--wf-accent); box-shadow: none; }.action-btn.primary:hover:not(:disabled) { background: #1c597f; }
-.canvas-toolbar { height: 58px; padding: 10px 16px; gap: 16px; background: #fff; border-bottom-color: var(--wf-line); }
-.scene-tabs { display: flex; align-items: center; gap: 4px; padding: 3px; background: #f1f4f5; border-radius: 8px; }
-.scene-tabs button { height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--wf-muted); font-size: 12px; white-space: nowrap; transition: color .15s, background .15s, box-shadow .15s; }
-.scene-tabs button:hover { color: var(--wf-ink); }.scene-tabs button.active { background: #fff; color: var(--wf-ink); font-weight: 600; box-shadow: 0 1px 3px rgba(23,39,51,.09); }
-.scene-tabs button :deep(svg) { width: 15px; height: 15px; stroke-width: 1.5; }
-.search-box { width: 218px; height: 34px; border-color: var(--wf-line); background: #f8f9fa; }.search-box input { font-size: 12px; background: transparent; }.search-box kbd { display: none; }
-.flow-canvas :deep(.vue-flow) { background: #f4f6f7; }.flow-canvas :deep(.vue-flow__background) { opacity: .65; }
-.flow-canvas :deep(.vue-flow__edge-path) { stroke: #b4c0c8 !important; stroke-width: 1.25px !important; }.flow-canvas :deep(.vue-flow__edge-text) { font-size: 11px !important; }.flow-canvas :deep(.vue-flow__edge-textbg) { fill: #f4f6f7 !important; }
-.flow-canvas :deep(.vue-flow__controls) { border: 1px solid var(--wf-line); border-radius: 7px; box-shadow: 0 2px 8px rgba(23,39,51,.07); }.flow-canvas :deep(.vue-flow__controls-button) { width: 30px; height: 30px; border-bottom-color: var(--wf-line); fill: #405563; }
-.flow-canvas :deep(.vue-flow__minimap) { width: 150px; height: 96px; background: #fff; border-color: var(--wf-line); box-shadow: 0 2px 8px rgba(23,39,51,.05); }
-.canvas-title { margin: 16px; display: flex; align-items: baseline; gap: 8px; pointer-events: none; }.canvas-title strong { font-size: 14px; color: var(--wf-ink); }.canvas-title span { font-size: 12px; color: var(--wf-muted); }
-.canvas-help { margin: 16px; color: #7a8b96; font-size: 12px; pointer-events: none; }
-.inspector { width: 360px; flex-basis: 360px; border-left-color: var(--wf-line); box-shadow: -4px 0 18px rgba(23,39,51,.025); }
-.inspector-header { padding: 20px; border-bottom-color: var(--wf-line); }.eyebrow { color: var(--wf-muted); letter-spacing: 0; text-transform: none; font-size: 12px; font-weight: 500; }.inspector-header h3 { font-size: 18px; margin: 5px 0; }.inspector-header code { font-size: 12px; color: #7c8d98; }
-.inspector-scroll { padding: 20px; }.node-description { padding: 0 0 16px; background: transparent; color: var(--wf-muted); font-size: 13px; line-height: 1.7; border-bottom: 1px solid var(--wf-line); }
-.config-section { padding: 20px 0; border-bottom-color: var(--wf-line); }.section-title { margin-bottom: 16px; }.section-title h4 { font-size: 13px; }.section-title > span { font-size: 12px; color: var(--wf-muted); }
-.field-group { margin-bottom: 16px; }.field-group label { font-size: 13px; color: #405563; }.field-group small { font-size: 12px; color: var(--wf-muted); }
-.readonly-value, .prompt-view { margin: 0; white-space: pre-wrap; word-break: break-word; border: 1px solid #d7dfe4; border-radius: 6px; background: #f7f8f9; color: var(--wf-ink); font-size: 13px; line-height: 1.7; padding: 8px 9px; }
-.prompt-view { min-height: 220px; font: 12px/1.75 Consolas,'Microsoft YaHei',monospace; }
-.field-help { color: var(--wf-muted); font-size: 12px; }
-.tool-list > div { border-color: var(--wf-line); padding: 9px; }.tool-list code, .mcp-setting, .readonly-list > div { font-size: 12px; }.inspector-footer { padding: 14px 20px; }.inspector-footer > span, .inspector-footer button { font-size: 12px; }
-.inspector-empty h3 { font-size: 15px; }.inspector-empty p { font-size: 13px; }
-@media (max-width: 1100px) { .save-state, .action-btn kbd, .canvas-help { display: none; }.inspector { width: 330px; flex-basis: 330px; }.workflow-header { padding: 10px 14px; }.action-btn { padding: 0 9px; }.scene-tabs button { padding: 0 9px; }.scene-tabs button :deep(svg) { display: none; }.search-box { width: 170px; } }
-@media (max-width: 760px) { .workflow-page { margin: -20px -16px; height: calc(100vh - 60px); }.workflow-header { flex-wrap: wrap; }.workflow-name p, .version-tag, .action-btn.secondary:first-child { display: none; }.workflow-body { flex-direction: column; }.inspector { position: absolute; right: 0; top: 130px; bottom: 0; width: min(376px,90vw); z-index: 20; box-shadow: -8px 0 30px rgba(15,36,56,.12); }.canvas-toolbar { height: auto; flex-direction: column; align-items: stretch; padding: 8px; gap: 8px; }.scene-tabs { overflow-x: auto; }.scene-tabs button { min-height: 36px; }.search-box { width: 100%; }.canvas-help { display: none; } }
+/* 抵消 .app-content 的内边距，让工作流画布铺满主工作区 */
+.wf-page {
+  height: calc(100vh - 64px);
+  margin: -24px -28px -32px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-root);
+  overflow: hidden;
+}
+
+.wf-page.is-fullscreen {
+  height: 100vh;
+  margin: 0;
+}
+
+/* ─── 单一紧凑工具栏 ─── */
+.wf-toolbar {
+  height: 56px;
+  padding: 0 20px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--border-light);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
+  z-index: 10;
+}
+
+.wf-toolbar__left,
+.wf-toolbar__right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.node-count {
+  font-size: 0.78rem;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 248px;
+}
+
+.search-box__icon {
+  position: absolute;
+  left: 10px;
+  width: 15px;
+  height: 15px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.search-box__input {
+  width: 100%;
+  height: 34px;
+  padding: 0 38px 0 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-root);
+  color: var(--brand-navy);
+  font-size: 0.82rem;
+  outline: none;
+  transition: background var(--duration-fast), border-color var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+.search-box__input:focus {
+  background: #ffffff;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-glow);
+}
+
+.search-box__clear {
+  position: absolute;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 0.95rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+}
+
+.search-box__clear:hover {
+  background: var(--bg-muted);
+  color: var(--brand-navy);
+}
+
+.search-box__kbd {
+  position: absolute;
+  right: 8px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #ffffff;
+  color: var(--text-tertiary);
+  font-family: 'Outfit', sans-serif;
+  font-size: 0.68rem;
+  pointer-events: none;
+}
+
+.tool-btn {
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: background var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast);
+}
+
+.tool-btn:hover,
+.tool-btn.active {
+  background: var(--primary-ghost);
+  border-color: var(--primary);
+  color: var(--primary-dark);
+}
+
+.nacos-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-full);
+  background: var(--bg-root);
+  color: var(--text-secondary);
+  font-family: 'Outfit', sans-serif;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.nacos-chip i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.error-banner {
+  padding: 9px 20px;
+  background: rgba(217, 62, 62, 0.08);
+  border-bottom: 1px solid rgba(217, 62, 62, 0.2);
+  color: #b82e2e;
+  font-size: 0.84rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.error-banner button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+/* ─── 画布主舞台 ─── */
+.wf-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.flow-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.flow-canvas :deep(.vue-flow) {
+  background: var(--bg-root);
+}
+
+.flow-canvas :deep(.vue-flow__controls) {
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.flow-canvas :deep(.vue-flow__controls-button) {
+  width: 30px;
+  height: 30px;
+  border-bottom-color: var(--border-light);
+  fill: var(--text-secondary);
+}
+
+.flow-canvas :deep(.vue-flow__controls-button:hover) {
+  background: var(--bg-root);
+  fill: var(--brand-navy);
+}
+
+.flow-canvas :deep(.vue-flow__minimap) {
+  width: 196px;
+  height: 124px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.loading-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(245, 248, 252, 0.82);
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  z-index: 10;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ─── 右侧结构化详情抽屉 ─── */
+.inspector {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: 388px;
+  max-width: calc(100vw - 24px);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-xl);
+  background: #ffffff;
+  box-shadow: var(--shadow-xl);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 20;
+}
+
+.drawer-enter-active {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms var(--ease-out);
+}
+.drawer-leave-active {
+  transition: transform 180ms var(--ease-out), opacity 140ms var(--ease-out);
+}
+.drawer-enter-from,
+.drawer-leave-to {
+  transform: translateX(20px);
+  opacity: 0;
+}
+
+.inspector__head {
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--border-light);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inspector__titles {
+  min-width: 0;
+}
+
+.inspector__badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.kind-pill {
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--primary-ghost);
+  color: var(--primary-dark);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.id-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.74rem;
+  color: var(--text-tertiary);
+}
+
+.inspector__head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--brand-navy);
+}
+
+.close-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 1.25rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.close-btn:hover {
+  background: var(--bg-muted);
+  color: var(--brand-navy);
+}
+
+.inspector__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
+}
+
+.node-desc {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-root);
+  color: var(--text-secondary);
+  font-size: 0.83rem;
+  line-height: 1.6;
+}
+
+.spec-block {
+  padding: 16px 0;
+  border-top: 1px solid var(--border-light);
+}
+
+.spec-block:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.spec-block__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.spec-block__head h4 {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--brand-navy);
+}
+
+.spec-block__head > span,
+.spec-block__actions span {
+  font-size: 0.74rem;
+  color: var(--text-tertiary);
+}
+
+.spec-block__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.copy-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.copy-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary-dark);
+}
+
+/* 上下游链路芯片 */
+.link-group {
+  margin-bottom: 10px;
+}
+
+.link-group:last-child {
+  margin-bottom: 0;
+}
+
+.link-group__label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.74rem;
+  color: var(--text-tertiary);
+}
+
+.link-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #ffffff;
+  color: var(--brand-navy);
+  font-size: 0.78rem;
+  font-weight: 500;
+  transition: border-color var(--duration-fast), background var(--duration-fast);
+}
+
+.link-chip:hover {
+  border-color: var(--primary);
+  background: var(--primary-ghost);
+  color: var(--primary-dark);
+}
+
+.link-chip--out {
+  border-color: rgba(20, 130, 245, 0.24);
+}
+
+.link-chip__cond {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-muted);
+  color: var(--text-tertiary);
+  font-size: 0.7rem;
+}
+
+/* 标准 Key-Value 表格 */
+.kv-table {
+  margin: 0;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.kv-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--border-light);
+  font-size: 0.8rem;
+}
+
+.kv-row:last-child {
+  border-bottom: none;
+}
+
+.kv-row dt {
+  color: var(--text-tertiary);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kv-row dt small {
+  font-size: 0.7rem;
+  color: #93a6b8;
+}
+
+.kv-row dd {
+  margin: 0;
+  color: var(--brand-navy);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  word-break: break-word;
+  text-align: right;
+}
+
+.prompt-code {
+  margin: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: var(--bg-root);
+  color: var(--brand-navy);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Microsoft YaHei', monospace;
+  font-size: 0.76rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tool-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+}
+
+.tool-item__fn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--primary-ghost);
+  color: var(--primary-dark);
+  font-family: ui-monospace, monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+
+.tool-item code {
+  font-size: 0.78rem;
+  color: var(--brand-navy);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-item__state {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: #0f8a70;
+  font-weight: 500;
+}
+
+.mcp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-light);
+  font-size: 0.8rem;
+  color: var(--text-tertiary);
+}
+
+.mcp-row strong {
+  color: var(--brand-navy);
+  font-weight: 600;
+}
+
+@media (max-width: 1100px) {
+  .node-count,
+  .nacos-chip {
+    display: none;
+  }
+  .search-box {
+    width: 190px;
+  }
+}
+
+@media (max-width: 760px) {
+  .wf-toolbar {
+    height: auto;
+    padding: 10px 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .wf-toolbar__left,
+  .wf-toolbar__right {
+    justify-content: space-between;
+  }
+  .search-box {
+    flex: 1;
+    width: auto;
+  }
+}
 </style>

@@ -45,7 +45,9 @@ appStore.restoreSession()
 .app-content {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 28px 28px;
+  scrollbar-gutter: stable;
+  padding: 24px 28px 32px;
+  background: var(--bg-root);
   scroll-behavior: smooth;
 }
 </style>

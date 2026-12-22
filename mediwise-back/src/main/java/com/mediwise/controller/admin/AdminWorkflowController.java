@@ -1,12 +1,10 @@
 package com.mediwise.controller.admin;
 
 import com.mediwise.agent.workflow.WorkflowProperties;
-import com.mediwise.agent.workflow.WorkflowTraceService;
 import com.mediwise.common.result.R;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
@@ -14,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 管理端：工作流指标与只读流程图。节点提示词、运行参数均来自当前 Nacos 绑定值。
+ * 管理端：工作流只读流程图。节点提示词、运行参数均来自当前 Nacos 绑定值。
  *
  * @author mediwise
  * @date 2026/12/18
@@ -24,17 +22,10 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AdminWorkflowController {
 
-    private final WorkflowTraceService traceService;
     private final WorkflowProperties workflowProperties;
     private final com.mediwise.agent.config.AgentProperties agentProperties;
     private final com.mediwise.agent.config.AgentPromptProperties promptProperties;
     private final com.mediwise.config.AiProperties aiProperties;
-
-    /** 最近 N 天埋点汇总：意图分布、路由耗时、候选确认率、工具成功率。 */
-    @GetMapping("/metrics")
-    public R<Map<String, Object>> metrics(@RequestParam(defaultValue = "7") int days) {
-        return R.ok(traceService.metrics(days));
-    }
 
     /** 当前工作流只读视图：节点、连线、每步提示词、工具与向量库配置。 */
     @GetMapping("/graph")
@@ -227,37 +218,5 @@ public class AdminWorkflowController {
 
     private String promptText(String configured, String fallbackHint) {
         return configured != null && !configured.isBlank() ? configured : fallbackHint;
-    }
-
-    /** 当前生效的工作流配置（来源 Nacos mediwise-agent.yaml）。 */
-    @GetMapping("/config")
-    public R<Map<String, Object>> config() {
-        Map<String, Object> cfg = new LinkedHashMap<>();
-        cfg.put("enabled", workflowProperties.isEnabled());
-        cfg.put("routerModel", workflowProperties.getRouterModel());
-        cfg.put("routerTimeoutMs", workflowProperties.getRouterTimeoutMs());
-        cfg.put("stateStore", workflowProperties.getStateStore());
-        cfg.put("guideStateTtlMinutes", workflowProperties.getGuideStateTtlMinutes());
-        cfg.put("drugCandidateCount", workflowProperties.getDrugCandidateCount());
-        cfg.put("drugBroadMatchScore", workflowProperties.getDrugBroadMatchScore());
-        cfg.put("drugConfirmPrompt", workflowProperties.getDrugConfirmPrompt());
-        cfg.put("drugConfirmQuickQuestion", workflowProperties.getDrugConfirmQuickQuestion());
-        cfg.put("drugNoMatchOption", workflowProperties.getDrugNoMatchOption());
-        cfg.put("drugNotFoundReply", workflowProperties.getDrugNotFoundReply());
-        cfg.put("guideTopics", workflowProperties.getGuideTopics());
-        cfg.put("healthInviteText", workflowProperties.getHealthInviteText());
-        cfg.put("healthTopicQuestion", workflowProperties.getHealthTopicQuestion());
-        cfg.put("healthDurationQuestion", workflowProperties.getHealthDurationQuestion());
-        cfg.put("healthDurationOptions", workflowProperties.getHealthDurationOptions());
-        cfg.put("healthFollowupQuestion", workflowProperties.getHealthFollowupQuestion());
-        cfg.put("healthFollowupOptions", workflowProperties.getHealthFollowupOptions());
-        cfg.put("reminderConfirmOption", workflowProperties.getReminderConfirmOption());
-        cfg.put("reminderReeditOption", workflowProperties.getReminderReeditOption());
-        cfg.put("reminderCancelOption", workflowProperties.getReminderCancelOption());
-        cfg.put("reminderDeleteConfirmOption", workflowProperties.getReminderDeleteConfirmOption());
-        cfg.put("reminderDeleteCancelOption", workflowProperties.getReminderDeleteCancelOption());
-        cfg.put("routerMinConfidence", workflowProperties.getRouterMinConfidence());
-        cfg.put("routerFallbackPrompt", workflowProperties.getRouterFallbackPrompt());
-        return R.ok(cfg);
     }
 }

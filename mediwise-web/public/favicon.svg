@@ -1,10 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#5BA3E0"/>
-      <stop offset="100%" stop-color="#1B5FA8"/>
+    <linearGradient id="mw-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8FD3FE"/>
+      <stop offset="55%" stop-color="#389BFF"/>
+      <stop offset="100%" stop-color="#0D74F5"/>
     </linearGradient>
+    <linearGradient id="mw-wave" x1="6" y1="30" x2="48" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#228BFF"/>
+      <stop offset="100%" stop-color="#0066EE"/>
+    </linearGradient>
+    <linearGradient id="mw-mint" x1="30" y1="16" x2="48" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5CF2C8"/>
+      <stop offset="100%" stop-color="#2AD7B0"/>
+    </linearGradient>
+    <clipPath id="mw-clip">
+      <rect width="64" height="64" rx="16"/>
+    </clipPath>
   </defs>
-  <rect width="32" height="32" rx="8" fill="url(#g)"/>
-  <text x="16" y="22" text-anchor="middle" font-family="Arial,sans-serif" font-size="16" font-weight="bold" fill="#fff">药</text>
+  <g clip-path="url(#mw-clip)">
+    <rect width="64" height="64" rx="16" fill="url(#mw-bg)"/>
+    <path d="M-4 35C8 27 18 33 28 42C38 51 50 53 68 45V68H-4V35Z" fill="url(#mw-wave)" opacity="0.92"/>
+    <path d="M16 10.5C16.7 15.2 18.8 17.3 23.5 18C18.8 18.7 16.7 20.8 16 25.5C15.3 20.8 13.2 18.7 8.5 18C13.2 17.3 15.3 15.2 16 10.5Z" fill="#0B7AF4" opacity="0.72"/>
+    <g transform="rotate(-45 34 33)">
+      <rect x="13" y="21.5" width="42" height="23" rx="11.5" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2.5"/>
+      <path d="M34 21.5H43.5C49.85 21.5 55 26.65 55 33C55 39.35 49.85 44.5 43.5 44.5H34V21.5Z" fill="url(#mw-mint)"/>
+      <path d="M24.5 21.5H34V44.5H24.5C18.15 44.5 13 39.35 13 33C13 26.65 18.15 21.5 24.5 21.5Z" fill="#FFFFFF"/>
+      <rect x="13" y="21.5" width="42" height="23" rx="11.5" fill="none" stroke="#FFFFFF" stroke-width="2.6"/>
+    </g>
+  </g>
 </svg>
