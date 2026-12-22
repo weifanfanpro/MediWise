@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -14,42 +13,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.Medication
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -57,13 +44,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mediwise.ui.components.AppCard
-import com.mediwise.ui.components.SectionTitle
+import com.mediwise.ui.components.AppHeader
+import com.mediwise.ui.components.PageAtmosphere
 import com.mediwise.ui.components.SuggestedSlotsPicker
+import com.mediwise.ui.components.ThinDivider
 import com.mediwise.ui.theme.AppBackground
 import com.mediwise.ui.theme.AppBorder
 import com.mediwise.ui.theme.Brand
-import com.mediwise.ui.theme.BrandLight
 import com.mediwise.ui.theme.BrandTint
 import com.mediwise.ui.theme.Danger
 import com.mediwise.ui.theme.TextPrimary
@@ -106,60 +93,29 @@ fun AddMedicineScreen(
     LaunchedEffect(state.unauthorized) { if (state.unauthorized) onBack() }
     LaunchedEffect(state.savedId) { state.savedId?.let(onSaved) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppBackground)
-    ) {
-        // 顶栏
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.semantics { contentDescription = "返回" }
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = null,
-                    tint = TextPrimary
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "手动录入",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "全面建档，选填也可随时补全",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextTertiary
-                )
-            }
-        }
-
+    Box(modifier = Modifier.fillMaxSize().background(AppBackground)) {
+        PageAtmosphere()
         Column(
             modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .fillMaxSize()
+                .imePadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
         ) {
-            // 英雄提示条
-            AddHeroBanner()
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                AppHeader(
+                    title = "手动录入",
+                    subtitle = "名称必填，其余可以后补",
+                    trailing = { TextButton(onClick = onBack) { Text("返回", color = TextTertiary) } }
+                )
+            }
 
-            Spacer(Modifier.height(18.dp))
-
-            // ---------- 基本信息 ----------
-            SectionTitle(text = "基本信息")
-            Spacer(Modifier.height(8.dp))
-            FormSectionCard(icon = Icons.Default.Medication, title = "药品档案") {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+            ) {
+                SectionLabel("基本信息")
                 FormField(
                     value = state.name,
                     onValueChange = viewModel::onNameChange,
@@ -177,14 +133,12 @@ fun AddMedicineScreen(
                     minLines = 2,
                     imeAction = ImeAction.Next
                 )
-            }
 
-            Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(20.dp))
+                ThinDivider()
+                Spacer(Modifier.height(16.dp))
 
-            // ---------- 用法用量 ----------
-            SectionTitle(text = "用法用量")
-            Spacer(Modifier.height(8.dp))
-            FormSectionCard(icon = Icons.Default.Schedule, title = "怎么吃") {
+                SectionLabel("用法用量")
                 FormField(
                     value = state.dosageSummary,
                     onValueChange = viewModel::onDosageSummaryChange,
@@ -258,14 +212,12 @@ fun AddMedicineScreen(
                     ranges = state.suggestedSlotRanges,
                     onChange = viewModel::onSuggestedSlotsChange
                 )
-            }
 
-            Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(20.dp))
+                ThinDivider()
+                Spacer(Modifier.height(16.dp))
 
-            // ---------- 余量 ----------
-            SectionTitle(text = "余量管理")
-            Spacer(Modifier.height(8.dp))
-            FormSectionCard(icon = Icons.Default.Inventory2, title = "药箱库存") {
+                SectionLabel("余量管理")
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -300,14 +252,12 @@ fun AddMedicineScreen(
                         imeAction = ImeAction.Next
                     )
                 }
-            }
 
-            Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(20.dp))
+                ThinDivider()
+                Spacer(Modifier.height(16.dp))
 
-            // ---------- 安全信息 ----------
-            SectionTitle(text = "安全信息")
-            Spacer(Modifier.height(8.dp))
-            FormSectionCard(icon = Icons.Default.WarningAmber, title = "注意与禁忌") {
+                SectionLabel("安全信息")
                 FormField(
                     value = state.warnings,
                     onValueChange = viewModel::onWarningsChange,
@@ -325,14 +275,13 @@ fun AddMedicineScreen(
                     minLines = 2,
                     imeAction = ImeAction.Next
                 )
-            }
 
-            Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(20.dp))
+                ThinDivider()
+                Spacer(Modifier.height(16.dp))
 
-            // ---------- 药箱备注：存 user_medicines.rule，非 medicines 表 ----------
-            SectionTitle(text = "药箱备注")
-            Spacer(Modifier.height(8.dp))
-            FormSectionCard(icon = Icons.Default.EditNote, title = "仅对本药箱生效") {
+                // 药箱备注存 user_medicines.rule，不写进药品公共档案
+                SectionLabel("药箱备注")
                 FormField(
                     value = state.rule,
                     onValueChange = viewModel::onRuleChange,
@@ -347,118 +296,58 @@ fun AddMedicineScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = TextTertiary
                 )
-            }
 
-            state.error?.let { err ->
-                Spacer(Modifier.height(12.dp))
+                state.error?.let { err ->
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Danger
+                    )
+                }
+
+                Spacer(Modifier.height(20.dp))
+                Button(
+                    onClick = viewModel::save,
+                    enabled = state.canSave,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .semantics { contentDescription = "保存药品" },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Brand,
+                        contentColor = Color.White,
+                        disabledContainerColor = Brand.copy(alpha = 0.35f)
+                    )
+                ) {
+                    Text(
+                        text = if (state.saving) "保存中…" else "保存到药箱",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Danger
+                    text = "带 * 为必填；其余均可选填，保存后会同步建立药品档案。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextTertiary,
+                    modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(Modifier.height(28.dp))
             }
-
-            Spacer(Modifier.height(20.dp))
-
-            Button(
-                onClick = viewModel::save,
-                enabled = state.canSave,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .semantics { contentDescription = "保存药品" },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Brand,
-                    contentColor = Color.White,
-                    disabledContainerColor = Brand.copy(alpha = 0.35f)
-                )
-            ) {
-                Text(
-                    text = if (state.saving) "保存中…" else "保存到药箱",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "带 * 为必填；其余均可选填，保存后会同步建立药品档案。",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextTertiary,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(Modifier.height(36.dp))
         }
     }
 }
 
-/** 顶部氛围条：强调「全面建档」第一印象。 */
 @Composable
-private fun AddHeroBanner() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(Brand, BrandLight)
-                )
-            )
-            .padding(18.dp)
-    ) {
-        Column {
-            Text(
-                text = "建立完整药档",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "名称必填；适应症、用法、餐时、注意禁忌等均可填写，越完整后续提醒越准。",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.92f)
-            )
-        }
-    }
-}
-
-/** 分节卡片：图标圆点 + 标题 + 表单内容。 */
-@Composable
-private fun FormSectionCard(
-    icon: ImageVector,
-    title: String,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    AppCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(BrandTint),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = Brand,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = TextPrimary,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-        Spacer(Modifier.height(14.dp))
-        content()
-    }
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = TextTertiary
+    )
+    Spacer(Modifier.height(10.dp))
 }
 
 @Composable
@@ -500,7 +389,9 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = Brand,
     unfocusedBorderColor = AppBorder,
     focusedLabelColor = Brand,
-    cursorColor = Brand
+    cursorColor = Brand,
+    focusedContainerColor = Color.White,
+    unfocusedContainerColor = Color.White
 )
 
 /** 餐时四选一横排。 */
@@ -510,8 +401,13 @@ private fun MealTimingRow(
     onSelect: (String) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         MEAL_OPTIONS.forEach { (value, label) ->
             val isSelected = value == selected
@@ -519,7 +415,7 @@ private fun MealTimingRow(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (isSelected) Brand else BrandTint)
+                    .background(if (isSelected) BrandTint else Color.Transparent)
                     .clickable { onSelect(value) }
                     .padding(vertical = 10.dp)
                     .semantics { contentDescription = "餐时$label" },
@@ -528,7 +424,7 @@ private fun MealTimingRow(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (isSelected) Color.White else TextSecondary,
+                    color = if (isSelected) Brand else TextSecondary,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                 )
             }
@@ -568,7 +464,7 @@ private fun ChoiceChip(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(if (selected) Brand else Color.Transparent)
+            .background(if (selected) BrandTint else Color.White)
             .border(
                 width = 1.dp,
                 color = if (selected) Brand else AppBorder,
@@ -582,7 +478,7 @@ private fun ChoiceChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (selected) Color.White else TextSecondary,
+            color = if (selected) Brand else TextSecondary,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
     }

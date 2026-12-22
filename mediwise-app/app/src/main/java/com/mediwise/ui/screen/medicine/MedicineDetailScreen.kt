@@ -1,6 +1,5 @@
 package com.mediwise.ui.screen.medicine
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,79 +8,54 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AccessTime
-import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.HealthAndSafety
-import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.Medication
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.Restaurant
-import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material.icons.outlined.AlarmOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediwise.data.model.Reminder
 import com.mediwise.data.model.UserMedicineDetail
-import com.mediwise.ui.components.AppCard
-import com.mediwise.ui.components.EmptyState
+import com.mediwise.ui.components.AppHeader
 import com.mediwise.ui.components.ErrorBox
 import com.mediwise.ui.components.LoadingBox
-import com.mediwise.ui.components.PillTag
-import com.mediwise.ui.components.SectionTitle
+import com.mediwise.ui.components.PageAtmosphere
 import com.mediwise.ui.components.SuggestedSlotsPicker
+import com.mediwise.ui.components.ThinDivider
 import com.mediwise.ui.components.parseSuggestedSlots
 import com.mediwise.ui.theme.AppBackground
 import com.mediwise.ui.theme.AppBorder
 import com.mediwise.ui.theme.Brand
-import com.mediwise.ui.theme.BrandLight
 import com.mediwise.ui.theme.BrandTint
 import com.mediwise.ui.theme.Danger
 import com.mediwise.ui.theme.Success
@@ -153,6 +127,7 @@ fun MedicineDetailScreen(
             .fillMaxSize()
             .background(AppBackground)
     ) {
+        PageAtmosphere()
         when {
             state.loading -> LoadingBox()
             state.error != null && state.medicine == null ->
@@ -162,114 +137,82 @@ fun MedicineDetailScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
+                        .imePadding()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp)
                 ) {
-                    DetailTopBar(
-                        editing = state.editing,
-                        onBack = {
-                            if (state.editing) viewModel.cancelEdit() else onBack()
-                        },
-                        onEdit = viewModel::startEdit,
-                        onCancel = viewModel::cancelEdit
-                    )
-
-                    Spacer(Modifier.height(8.dp))
-
-                    if (medicine != null && !state.editing) {
-                        MedicineHeroCard(medicine)
-                        Spacer(Modifier.height(14.dp))
-                        MedicineArchiveSection(medicine)
-                    }
-
-                    if (state.editing) {
-                        MedicineEditForm(
-                            draft = state.draft,
-                            viewModel = viewModel,
-                            saving = state.saving,
-                            error = state.error
-                        )
-                    } else {
-                        Spacer(Modifier.height(18.dp))
-                        SectionTitle(text = "提醒计划")
-                        Spacer(Modifier.height(8.dp))
-
-                        if (state.reminders.isEmpty()) {
-                            AppCard {
-                                EmptyState(
-                                    text = "还未设置提醒",
-                                    hint = "设置后会按时提醒你服药",
-                                    icon = Icons.Outlined.AlarmOff
-                                )
-                            }
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                state.reminders.forEach { reminder ->
-                                    ReminderTimelineCard(reminder)
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        AppHeader(
+                            title = if (state.editing) "编辑药档" else "药品详情",
+                            subtitle = if (state.editing) "名称必填，其余可以后补" else "药箱中的用法与提醒",
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (!state.editing) {
+                                        TextButton(onClick = viewModel::startEdit) {
+                                            Text("编辑", color = Brand)
+                                        }
+                                    } else {
+                                        TextButton(onClick = viewModel::cancelEdit) {
+                                            Text("取消", color = TextTertiary)
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            if (state.editing) viewModel.cancelEdit() else onBack()
+                                        }
+                                    ) {
+                                        Text("返回", color = TextTertiary)
+                                    }
                                 }
                             }
-                        }
-
-                        Spacer(Modifier.height(20.dp))
-
-                        // 唯一提醒入口
-                        Button(
-                            onClick = onEditReminder,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .semantics {
-                                    contentDescription =
-                                        if (state.reminders.isEmpty()) "设置提醒" else "修改提醒"
-                                },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Brand,
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Alarm,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (state.reminders.isEmpty()) "设置提醒" else "修改提醒",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-
-                        Spacer(Modifier.height(10.dp))
-
-                        OutlinedButton(
-                            onClick = viewModel::delete,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .semantics { contentDescription = "删除该药品" },
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, Danger.copy(alpha = 0.35f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.DeleteOutline,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("删除该药品", style = MaterialTheme.typography.labelLarge)
-                        }
-
-                        state.error?.let { err ->
-                            Spacer(Modifier.height(10.dp))
-                            Text(err, style = MaterialTheme.typography.bodySmall, color = Danger)
-                        }
+                        )
                     }
 
-                    Spacer(Modifier.height(32.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        if (medicine != null && !state.editing) {
+                            MedicineOverview(medicine)
+                            Spacer(Modifier.height(20.dp))
+                            MedicineArchiveSection(medicine)
+                            Spacer(Modifier.height(20.dp))
+                            ThinDivider()
+                            Spacer(Modifier.height(16.dp))
+                            ReminderSection(
+                                reminders = state.reminders,
+                                onEditReminder = onEditReminder
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(
+                                onClick = viewModel::delete,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .semantics { contentDescription = "删除该药品" }
+                            ) {
+                                Text("删除该药品", color = Danger)
+                            }
+
+                            state.error?.let { err ->
+                                Spacer(Modifier.height(8.dp))
+                                Text(err, style = MaterialTheme.typography.bodySmall, color = Danger)
+                            }
+                        }
+
+                        if (state.editing) {
+                            MedicineEditForm(
+                                draft = state.draft,
+                                viewModel = viewModel,
+                                saving = state.saving,
+                                error = state.error
+                            )
+                        }
+
+                        Spacer(Modifier.height(32.dp))
+                    }
                 }
             }
         }
@@ -278,8 +221,10 @@ fun MedicineDetailScreen(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
                     .padding(bottom = 36.dp)
-                    .background(TextPrimary.copy(alpha = 0.9f), RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(TextPrimary.copy(alpha = 0.92f))
                     .padding(horizontal = 18.dp, vertical = 10.dp)
             ) {
                 Text(msg, style = MaterialTheme.typography.bodySmall, color = Color.White)
@@ -288,280 +233,244 @@ fun MedicineDetailScreen(
     }
 }
 
+/** 药名与用法核对：详情页最先看到的信息。 */
 @Composable
-private fun DetailTopBar(
-    editing: Boolean,
-    onBack: () -> Unit,
-    onEdit: () -> Unit,
-    onCancel: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.semantics {
-                contentDescription = if (editing) "取消编辑" else "返回"
-            }
-        ) {
-            Icon(
-                imageVector = if (editing) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = null,
-                tint = TextPrimary
-            )
-        }
-        Text(
-            text = if (editing) "编辑药档" else "药品详情",
-            style = MaterialTheme.typography.titleLarge,
-            color = TextPrimary,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f)
-        )
-        if (!editing) {
-            IconButton(
-                onClick = onEdit,
-                modifier = Modifier.semantics { contentDescription = "编辑药档" }
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Edit,
-                    contentDescription = null,
-                    tint = Brand
-                )
-            }
-        } else {
-            Text(
-                text = "取消",
-                style = MaterialTheme.typography.labelLarge,
-                color = TextTertiary,
-                modifier = Modifier
-                    .clickable(onClick = onCancel)
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
-            )
-        }
-    }
-}
-
-/** 渐变英雄卡。 */
-@Composable
-private fun MedicineHeroCard(medicine: UserMedicineDetail) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(Brush.linearGradient(listOf(Brand, BrandLight)))
-            .padding(20.dp)
-    ) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White.copy(alpha = 0.22f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Medication,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = medicine.name,
-                        style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = medicine.dosageSummary?.takeIf { it.isNotBlank() }
-                            ?: medicine.doseText?.takeIf { it.isNotBlank() }
-                            ?: medicine.rule?.takeIf { it.isNotBlank() }
-                            ?: "未设置用法用量",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.9f)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HeroChip(usageLabel(medicine.usageMethod))
-                HeroChip(mealLabel(medicine.mealTiming))
-                medicine.dailyFrequency?.let { HeroChip("每日 ${it} 次") }
-            }
-
-            if (medicine.isQuantifiable == true) {
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.18f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Inventory2,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "剩余 ${medicine.totalAmountText ?: "未知"}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroChip(text: String) {
+private fun MedicineOverview(medicine: UserMedicineDetail) {
     Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = Color.White,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.White.copy(alpha = 0.2f))
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+        text = medicine.name,
+        style = MaterialTheme.typography.headlineLarge,
+        color = TextPrimary,
+        fontWeight = FontWeight.Bold
     )
+
+    Spacer(Modifier.height(18.dp))
+    SectionLabel("用法核对")
+    val facts = buildList {
+        add("用法" to usageLabel(medicine.usageMethod))
+        add("每次用量" to (medicine.doseText?.takeIf { it.isNotBlank() } ?: "未填写"))
+        add("每日次数" to (medicine.dailyFrequency?.let { "${it}次" } ?: "未填写"))
+        add("餐时" to mealLabel(medicine.mealTiming))
+        if (medicine.isQuantifiable == true) {
+            add("剩余" to (medicine.totalAmountText?.takeIf { it.isNotBlank() } ?: "未知"))
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        facts.chunked(2).forEach { pair ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                pair.forEach { (label, value) ->
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = value,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = if (value == "未填写" || value == "未知") TextTertiary else TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
 }
 
 /** 药档只读区块：对齐 medicines 业务字段。 */
 @Composable
 private fun MedicineArchiveSection(medicine: UserMedicineDetail) {
-    SectionTitle(text = "药档信息")
-    Spacer(Modifier.height(8.dp))
-    AppCard {
-        ArchiveGroup(icon = Icons.Filled.HealthAndSafety, title = "适应与用法") {
-            InfoRow("适应症", medicine.indication)
-            InfoRow("用法用量摘要", medicine.dosageSummary)
-            InfoRow("单次用量", medicine.doseText)
-            InfoRow("给药方式", usageLabel(medicine.usageMethod).takeIf {
-                medicine.usageMethod != null
-            })
-            InfoRow(
-                "每日次数",
-                medicine.dailyFrequency?.let { "$it 次" }
-            )
-            InfoRow("餐时", mealLabel(medicine.mealTiming).takeIf {
-                !medicine.mealTiming.isNullOrBlank()
-            } ?: mealLabel(null))
-            InfoRow(
-                "建议时段",
-                parseSuggestedSlots(medicine.suggestedSlots)
-                    .joinToString("、") { it.label }
-                    .ifBlank { null }
-            )
+    val indication = medicine.indication?.trim().orEmpty()
+    if (indication.isNotEmpty()) {
+        SectionLabel("适应症")
+        Text(
+            text = indication,
+            style = MaterialTheme.typography.bodyLarge,
+            color = TextPrimary
+        )
+        Spacer(Modifier.height(18.dp))
+    }
+
+    val warnings = medicine.warnings?.trim().orEmpty()
+    val contraindications = medicine.contraindications?.trim().orEmpty()
+    SectionLabel("安全提示")
+    if (warnings.isEmpty() && contraindications.isEmpty()) {
+        Text(
+            text = "未填写注意事项和禁忌",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextTertiary
+        )
+    } else {
+        if (warnings.isNotEmpty()) {
+            SafetyBlock("注意事项", warnings)
         }
-
-        Spacer(Modifier.height(8.dp))
-        ThinRule()
-        Spacer(Modifier.height(12.dp))
-
-        ArchiveGroup(icon = Icons.Filled.Inventory2, title = "余量") {
-            InfoRow(
-                "余量监控",
-                if (medicine.isQuantifiable == true) {
-                    medicine.totalAmountText?.takeIf { it.isNotBlank() } ?: "已开启，余量未知"
-                } else {
-                    "未开启"
-                }
-            )
+        if (warnings.isNotEmpty() && contraindications.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
         }
-
-        Spacer(Modifier.height(8.dp))
-        ThinRule()
-        Spacer(Modifier.height(12.dp))
-
-        ArchiveGroup(icon = Icons.Filled.WarningAmber, title = "安全信息") {
-            InfoRow("注意事项", medicine.warnings, emphasize = true)
-            InfoRow("禁忌", medicine.contraindications, emphasize = true)
+        if (contraindications.isNotEmpty()) {
+            SafetyBlock("禁忌", contraindications)
         }
+    }
 
-        Spacer(Modifier.height(8.dp))
-        ThinRule()
-        Spacer(Modifier.height(12.dp))
-
+    val extraRows = buildList {
+        medicine.dosageSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { add("用法用量摘要" to it) }
+        parseSuggestedSlots(medicine.suggestedSlots)
+            .joinToString("、") { it.label }
+            .takeIf { it.isNotEmpty() }
+            ?.let { add("建议时段" to it) }
+        add(
+            "余量监控" to if (medicine.isQuantifiable == true) {
+                medicine.totalAmountText?.takeIf { it.isNotBlank() } ?: "已开启，余量未知"
+            } else {
+                "未开启"
+            }
+        )
         // rule 在 user_medicines，不属于 medicines 公共档案
-        ArchiveGroup(icon = Icons.Filled.AccessTime, title = "药箱备注") {
-            InfoRow("个人备注", medicine.rule)
+        medicine.rule?.trim()?.takeIf { it.isNotEmpty() }?.let { add("药箱备注" to it) }
+    }
+    if (extraRows.isNotEmpty()) {
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("其他信息")
+        extraRows.forEachIndexed { index, (label, value) ->
+            if (index > 0) ThinDivider()
+            InfoRow(label, value)
         }
     }
 }
 
 @Composable
-private fun ArchiveGroup(
-    icon: ImageVector,
-    title: String,
-    content: @Composable () -> Unit
+private fun ReminderSection(
+    reminders: List<Reminder>,
+    onEditReminder: () -> Unit
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(BrandTint),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = null, tint = Brand, modifier = Modifier.size(16.dp))
-        }
-        Spacer(Modifier.width(8.dp))
+    SectionLabel("提醒计划")
+    if (reminders.isEmpty()) {
         Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = TextPrimary,
+            text = "还未设置提醒，设置后会按时提醒服药",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextTertiary
+        )
+    } else {
+        reminders.forEachIndexed { index, reminder ->
+            if (index > 0) ThinDivider()
+            ReminderRow(reminder)
+        }
+    }
+
+    Spacer(Modifier.height(16.dp))
+    Button(
+        onClick = onEditReminder,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .semantics {
+                contentDescription = if (reminders.isEmpty()) "设置提醒" else "修改提醒"
+            },
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Brand,
+            contentColor = Color.White
+        )
+    ) {
+        Text(
+            text = if (reminders.isEmpty()) "设置提醒" else "修改提醒",
+            style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold
         )
     }
-    Spacer(Modifier.height(10.dp))
-    content()
 }
 
 @Composable
-private fun InfoRow(
-    label: String,
-    value: String?,
-    emphasize: Boolean = false
-) {
-    val display = value?.takeIf { it.isNotBlank() } ?: "未填写"
-    val empty = value.isNullOrBlank()
-    Column(modifier = Modifier.padding(bottom = 10.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = TextTertiary)
-        Spacer(Modifier.height(2.dp))
+private fun ReminderRow(reminder: Reminder) {
+    val notifyOn = reminder.notifyWechat == true
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Text(
-            text = display,
-            style = MaterialTheme.typography.bodyMedium,
-            color = when {
-                empty -> TextTertiary
-                emphasize -> Danger
-                else -> TextPrimary
-            },
-            fontWeight = if (empty) FontWeight.Normal else FontWeight.Medium
+            text = reminder.time ?: "--:--",
+            style = MaterialTheme.typography.titleLarge,
+            color = Brand,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(72.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = buildString {
+                    append(repeatLabel(reminder.repeatMode))
+                    append(" · ")
+                    append(mealLabel(reminder.mealTiming))
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = buildString {
+                    append(reminder.doseValue ?: "1")
+                    append(reminder.doseUnit.orEmpty())
+                    reminder.doseText?.takeIf { it.isNotBlank() }?.let {
+                        append(" · ")
+                        append(it)
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        }
+        Text(
+            text = if (notifyOn) "通知开" else "通知关",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (notifyOn) Success else TextTertiary
         )
     }
 }
 
 @Composable
-private fun ThinRule() {
-    Box(
+private fun SafetyBlock(label: String, value: String) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = Danger
+    )
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = value,
+        style = MaterialTheme.typography.bodyLarge,
+        color = Danger
+    )
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(1.dp)
-            .background(BrandTint)
+            .padding(vertical = 12.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextPrimary
+        )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = TextTertiary
     )
+    Spacer(Modifier.height(8.dp))
 }
 
 /** 编辑表单：与手动录入字段一致。 */
@@ -573,154 +482,135 @@ private fun MedicineEditForm(
     saving: Boolean,
     error: String?
 ) {
-    SectionTitle(text = "基本信息")
-    Spacer(Modifier.height(8.dp))
-    AppCard {
-        EditField(draft.name, viewModel::onDraftName, "药品名称 *", "例如：阿莫西林胶囊", singleLine = true)
-        Spacer(Modifier.height(12.dp))
-        EditField(draft.indication, viewModel::onDraftIndication, "适应症", "选填", minLines = 2)
-    }
+    SectionLabel("基本信息")
+    EditField(draft.name, viewModel::onDraftName, "药品名称 *", "例如：阿莫西林胶囊", singleLine = true)
+    Spacer(Modifier.height(12.dp))
+    EditField(draft.indication, viewModel::onDraftIndication, "适应症（选填）", "选填", minLines = 2)
 
+    Spacer(Modifier.height(20.dp))
+    ThinDivider()
     Spacer(Modifier.height(16.dp))
-    SectionTitle(text = "用法用量")
+
+    SectionLabel("用法用量")
+    EditField(draft.dosageSummary, viewModel::onDraftDosageSummary, "用法用量摘要（选填）", "选填", minLines = 2)
+    Spacer(Modifier.height(12.dp))
+    EditField(draft.doseText, viewModel::onDraftDoseText, "单次用量（选填）", "例如：每次 1 粒", singleLine = true)
+
+    Spacer(Modifier.height(14.dp))
+    FieldHint("给药方式（选填）")
     Spacer(Modifier.height(8.dp))
-    AppCard {
-        EditField(draft.dosageSummary, viewModel::onDraftDosageSummary, "用法用量摘要", "选填", minLines = 2)
-        Spacer(Modifier.height(12.dp))
-        EditField(draft.doseText, viewModel::onDraftDoseText, "单次用量", "例如：每次 1 粒", singleLine = true)
-
-        Spacer(Modifier.height(14.dp))
-        Text("给药方式", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-        Spacer(Modifier.height(8.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            USAGE_OPTIONS.forEach { (value, label) ->
-                DetailChoiceChip(
-                    label = label,
-                    selected = draft.usageMethod == value,
-                    onClick = { viewModel.onDraftUsageMethod(value) }
-                )
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-        Text("每日次数", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FREQUENCY_QUICK.forEach { n ->
-                DetailChoiceChip(
-                    label = "${n}次",
-                    selected = draft.dailyFrequencyText == n.toString(),
-                    onClick = { viewModel.onDraftDailyFrequencySelect(n) },
-                    modifier = Modifier.padding(end = 8.dp)
-                )
-            }
-            OutlinedTextField(
-                value = draft.dailyFrequencyText,
-                onValueChange = viewModel::onDraftDailyFrequencyText,
-                label = { Text("自定义") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                colors = detailFieldColors(),
-                modifier = Modifier.weight(1f)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        USAGE_OPTIONS.forEach { (value, label) ->
+            DetailChoiceChip(
+                label = label,
+                selected = draft.usageMethod == value,
+                onClick = { viewModel.onDraftUsageMethod(value) }
             )
         }
+    }
 
-        Spacer(Modifier.height(14.dp))
-        Text("餐时", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MEAL_OPTIONS.forEach { (value, label) ->
-                val selected = draft.mealTiming == value
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) Brand else BrandTint)
-                        .clickable { viewModel.onDraftMealTiming(value) }
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) Color.White else TextSecondary,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                    )
-                }
-            }
+    Spacer(Modifier.height(14.dp))
+    FieldHint("每日次数（选填）")
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FREQUENCY_QUICK.forEach { n ->
+            DetailChoiceChip(
+                label = "${n}次",
+                selected = draft.dailyFrequencyText == n.toString(),
+                onClick = { viewModel.onDraftDailyFrequencySelect(n) },
+                modifier = Modifier.padding(end = 8.dp)
+            )
         }
-
-        Spacer(Modifier.height(14.dp))
-        SuggestedSlotsPicker(
-            ranges = draft.suggestedSlotRanges,
-            onChange = viewModel::onDraftSuggestedSlotsChange
+        OutlinedTextField(
+            value = draft.dailyFrequencyText,
+            onValueChange = viewModel::onDraftDailyFrequencyText,
+            label = { Text("自定义") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            colors = detailFieldColors(),
+            modifier = Modifier.weight(1f)
         )
     }
 
-    Spacer(Modifier.height(16.dp))
-    SectionTitle(text = "余量管理")
+    Spacer(Modifier.height(14.dp))
+    FieldHint("餐时（选填）")
     Spacer(Modifier.height(8.dp))
-    AppCard {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("记录余量", style = MaterialTheme.typography.bodyMedium, color = TextPrimary, fontWeight = FontWeight.Medium)
-                Text("开启后打卡可自动扣减", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
-            }
-            Switch(
-                checked = draft.isQuantifiable,
-                onCheckedChange = viewModel::onDraftQuantifiable,
-                colors = SwitchDefaults.colors(checkedTrackColor = Brand)
-            )
-        }
-        if (draft.isQuantifiable) {
-            Spacer(Modifier.height(12.dp))
-            EditField(
-                draft.totalAmountText,
-                viewModel::onDraftTotalAmount,
-                "剩余数量",
-                "例如：24粒",
-                singleLine = true
-            )
-        }
-    }
+    MealTimingRow(
+        selected = draft.mealTiming,
+        onSelect = viewModel::onDraftMealTiming
+    )
 
+    Spacer(Modifier.height(14.dp))
+    SuggestedSlotsPicker(
+        ranges = draft.suggestedSlotRanges,
+        onChange = viewModel::onDraftSuggestedSlotsChange
+    )
+
+    Spacer(Modifier.height(20.dp))
+    ThinDivider()
     Spacer(Modifier.height(16.dp))
-    SectionTitle(text = "安全信息")
-    Spacer(Modifier.height(8.dp))
-    AppCard {
-        EditField(draft.warnings, viewModel::onDraftWarnings, "注意事项", "选填", minLines = 2)
+
+    SectionLabel("余量管理")
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("记录余量", style = MaterialTheme.typography.bodyMedium, color = TextPrimary, fontWeight = FontWeight.Medium)
+            Text("开启后打卡可自动扣减", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+        }
+        Switch(
+            checked = draft.isQuantifiable,
+            onCheckedChange = viewModel::onDraftQuantifiable,
+            colors = SwitchDefaults.colors(checkedTrackColor = Brand)
+        )
+    }
+    if (draft.isQuantifiable) {
         Spacer(Modifier.height(12.dp))
         EditField(
-            draft.contraindications,
-            viewModel::onDraftContraindications,
-            "禁忌",
-            "选填",
-            minLines = 2
+            draft.totalAmountText,
+            viewModel::onDraftTotalAmount,
+            "剩余数量（选填）",
+            "例如：24粒",
+            singleLine = true
         )
     }
 
+    Spacer(Modifier.height(20.dp))
+    ThinDivider()
     Spacer(Modifier.height(16.dp))
-    SectionTitle(text = "药箱备注")
-    Spacer(Modifier.height(8.dp))
-    AppCard {
-        EditField(
-            draft.rule,
-            viewModel::onDraftRule,
-            "个人备注（仅本药箱）",
-            "例如：饭后温水送服",
-            minLines = 2
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "备注仅对本药箱生效，不会写入药品公共档案。",
-            style = MaterialTheme.typography.labelSmall,
-            color = TextTertiary
-        )
-    }
+
+    SectionLabel("安全信息")
+    EditField(draft.warnings, viewModel::onDraftWarnings, "注意事项（选填）", "选填", minLines = 2)
+    Spacer(Modifier.height(12.dp))
+    EditField(
+        draft.contraindications,
+        viewModel::onDraftContraindications,
+        "禁忌（选填）",
+        "选填",
+        minLines = 2
+    )
+
+    Spacer(Modifier.height(20.dp))
+    ThinDivider()
+    Spacer(Modifier.height(16.dp))
+
+    // 药箱备注存 user_medicines.rule，不写进药品公共档案
+    SectionLabel("药箱备注")
+    EditField(
+        draft.rule,
+        viewModel::onDraftRule,
+        "个人备注（选填）",
+        "例如：饭后温水送服",
+        minLines = 2
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = "备注保存在「我的药箱」，不会写入药品公共档案。",
+        style = MaterialTheme.typography.labelSmall,
+        color = TextTertiary
+    )
 
     error?.let {
         Spacer(Modifier.height(10.dp))
@@ -751,6 +641,16 @@ private fun MedicineEditForm(
 }
 
 @Composable
+private fun FieldHint(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = TextSecondary,
+        fontWeight = FontWeight.Medium
+    )
+}
+
+@Composable
 private fun EditField(
     value: String,
     onValueChange: (String) -> Unit,
@@ -778,8 +678,46 @@ private fun detailFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = Brand,
     unfocusedBorderColor = AppBorder,
     focusedLabelColor = Brand,
-    cursorColor = Brand
+    cursorColor = Brand,
+    focusedContainerColor = Color.White,
+    unfocusedContainerColor = Color.White
 )
+
+@Composable
+private fun MealTimingRow(
+    selected: String,
+    onSelect: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        MEAL_OPTIONS.forEach { (value, label) ->
+            val isSelected = value == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isSelected) BrandTint else Color.Transparent)
+                    .clickable { onSelect(value) }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isSelected) Brand else TextSecondary,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun DetailChoiceChip(
@@ -791,7 +729,7 @@ private fun DetailChoiceChip(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(if (selected) Brand else Color.Transparent)
+            .background(if (selected) BrandTint else Color.White)
             .border(1.dp, if (selected) Brand else AppBorder, RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -800,88 +738,8 @@ private fun DetailChoiceChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (selected) Color.White else TextSecondary,
+            color = if (selected) Brand else TextSecondary,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
-    }
-}
-
-/** 单条提醒时间线卡片（只读展示）。 */
-@Composable
-private fun ReminderTimelineCard(reminder: Reminder) {
-    val notifyOn = reminder.notifyWechat == true
-    AppCard(contentPadding = PaddingValues(14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(58.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(BrandTint)
-                    .border(1.dp, Brand.copy(alpha = 0.12f), RoundedCornerShape(16.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = reminder.time ?: "--:--",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Brand,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PillTag(text = repeatLabel(reminder.repeatMode), color = Brand)
-                    PillTag(text = mealLabel(reminder.mealTiming), color = TextSecondary)
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.Restaurant,
-                        contentDescription = null,
-                        tint = TextTertiary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = buildString {
-                            append(reminder.doseValue ?: "1")
-                            append(reminder.doseUnit.orEmpty())
-                            reminder.doseText?.takeIf { it.isNotBlank() }?.let {
-                                append(" · ")
-                                append(it)
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (notifyOn) Success.copy(alpha = 0.12f) else TextTertiary.copy(alpha = 0.12f)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (notifyOn) {
-                        Icons.Filled.NotificationsActive
-                    } else {
-                        Icons.Filled.NotificationsOff
-                    },
-                    contentDescription = if (notifyOn) "通知已开启" else "通知已关闭",
-                    tint = if (notifyOn) Success else TextTertiary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
     }
 }

@@ -37,4 +37,7 @@ public class AgentPromptProperties {
 
     /** 用药提醒设置专员的 system 提示词。 */
     private String workflowReminderSystem = "";
+
+    /** 闲聊与通用问答的 system 提示词。 */
+    private String workflowChitchat = "用户正在进行日常闲聊或通用问答。请以依尼的身份自然、友好地回应，可以聊生活、情绪、常识或一般知识，不需要拒答，也不需要强行转到医疗话题。回答简洁口语化；只有用户主动咨询用药或健康问题时，才提供相应专业建议。";
 }

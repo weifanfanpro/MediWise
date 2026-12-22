@@ -1,11 +1,15 @@
 package com.mediwise.controller.admin;
 
+import com.mediwise.agent.workflow.WorkflowConfigService;
 import com.mediwise.agent.workflow.WorkflowProperties;
 import com.mediwise.agent.workflow.WorkflowTraceService;
 import com.mediwise.common.result.R;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -14,7 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 管理端：工作流指标与当前生效配置（只读）。
+ * 管理端：工作流指标、可视化配置草稿与发布。
  *
  * @author mediwise
  * @date 2026/12/18
@@ -26,6 +30,7 @@ public class AdminWorkflowController {
 
     private final WorkflowTraceService traceService;
     private final WorkflowProperties workflowProperties;
+    private final WorkflowConfigService configService;
     private final com.mediwise.agent.config.AgentProperties agentProperties;
     private final com.mediwise.agent.config.AgentPromptProperties promptProperties;
     private final com.mediwise.config.AiProperties aiProperties;
@@ -36,7 +41,7 @@ public class AdminWorkflowController {
         return R.ok(traceService.metrics(days));
     }
 
-    /** 当前依尼工作流设计图：节点、连线、每步提示词/配置/向量库信息（只读）。 */
+    /** 当前工作流草稿：节点、连线、每步提示词、工具与向量库配置。 */
     @GetMapping("/graph")
     public R<Map<String, Object>> graph() {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -44,6 +49,8 @@ public class AdminWorkflowController {
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("agentName", agentProperties.getName());
         meta.put("agentEnabled", agentProperties.isEnabled());
+        meta.put("version", configService.getPublishedVersion());
+        meta.put("storageReady", configService.isStorageReady());
         Map<String, Object> vector = new LinkedHashMap<>();
         vector.put("enabled", agentProperties.getRag().isEnabled());
         vector.put("provider", "Qdrant");
@@ -140,7 +147,8 @@ public class AdminWorkflowController {
                         "（代码内置提醒专员提示词：listMedicines → addMedicineFromLibrary → suggestReminderTimes → proposeReminderPlan → createReminderPlan；查询/修改/删除闭环）")));
         nodes.add(node("reminder_agent", "tool", "工具 Agent 循环", "LangChain4j AiServices", 4, 5,
                 "模型自主选择工具：查药箱、自动加药箱、生成时间选择卡片、生成待确认计划。",
-                Map.of("tools", "listMedicines / addMedicineFromLibrary / suggestReminderTimes / proposeReminderPlan / createReminderPlan / listReminders / proposeDeleteReminder / deleteReminder"),
+                Map.of("tools", "listMedicines / addMedicineFromLibrary / suggestReminderTimes / proposeReminderPlan / createReminderPlan / listReminders / proposeDeleteReminder / deleteReminder",
+                        "mcp", "未接入外部 MCP 服务"),
                 null));
         nodes.add(node("reminder_times", "confirm", "时间选择卡片", "REMINDER_TIME_PICK", 5, 4.4,
                 "按每日次数生成多套时间方案 + 自定义输入，避免让用户纯打字输入时间。",
@@ -164,7 +172,7 @@ public class AdminWorkflowController {
                 "统一 DeepSeek 协议 SSE 输出；正文写入 conversation_messages，卡片/选项写入 message_interactions，全链路写入 ai_workflow_traces。",
                 Map.of("messages", "conversation_messages", "interactions", "message_interactions", "traces", "ai_workflow_traces"),
                 null));
-        result.put("nodes", nodes);
+        result.put("nodes", configService.decorate(nodes));
 
         List<Map<String, Object>> edges = new java.util.ArrayList<>();
         edges.add(edge("start", "router", "用户输入"));
@@ -195,6 +203,48 @@ public class AdminWorkflowController {
         edges.add(edge("chitchat", "end", "流式回答"));
         result.put("edges", edges);
         return R.ok(result);
+    }
+
+    /**
+     * 保存工作流草稿。
+     *
+     * @param body 包含完整节点列表的请求体
+     * @return 保存结果
+     */
+    @PutMapping("/draft")
+    public R<Map<String, Object>> saveDraft(@RequestBody Map<String, Object> body) {
+        configService.saveDraft(nodesOf(body));
+        return R.ok(Map.of("saved", true));
+    }
+
+    /**
+     * 发布当前节点配置，运行时立即采用新参数。
+     *
+     * @param body 包含完整节点列表的请求体
+     * @return 新版本号
+     */
+    @PostMapping("/publish")
+    public R<Map<String, Object>> publish(@RequestBody Map<String, Object> body) {
+        int version = configService.publish(nodesOf(body));
+        return R.ok(Map.of("version", version));
+    }
+
+    /**
+     * 放弃草稿并恢复为当前发布版本。
+     *
+     * @return 操作结果
+     */
+    @PostMapping("/draft/discard")
+    public R<Map<String, Object>> discardDraft() {
+        configService.discardDraft();
+        return R.ok(Map.of("discarded", true));
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> nodesOf(Map<String, Object> body) {
+        Object nodes = body.get("nodes");
+        if (!(nodes instanceof List)) throw new IllegalArgumentException("nodes 必须为数组");
+        return (List<Map<String, Object>>) nodes;
     }
 
     private Map<String, Object> node(String id, String type, String title, String subtitle,

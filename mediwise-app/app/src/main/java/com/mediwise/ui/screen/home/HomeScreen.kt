@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -73,9 +72,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediwise.data.model.ReminderItem
 import com.mediwise.ui.components.ErrorBox
+import com.mediwise.ui.components.FluidGlassBackground
 import com.mediwise.ui.components.LoadingBox
 import com.mediwise.ui.components.PillTag
 import com.mediwise.ui.theme.AppBackground
+import com.mediwise.ui.theme.CardBackground
 import com.mediwise.ui.theme.Brand
 import com.mediwise.ui.theme.BrandLight
 import com.mediwise.ui.theme.BrandLighter
@@ -268,15 +269,11 @@ fun HomeScreen(
     }
 }
 
-private fun Modifier.softCard(shape: Shape, elevation: Dp = 6.dp): Modifier = this
-    .shadow(
-        elevation = elevation,
-        shape = shape,
-        ambientColor = Brand.copy(alpha = 0.07f),
-        spotColor = Brand.copy(alpha = 0.12f)
-    )
+/** 与「我的」页 AppCard 同一套：18dp 圆角、3dp 轻阴影。 */
+private fun Modifier.softCard(shape: Shape = RoundedCornerShape(18.dp), elevation: Dp = 3.dp): Modifier = this
+    .shadow(elevation, shape, clip = false)
     .clip(shape)
-    .background(Color.White)
+    .background(CardBackground, shape)
 
 /** 计算某点距离焦点中心的柔和聚焦系数 0..1。 */
 private fun focusFactor(pointY: Float, focalY: Float, bandPx: Float): Float {
@@ -380,7 +377,7 @@ private fun HomeTopBar(
         if (points != null) {
             Row(
                 modifier = Modifier
-                    .softCard(RoundedCornerShape(50), elevation = 2.dp)
+                    .softCard(RoundedCornerShape(50))
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -423,27 +420,29 @@ private fun HomeHeroCard(
         overdue > 0 -> "请核对漏服记录"
         else -> "到时间后，在首页完成打卡"
     }
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(22.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .shadow(
-                elevation = 12.dp,
+                elevation = 14.dp,
                 shape = shape,
-                ambientColor = Brand.copy(alpha = 0.18f),
-                spotColor = Brand.copy(alpha = 0.26f)
+                ambientColor = Brand.copy(alpha = 0.20f),
+                spotColor = Brand.copy(alpha = 0.30f)
             )
             .clip(shape)
-            .background(Brush.linearGradient(listOf(Brand, BrandLight, BrandLighter)))
+            .background(Brush.linearGradient(listOf(Brand, BrandLight)))
     ) {
+        FluidGlassBackground(modifier = Modifier.matchParentSize())
         Box(
             modifier = Modifier
-                .size(160.dp)
-                .align(Alignment.TopEnd)
-                .offset(x = 36.dp, y = (-28).dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.12f))
+                .matchParentSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Brand.copy(alpha = 0.12f), Color.Transparent)
+                    )
+                )
         )
 
         Column(modifier = Modifier.padding(20.dp)) {
@@ -584,10 +583,9 @@ private fun NearbyPharmacyEntry(onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 32.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.52f))
+            .softCard()
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .semantics { contentDescription = "查找附近药店" },
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -627,7 +625,7 @@ private fun TimelineEmpty() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .softCard(RoundedCornerShape(22.dp))
+            .softCard()
             .padding(vertical = 28.dp, horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -668,8 +666,8 @@ private fun NextUpCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .softCard(RoundedCornerShape(20.dp), elevation = 7.dp)
-            .border(1.dp, accent.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+            .softCard()
+            .border(1.dp, accent.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -942,17 +940,12 @@ private fun TimelineNarrativeCard(
                 translationY = 20.dp.toPx() * (1f - entrance) - 2.dp.toPx() * focus
                 alpha = (0.38f + 0.62f * entrance) * (0.94f + 0.06f * focus)
             }
-            .shadow(
-                elevation = 4.dp,
-                shape = RoundedCornerShape(20.dp),
-                ambientColor = Brand.copy(alpha = 0.06f),
-                spotColor = Brand.copy(alpha = 0.10f)
-            )
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.White)
+            .shadow(3.dp, RoundedCornerShape(18.dp), clip = false)
+            .clip(RoundedCornerShape(18.dp))
+            .background(CardBackground)
             .drawBehind {
                 val focus = focus()
-                val radius = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+                val radius = CornerRadius(18.dp.toPx(), 18.dp.toPx())
                 drawRoundRect(
                     color = Brand.copy(alpha = 0.018f + 0.038f * focus),
                     cornerRadius = radius

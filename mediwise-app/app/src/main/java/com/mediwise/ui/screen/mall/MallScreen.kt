@@ -1,7 +1,6 @@
 package com.mediwise.ui.screen.mall
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,29 +9,26 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CardGiftcard
-import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.LocalMall
-import androidx.compose.material.icons.filled.Stars
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.LocalMall
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,12 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,14 +55,15 @@ import com.mediwise.common.MediaUrls
 import com.mediwise.data.model.MallOrder
 import com.mediwise.data.model.MallProduct
 import com.mediwise.data.model.orderStatusLabel
+import com.mediwise.ui.components.AppHeader
 import com.mediwise.ui.components.EmptyState
 import com.mediwise.ui.components.ErrorBox
 import com.mediwise.ui.components.LoadingBox
+import com.mediwise.ui.components.PageAtmosphere
 import com.mediwise.ui.components.PillTag
+import com.mediwise.ui.components.ThinDivider
 import com.mediwise.ui.theme.AppBackground
-import com.mediwise.ui.theme.AppBorder
 import com.mediwise.ui.theme.Brand
-import com.mediwise.ui.theme.BrandLight
 import com.mediwise.ui.theme.BrandLighter
 import com.mediwise.ui.theme.BrandTint
 import com.mediwise.ui.theme.CardBackground
@@ -81,7 +75,7 @@ import com.mediwise.ui.theme.TextTertiary
 import com.mediwise.ui.theme.Warning
 
 /**
- * 积分商城：双列商品卡展示封面图，积分头图 + 订单列表。
+ * 积分商城：可用积分直接铺在页面上，商品双列、订单按行展示。
  */
 @Composable
 fun MallScreen(
@@ -96,34 +90,35 @@ fun MallScreen(
     LaunchedEffect(state.unauthorized) { if (state.unauthorized) onBack() }
     LaunchedEffect(state.needAddress) { if (state.needAddress) onOpenAddress() }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFFEAF4FF), AppBackground, Color(0xFFF8FBFF))
-                )
-            )
-    ) {
+    Box(modifier = Modifier.fillMaxSize().background(AppBackground)) {
+        PageAtmosphere()
         when {
             state.loading -> LoadingBox()
             state.error != null && state.products.isEmpty() ->
                 ErrorBox(message = state.error!!, onRetry = { viewModel.load() })
             else -> LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(span = { GridItemSpan(2) }) {
-                    MallTopBar(onBack = onBack)
+                    AppHeader(
+                        title = "积分商城",
+                        subtitle = "兑换会扣减可用积分",
+                        trailing = { TextButton(onClick = onBack) { Text("返回", color = TextTertiary) } }
+                    )
                 }
 
                 item(span = { GridItemSpan(2) }) {
-                    PointsHero(
+                    // 未送达都算待处理：待支付、打包、配送中
+                    PointsBalance(
                         points = state.points,
-                        pendingOrders = state.orders.count { it.status != "delivered" }
+                        pendingOrders = state.orders.count { it.status != "delivered" },
+                        onOpenOrders = { tab = 1 }
                     )
                 }
 
@@ -134,11 +129,15 @@ fun MallScreen(
                 if (tab == 0) {
                     if (state.products.isEmpty()) {
                         item(span = { GridItemSpan(2) }) {
-                            EmptyPanel(icon = Icons.Filled.LocalMall, text = "暂无商品上架")
+                            EmptyState(
+                                text = "暂无商品上架",
+                                hint = "上架后会出现在这里",
+                                icon = Icons.Outlined.LocalMall
+                            )
                         }
                     } else {
                         items(state.products, key = { it.productId }) { product ->
-                            ProductCard(
+                            ProductTile(
                                 product = product,
                                 myPoints = state.points,
                                 redeeming = state.redeemingProductId == product.productId,
@@ -149,7 +148,11 @@ fun MallScreen(
                 } else {
                     if (state.orders.isEmpty()) {
                         item(span = { GridItemSpan(2) }) {
-                            EmptyPanel(icon = Icons.Filled.Inventory2, text = "还没有兑换记录")
+                            EmptyState(
+                                text = "还没有兑换记录",
+                                hint = "兑换成功后可在这里查看进度",
+                                icon = Icons.Outlined.Inventory2
+                            )
                         }
                     } else {
                         items(
@@ -157,11 +160,14 @@ fun MallScreen(
                             key = { it.orderId },
                             span = { GridItemSpan(2) }
                         ) { order ->
-                            OrderCard(
-                                order = order,
-                                onAdvance = { viewModel.advance(order) },
-                                onDelete = { viewModel.deleteOrder(order) }
-                            )
+                            Column {
+                                OrderRow(
+                                    order = order,
+                                    onAdvance = { viewModel.advance(order) },
+                                    onDelete = { viewModel.deleteOrder(order) }
+                                )
+                                ThinDivider()
+                            }
                         }
                     }
                 }
@@ -176,6 +182,7 @@ fun MallScreen(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
                     .padding(bottom = 28.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(TextPrimary.copy(alpha = 0.92f))
@@ -187,79 +194,58 @@ fun MallScreen(
     }
 }
 
+/** 可用积分：大数字直接落在页面上，不套卡片。 */
 @Composable
-private fun MallTopBar(onBack: () -> Unit) {
+private fun PointsBalance(
+    points: Int,
+    pendingOrders: Int,
+    onOpenOrders: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .statusBarsPadding(),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(top = 2.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.Bottom
     ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.semantics { contentDescription = "返回" }
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = TextPrimary)
-        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "积分商城",
-                style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "打卡攒积分，兑换健康好物",
-                style = MaterialTheme.typography.bodySmall,
+                text = "可用积分",
+                style = MaterialTheme.typography.labelMedium,
                 color = TextTertiary
             )
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = points.toString(),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = Brand,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "分",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextTertiary,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
         }
-    }
-}
-
-@Composable
-private fun PointsHero(points: Int, pendingOrders: Int) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(Brush.linearGradient(listOf(Brand, BrandLight)))
-            .padding(18.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
+        Column(
             modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.22f)),
-            contentAlignment = Alignment.Center
+                .clickable(onClick = onOpenOrders)
+                .padding(bottom = 6.dp),
+            horizontalAlignment = Alignment.End
         ) {
-            Icon(Icons.Filled.Stars, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
             Text(
-                "可用积分",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.88f)
-            )
-            Text(
-                points.toString(),
-                style = MaterialTheme.typography.headlineMedium,
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                "待处理订单",
+                text = "待处理订单",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.8f)
+                color = TextTertiary
             )
+            Spacer(Modifier.height(2.dp))
             Text(
-                pendingOrders.toString(),
+                text = pendingOrders.toString(),
                 style = MaterialTheme.typography.titleLarge,
-                color = Color.White,
+                color = TextPrimary,
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -271,11 +257,10 @@ private fun MallTabs(tab: Int, onSelect: (Int) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(44.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(CardBackground)
-            .border(1.dp, AppBorder, RoundedCornerShape(14.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .background(Color.White)
+            .padding(4.dp)
     ) {
         MallTabItem("商品", selected = tab == 0, modifier = Modifier.weight(1f)) { onSelect(0) }
         MallTabItem("我的订单", selected = tab == 1, modifier = Modifier.weight(1f)) { onSelect(1) }
@@ -291,23 +276,23 @@ private fun MallTabItem(
 ) {
     Box(
         modifier = modifier
+            .fillMaxHeight()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Brand else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .background(if (selected) BrandTint else Color.Transparent)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) Color.White else TextSecondary,
+            color = if (selected) Brand else TextSecondary,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
         )
     }
 }
 
 @Composable
-private fun ProductCard(
+private fun ProductTile(
     product: MallProduct,
     myPoints: Int,
     redeeming: Boolean,
@@ -317,9 +302,9 @@ private fun ProductCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .shadow(3.dp, RoundedCornerShape(18.dp), clip = false)
             .clip(RoundedCornerShape(18.dp))
             .background(CardBackground)
-            .border(1.dp, AppBorder, RoundedCornerShape(18.dp))
     ) {
         Box(
             modifier = Modifier
@@ -433,7 +418,7 @@ private fun ProductCard(
 }
 
 @Composable
-private fun OrderCard(
+private fun OrderRow(
     order: MallOrder,
     onAdvance: () -> Unit,
     onDelete: () -> Unit
@@ -449,10 +434,7 @@ private fun OrderCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(CardBackground)
-            .border(1.dp, AppBorder, RoundedCornerShape(18.dp))
-            .padding(16.dp)
+            .padding(vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
@@ -473,14 +455,7 @@ private fun OrderCard(
             }
             PillTag(orderStatusLabel(order.status), statusColor)
         }
-        Spacer(Modifier.height(12.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(AppBorder)
-        )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "消耗 ${order.pointsCost} 积分",
@@ -498,22 +473,5 @@ private fun OrderCard(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun EmptyPanel(icon: ImageVector, text: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(CardBackground)
-            .border(1.dp, AppBorder, RoundedCornerShape(18.dp))
-            .padding(vertical = 36.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(icon, contentDescription = null, tint = BrandLighter, modifier = Modifier.size(40.dp))
-        Spacer(Modifier.height(10.dp))
-        EmptyState(text = text)
     }
 }

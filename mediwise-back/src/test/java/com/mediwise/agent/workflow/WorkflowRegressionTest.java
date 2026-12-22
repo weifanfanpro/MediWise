@@ -66,8 +66,7 @@ class WorkflowRegressionTest {
             for (String[] e : events) {
                 if (!"data".equals(e[0])) continue;
                 JSONObject obj = JSONUtil.parseObj(e[1]);
-                JSONObject v = obj.getJSONObject("v");
-                if (v == null) continue;
+                if (!(obj.get("v") instanceof JSONObject v)) continue;
                 JSONObject resp = v.getJSONObject("response");
                 if (resp != null) {
                     JSONArray frags = resp.getJSONArray("fragments");
@@ -111,12 +110,12 @@ class WorkflowRegressionTest {
         RedisUtil redisUtil = mock(RedisUtil.class);
         AiChatSessionMapper sessionMapper = mock(AiChatSessionMapper.class);
         return new WorkflowHandlerSupport(new WorkflowProperties(), new AiProperties(), redisUtil, sessionMapper,
-                mock(ConversationMessageService.class));
+                mock(ConversationMessageService.class), mock(com.mediwise.mapper.MedicineLibraryMapper.class));
     }
 
     @Test
     void chitchat_is_not_rejected() {
-        ChitchatHandler handler = new ChitchatHandler();
+        ChitchatHandler handler = new ChitchatHandler(new AgentPromptProperties());
         ChatWorkflowDispatcher.RouteResult result = handler.handle(context("你好"));
         assertFalse(result.handled());
         assertEquals(1, result.extraSystemMessages().size());

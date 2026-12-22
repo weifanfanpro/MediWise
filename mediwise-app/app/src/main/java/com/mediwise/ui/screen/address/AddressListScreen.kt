@@ -4,12 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,7 +18,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,69 +69,72 @@ fun AddressListScreen(
 
     LaunchedEffect(state.unauthorized) { if (state.unauthorized) onBack() }
 
-    Scaffold(
-        containerColor = AppBackground,
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onAdd,
-                containerColor = Brand,
-                contentColor = Color.White
-            ) { Text("＋ 新增地址") }
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            when {
-                state.loading && state.addresses.isEmpty() -> LoadingBox()
-                state.error != null && state.addresses.isEmpty() ->
-                    ErrorBox(message = state.error!!, onRetry = { viewModel.load() })
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    item {
-                        AppHeader(
-                            title = "收货地址",
-                            subtitle = "用于积分商城兑换配送",
-                            trailing = { TextButton(onClick = onBack) { Text("返回", color = TextTertiary) } }
+    // 不用 Scaffold，避免系统栏 inset 和标题栏 statusBarsPadding 叠两次，把整页顶下去。
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AppBackground)
+    ) {
+        when {
+            state.loading && state.addresses.isEmpty() -> LoadingBox()
+            state.error != null && state.addresses.isEmpty() ->
+                ErrorBox(message = state.error!!, onRetry = { viewModel.load() })
+            else -> LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    AppHeader(
+                        title = "收货地址",
+                        subtitle = "用于积分商城兑换配送",
+                        trailing = { TextButton(onClick = onBack) { Text("返回", color = TextTertiary) } }
+                    )
+                }
+                if (state.addresses.isEmpty()) {
+                    item { AppCard { EmptyState(text = "还没有收货地址", hint = "点击右下角新增") } }
+                } else {
+                    items(state.addresses, key = { it.addressId }) { addr ->
+                        AddressCard(
+                            address = addr,
+                            deleting = state.deletingId == addr.addressId,
+                            onEdit = { onEdit(addr) },
+                            onSetDefault = { viewModel.setDefault(addr) },
+                            onDelete = { viewModel.delete(addr) }
                         )
-                    }
-                    if (state.addresses.isEmpty()) {
-                        item { AppCard { EmptyState(text = "还没有收货地址", hint = "点击右下角新增") } }
-                    } else {
-                        items(state.addresses, key = { it.addressId }) { addr ->
-                            AddressCard(
-                                address = addr,
-                                deleting = state.deletingId == addr.addressId,
-                                onEdit = { onEdit(addr) },
-                                onSetDefault = { viewModel.setDefault(addr) },
-                                onDelete = { viewModel.delete(addr) }
-                            )
-                        }
                     }
                 }
             }
+        }
 
-            state.toast?.let { msg ->
-                LaunchedEffect(msg) {
-                    kotlinx.coroutines.delay(1600)
-                    viewModel.consumeToast()
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 90.dp)
-                        .background(TextPrimary.copy(alpha = 0.9f), RoundedCornerShape(20.dp))
-                        .padding(horizontal = 18.dp, vertical = 10.dp)
-                ) {
-                    Text(msg, style = MaterialTheme.typography.bodySmall, color = Color.White)
-                }
+        ExtendedFloatingActionButton(
+            onClick = onAdd,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 16.dp),
+            containerColor = Brand,
+            contentColor = Color.White
+        ) { Text("＋ 新增地址") }
+
+        state.toast?.let { msg ->
+            LaunchedEffect(msg) {
+                kotlinx.coroutines.delay(1600)
+                viewModel.consumeToast()
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 90.dp)
+                    .background(TextPrimary.copy(alpha = 0.9f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = Color.White)
             }
         }
     }

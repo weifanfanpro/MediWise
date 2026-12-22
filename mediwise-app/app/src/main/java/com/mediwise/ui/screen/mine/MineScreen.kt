@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.FamilyRestroom
@@ -90,11 +89,11 @@ fun MineScreen(
     onLoggedOut: () -> Unit,
     onOpenMedicineList: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenMissedStats: () -> Unit,
     onOpenPoints: () -> Unit,
     onOpenMall: () -> Unit,
     onOpenAddress: () -> Unit,
     onOpenAbout: () -> Unit,
-    onOpenHelp: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenFamily: () -> Unit,
     onOpenPharmacy: () -> Unit,
@@ -150,7 +149,7 @@ fun MineScreen(
                     items = listOf(
                         MineMenuItem(Icons.Filled.Medication, "我的药品", "管理家庭药箱", onOpenMedicineList),
                         MineMenuItem(Icons.Filled.History, "服药记录", "查看历史打卡", onOpenHistory),
-                        MineMenuItem(Icons.Outlined.BarChart, "漏服统计", "用药依从性分析", onOpenHistory),
+                        MineMenuItem(Icons.Outlined.BarChart, "漏服统计", "用药依从性分析", onOpenMissedStats),
                         MineMenuItem(Icons.Filled.Inventory2, "药品余量监控", "按用量估算可用天数", onOpenStock)
                     )
                 )
@@ -176,7 +175,6 @@ fun MineScreen(
                 MenuGroup(
                     title = "支持与关于",
                     items = listOf(
-                        MineMenuItem(Icons.AutoMirrored.Filled.HelpOutline, "帮助中心", "常见问题与用药提示", onOpenHelp),
                         MineMenuItem(Icons.Filled.Feedback, "意见反馈", "告诉我们你的建议", onOpenFeedback),
                         MineMenuItem(Icons.Filled.Info, "关于我们", "MediWise 智药助理", onOpenAbout)
                     )

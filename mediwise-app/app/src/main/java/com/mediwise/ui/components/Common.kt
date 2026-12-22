@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,11 +37,40 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mediwise.ui.theme.AppBorder
 import com.mediwise.ui.theme.Brand
+import com.mediwise.ui.theme.BrandLight
+import com.mediwise.ui.theme.BrandLighter
 import com.mediwise.ui.theme.BrandTint
 import com.mediwise.ui.theme.CardBackground
 import com.mediwise.ui.theme.TextPrimary
 import com.mediwise.ui.theme.TextSecondary
 import com.mediwise.ui.theme.TextTertiary
+
+/** 子页顶部氛围：浅蓝渐变 + 右上光斑，与「我的」页同一套底。 */
+@Composable
+fun PageAtmosphere() {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(BrandLighter.copy(alpha = 0.28f), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .size(240.dp)
+                .align(Alignment.TopEnd)
+                .offset(x = 80.dp, y = (-70).dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(listOf(BrandLight.copy(alpha = 0.28f), Color.Transparent))
+                )
+        )
+    }
+}
 
 /** 白色圆角卡片：轻阴影 + 大圆角，贴合 Material 3 surface。 */
 @Composable
@@ -192,6 +223,30 @@ fun ErrorBox(
             }
         }
     }
+}
+
+/** 子页标题：左标题、右文字返回，高度与附近药店页一致。 */
+@Composable
+fun SubpageHeader(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    trailing: @Composable (() -> Unit)? = null
+) {
+    AppHeader(
+        title = title,
+        modifier = modifier,
+        subtitle = subtitle,
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                trailing?.invoke()
+                TextButton(onClick = onBack) {
+                    Text("返回", color = TextTertiary)
+                }
+            }
+        }
+    )
 }
 
 /** 顶部页面标题栏：自带状态栏避让，背景由外层页面延伸进状态栏区域。 */

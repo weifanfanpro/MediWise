@@ -1,5 +1,8 @@
 package com.mediwise.ui.navigation
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -30,7 +33,6 @@ import com.mediwise.ui.screen.feedback.FeedbackScreen
 import com.mediwise.ui.screen.feedback.FeedbackViewModel
 import com.mediwise.ui.screen.history.HistoryScreen
 import com.mediwise.ui.screen.history.HistoryViewModel
-import com.mediwise.ui.screen.help.HelpScreen
 import com.mediwise.ui.screen.library.LibraryDetailScreen
 import com.mediwise.ui.screen.library.LibraryDetailViewModel
 import com.mediwise.ui.screen.library.LibraryScreen
@@ -57,10 +59,12 @@ import com.mediwise.ui.screen.reminder.ReminderSettingViewModel
 import com.mediwise.ui.screen.scan.ScanResultScreen
 import com.mediwise.ui.screen.scan.ScanResultViewModel
 import com.mediwise.ui.screen.scan.ScanViewModel
+import com.mediwise.ui.screen.splash.SplashScreen
 import com.mediwise.ui.screen.stock.StockScreen
 import com.mediwise.ui.screen.stock.StockViewModel
 
 object Routes {
+    const val SPLASH = "splash"
     const val LOGIN = "login"
     const val MAIN = "main"
     const val MEDICINE_LIST = "medicine/list"
@@ -68,6 +72,7 @@ object Routes {
     const val MEDICINE_DETAIL = "medicine/detail/{medicineId}"
     const val REMINDER_SETTING = "reminder/{medicineId}"
     const val HISTORY = "history"
+    const val MISSED = "history/missed"
     const val POINTS = "points"
     const val MALL = "mall"
     const val ADDRESS_LIST = "address/list"
@@ -76,7 +81,6 @@ object Routes {
     fun addressEdit(addressId: String? = null): String =
         if (addressId.isNullOrBlank()) ADDRESS_EDIT else "address/edit/$addressId"
     const val ABOUT = "about"
-    const val HELP = "help"
     const val PROFILE_EDIT = "profile/edit"
     const val LIBRARY = "library"
     const val LIBRARY_DETAIL = "library/detail/{libraryId}"
@@ -124,7 +128,8 @@ fun MediWiseNavHost() {
         .collectAsStateWithLifecycle(initialValue = navController.currentBackStackEntry)
     LaunchedEffect(isLoggedIn, currentRoute?.destination?.route) {
         val route = currentRoute?.destination?.route ?: return@LaunchedEffect
-        if (!isLoggedIn && route != Routes.LOGIN) {
+        // 欢迎页尚未决定去向，未登录时也不能提前踢到登录页
+        if (!isLoggedIn && route != Routes.LOGIN && route != Routes.SPLASH) {
             navController.navigate(Routes.LOGIN) {
                 // 清空整个回退栈，避免返回键回到已失效的页面
                 popUpTo(0) { inclusive = true }
@@ -145,7 +150,7 @@ fun MediWiseNavHost() {
 
     NavHost(
         navController = navController,
-        startDestination = Routes.LOGIN,
+        startDestination = Routes.SPLASH,
         enterTransition = {
             slideInHorizontally(
                 animationSpec = tween(280, easing = FastOutSlowInEasing),
@@ -171,7 +176,41 @@ fun MediWiseNavHost() {
             )
         }
     ) {
-        composable(Routes.LOGIN) {
+        composable(
+            route = Routes.SPLASH,
+            exitTransition = {
+                fadeOut(animationSpec = tween(420, easing = FastOutSlowInEasing)) +
+                    scaleOut(
+                        targetScale = 1.04f,
+                        animationSpec = tween(420, easing = FastOutSlowInEasing)
+                    )
+            }
+        ) {
+            SplashScreen(
+                onFinished = {
+                    // 已登录直接进主框架，避免欢迎页后再闪一下登录表单
+                    val dest = if (container.tokenStore.isLoggedIn) Routes.MAIN else Routes.LOGIN
+                    navController.navigate(dest) {
+                        popUpTo(Routes.SPLASH) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+            )
+        }
+
+        composable(
+            route = Routes.LOGIN,
+            enterTransition = {
+                if (initialState.destination.route == Routes.SPLASH) {
+                    fadeIn(animationSpec = tween(460, easing = FastOutSlowInEasing))
+                } else {
+                    slideInHorizontally(
+                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                        initialOffsetX = { it }
+                    )
+                }
+            }
+        ) {
             LoginScreen(
                 viewModel = loginViewModel,
                 onLoggedIn = {
@@ -187,7 +226,19 @@ fun MediWiseNavHost() {
             )
         }
 
-        composable(Routes.MAIN) {
+        composable(
+            route = Routes.MAIN,
+            enterTransition = {
+                if (initialState.destination.route == Routes.SPLASH) {
+                    fadeIn(animationSpec = tween(460, easing = FastOutSlowInEasing))
+                } else {
+                    slideInHorizontally(
+                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                        initialOffsetX = { it }
+                    )
+                }
+            }
+        ) {
             MainScreen(
                 onLoggedOut = {
                     val current = navController.currentDestination?.route
@@ -200,11 +251,11 @@ fun MediWiseNavHost() {
                 },
                 onOpenMedicineList = { navController.navigate(Routes.MEDICINE_LIST) },
                 onOpenHistory = { navController.navigate(Routes.HISTORY) },
+                onOpenMissedStats = { navController.navigate(Routes.MISSED) },
                 onOpenPoints = { navController.navigate(Routes.POINTS) },
                 onOpenMall = { navController.navigate(Routes.MALL) },
                 onOpenAddress = { navController.navigate(Routes.ADDRESS_LIST) },
                 onOpenAbout = { navController.navigate(Routes.ABOUT) },
-                onOpenHelp = { navController.navigate(Routes.HELP) },
                 onOpenProfile = { navController.navigate(Routes.PROFILE_EDIT) },
                 onOpenLibrary = { navController.navigate(Routes.LIBRARY) },
                 onOpenCamera = { navController.navigate(Routes.CAMERA) },
@@ -343,10 +394,34 @@ fun MediWiseNavHost() {
             val vm: HistoryViewModel = viewModel(
                 key = "history",
                 factory = viewModelFactory {
-                    initializer { HistoryViewModel(container.apiService) }
+                    initializer {
+                        HistoryViewModel(
+                            container.apiService,
+                            container.viewScopeStore.targetUserId(container.authRepository.accountId)
+                        )
+                    }
                 }
             )
             HistoryScreen(viewModel = vm, onBack = { navController.popBackStack() })
+        }
+
+        composable(Routes.MISSED) {
+            val vm: HistoryViewModel = viewModel(
+                key = "history-missed",
+                factory = viewModelFactory {
+                    initializer {
+                        HistoryViewModel(
+                            container.apiService,
+                            container.viewScopeStore.targetUserId(container.authRepository.accountId)
+                        )
+                    }
+                }
+            )
+            HistoryScreen(
+                viewModel = vm,
+                onBack = { navController.popBackStack() },
+                startOnMissed = true
+            )
         }
 
         composable(Routes.POINTS) {
@@ -424,10 +499,6 @@ fun MediWiseNavHost() {
 
         composable(Routes.ABOUT) {
             AboutScreen(onBack = { navController.popBackStack() })
-        }
-
-        composable(Routes.HELP) {
-            HelpScreen(onBack = { navController.popBackStack() })
         }
 
         composable(Routes.PROFILE_EDIT) {
