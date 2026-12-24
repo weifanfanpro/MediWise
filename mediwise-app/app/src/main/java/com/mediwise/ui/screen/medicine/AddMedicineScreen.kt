@@ -40,11 +40,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediwise.ui.components.AppHeader
+import com.mediwise.ui.components.MedicineRecipientSelector
 import com.mediwise.ui.components.PageAtmosphere
 import com.mediwise.ui.components.SuggestedSlotsPicker
 import com.mediwise.ui.components.ThinDivider
@@ -86,12 +88,18 @@ private val FREQUENCY_QUICK = listOf(1, 2, 3, 4)
 fun AddMedicineScreen(
     viewModel: AddMedicineViewModel,
     onBack: () -> Unit,
-    onSaved: (Long) -> Unit
+    onSaved: (id: Long, targetUserId: String?, targetLabel: String?) -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val recipientLabel = state.recipients.firstOrNull { it.userId == state.selectedRecipientId }?.label
 
     LaunchedEffect(state.unauthorized) { if (state.unauthorized) onBack() }
-    LaunchedEffect(state.savedId) { state.savedId?.let(onSaved) }
+    LaunchedEffect(state.savedId) {
+        state.savedId?.let { id ->
+            val label = state.recipients.firstOrNull { it.userId == state.savedTargetUserId }?.label
+            onSaved(id, state.savedTargetUserId, label)
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(AppBackground)) {
         PageAtmosphere()
@@ -115,6 +123,13 @@ fun AddMedicineScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
             ) {
+                MedicineRecipientSelector(
+                    recipients = state.recipients,
+                    selectedUserId = state.selectedRecipientId,
+                    onSelect = viewModel::onRecipientSelect
+                )
+                Spacer(Modifier.height(20.dp))
+
                 SectionLabel("基本信息")
                 FormField(
                     value = state.name,
@@ -322,14 +337,25 @@ fun AddMedicineScreen(
                     )
                 ) {
                     Text(
-                        text = if (state.saving) "保存中…" else "保存到药箱",
+                        text = when {
+                            state.saving -> "保存中…"
+                            state.selectedRecipientId != null && recipientLabel != null ->
+                                "保存到${recipientLabel}的药箱"
+                            else -> "保存到药箱"
+                        },
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "带 * 为必填；其余均可选填，保存后会同步建立药品档案。",
+                    text = if (state.selectedRecipientId != null && recipientLabel != null) {
+                        "药品将直接加入「${recipientLabel}」的药箱，不会出现在你自己的药箱中。"
+                    } else {
+                        "带 * 为必填；其余均可选填，保存后会同步建立药品档案。"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = TextTertiary,
                     modifier = Modifier.fillMaxWidth()

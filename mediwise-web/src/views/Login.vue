@@ -158,6 +158,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import BrandLogo from '@/components/BrandLogo.vue'
+import { ERROR_MESSAGES, toErrorMessage } from '@/utils/errorMessage'
 
 const router = useRouter()
 const appStore = useAppStore()
@@ -234,7 +235,7 @@ async function handleLogin() {
     await appStore.login(username, form.password)
     router.push('/dashboard')
   } catch (e) {
-    error.value = e.message === 'Network Error' ? '暂时无法连接后端服务，请稍后重试' : (e.message || '账号或密码有误，请重试')
+    error.value = toErrorMessage(e, ERROR_MESSAGES.LOGIN_FAILED)
     shake('password')
   } finally {
     loading.value = false

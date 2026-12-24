@@ -24,7 +24,8 @@ class MedicineHub(
  */
 class MedicineRepository(private val api: ApiService, private val tokenStore: TokenStore) {
 
-    suspend fun list(): List<UserMedicine> = apiCall(tokenStore) { api.listMedicines() }
+    suspend fun list(targetUserId: String? = null): List<UserMedicine> =
+        apiCall(tokenStore) { api.listMedicines(targetUserId) }
 
     suspend fun get(id: Long): UserMedicineDetail = apiCall(tokenStore) { api.getMedicine(id) }
 
@@ -46,7 +47,8 @@ class MedicineRepository(private val api: ApiService, private val tokenStore: To
         mealTiming: String? = null,
         suggestedSlots: String? = null,
         warnings: String? = null,
-        contraindications: String? = null
+        contraindications: String? = null,
+        targetUserId: String? = null
     ): UserMedicine = apiCall(tokenStore) {
         api.addMedicine(
             AddMedicineRequest(
@@ -63,7 +65,8 @@ class MedicineRepository(private val api: ApiService, private val tokenStore: To
                 suggestedSlots = suggestedSlots,
                 warnings = warnings,
                 contraindications = contraindications,
-                rule = rule
+                rule = rule,
+                targetUserId = targetUserId
             )
         )
     }
@@ -85,6 +88,9 @@ class ReminderRepository(private val api: ApiService, private val tokenStore: To
     suspend fun list(): List<Reminder> = apiCall(tokenStore) { api.listReminders() }
 
     suspend fun get(id: Long): Reminder = apiCall(tokenStore) { api.getReminder(id) }
+
+    suspend fun listByMedicine(userMedicineId: Long): List<Reminder> =
+        apiCall(tokenStore) { api.getRemindersByMedicine(userMedicineId) }
 
     suspend fun delete(id: Long) {
         apiCall(tokenStore) { api.deleteReminder(id) }

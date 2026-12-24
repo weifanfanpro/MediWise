@@ -1,5 +1,6 @@
 package com.mediwise.dto.request;
 
+import com.mediwise.common.exception.ExceptionMessageConstants;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -15,16 +16,16 @@ import java.util.List;
  */
 @Data
 public class CreateOrderRequest {
-    @NotBlank(message = "addressId不能为空")
+    @NotBlank(message = ExceptionMessageConstants.ADDRESS_ID_REQUIRED)
     private String addressId;
-    @NotEmpty(message = "商品列表不能为空")
+    @NotEmpty(message = ExceptionMessageConstants.PRODUCT_LIST_REQUIRED)
     private List<OrderItem> items;
 
     @Data
     public static class OrderItem {
-        @NotBlank(message = "productId不能为空")
+        @NotBlank(message = ExceptionMessageConstants.PRODUCT_ID_REQUIRED)
         private String productId;
-        @NotNull(message = "quantity不能为空")
+        @NotNull(message = ExceptionMessageConstants.QUANTITY_REQUIRED)
         private Integer quantity;
     }
 }

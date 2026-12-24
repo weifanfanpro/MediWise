@@ -17,6 +17,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.time.LocalDateTime;
 
 import static com.mediwise.common.constant.AppConstants.REDIS_USER_PROFILE;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * 用户资料服务实现。
@@ -44,7 +45,7 @@ public class UserServiceImpl implements UserService {
     private User requireUser(String userId) {
         User user = userMapper.selectById(userId);
         if (user == null) {
-            throw new BizException("用户不存在");
+            throw new BizException(USER_NOT_FOUND);
         }
         return user;
     }

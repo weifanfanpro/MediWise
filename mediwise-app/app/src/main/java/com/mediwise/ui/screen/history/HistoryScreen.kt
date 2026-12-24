@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediwise.ui.components.EmptyState
 import com.mediwise.ui.components.ErrorBox
+import com.mediwise.ui.components.FamilyScopeBanner
 import com.mediwise.ui.components.LoadingBox
 import com.mediwise.ui.components.PageAtmosphere
 import com.mediwise.ui.components.PillTag
@@ -79,7 +80,9 @@ private enum class HistoryPane { RECORDS, MISSED }
 fun HistoryScreen(
     viewModel: HistoryViewModel,
     onBack: () -> Unit,
-    startOnMissed: Boolean = false
+    startOnMissed: Boolean = false,
+    scopeLabel: String? = null,
+    scopeAvatarUrl: String? = null
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var pane by remember { mutableStateOf(if (startOnMissed) HistoryPane.MISSED else HistoryPane.RECORDS) }
@@ -110,6 +113,13 @@ fun HistoryScreen(
                         subtitle = if (pane == HistoryPane.MISSED) "本周一至今" else "最近 ${state.days} 天",
                         onBack = onBack
                     )
+                }
+
+                if (!scopeLabel.isNullOrBlank()) {
+                    item {
+                        FamilyScopeBanner(ownerLabel = scopeLabel, ownerAvatarUrl = scopeAvatarUrl)
+                        Spacer(Modifier.height(12.dp))
+                    }
                 }
 
                 item {

@@ -2,8 +2,8 @@ package com.mediwise.ui.screen.mine
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.mediwise.data.local.ViewScopeStore
-import com.mediwise.data.model.FamilyRelation
+import com.mediwise.data.model.MedicineRecipient
+import com.mediwise.data.model.buildMedicineRecipients
 import com.mediwise.data.repository.AuthRepository
 import com.mediwise.data.repository.FamilyRepository
 import com.mediwise.data.repository.HomeRepository
@@ -18,30 +18,23 @@ data class MineUiState(
     val accountId: String = "",
     val avatarUrl: String? = null,
     val points: Int? = null,
-    /** 当前视角标签：我自已 / 某位家人 */
-    val viewLabel: String = "我自己",
-    /** 是否正在查看家人 */
-    val viewingFamily: Boolean = false,
-    /** 可切换的视角列表 */
-    val viewOptions: List<ViewOption> = emptyList(),
-    val showViewDialog: Boolean = false,
+    /** 「用药管理」分组下方的 4 个页面查看谁的数据，null 表示我自己 */
+    val scopeOptions: List<MedicineRecipient> = listOf(MedicineRecipient(null, "我自己")),
+    val selectedScope: MedicineRecipient = MedicineRecipient(null, "我自己"),
     val toast: String? = null
 )
 
 class MineViewModel(
     private val authRepository: AuthRepository,
     private val homeRepository: HomeRepository,
-    private val familyRepository: FamilyRepository,
-    private val viewScopeStore: ViewScopeStore
+    private val familyRepository: FamilyRepository
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
         MineUiState(
             nickName = authRepository.nickName ?: "App用户",
             accountId = authRepository.accountId ?: "",
-            avatarUrl = authRepository.avatarUrl,
-            viewLabel = viewScopeStore.viewLabel ?: "我自己",
-            viewingFamily = !viewScopeStore.isSelfView(authRepository.accountId)
+            avatarUrl = authRepository.avatarUrl
         )
     )
     val state: StateFlow<MineUiState> = _state.asStateFlow()
@@ -56,55 +49,33 @@ class MineViewModel(
                     _state.update { it.copy(points = wallet.pointsBalance) }
                 }
 
-            // 拉取家人列表用于视角切换
             val relations = runCatching { familyRepository.relations() }.getOrDefault(emptyList())
-            val selfId = authRepository.accountId.orEmpty()
-            val options = if (selfId.isNotEmpty()) buildViewOptions(selfId, relations) else emptyList()
-
-            _state.update {
-                it.copy(
-                    nickName = authRepository.nickName ?: it.nickName,
-                    accountId = authRepository.accountId ?: it.accountId,
+            val options = buildMedicineRecipients(authRepository.accountId, relations)
+            _state.update { current ->
+                val nextScope = options.firstOrNull { it.userId == current.selectedScope.userId }
+                    ?: options.first()
+                current.copy(
+                    nickName = authRepository.nickName ?: current.nickName,
+                    accountId = authRepository.accountId ?: current.accountId,
                     avatarUrl = authRepository.avatarUrl,
-                    viewOptions = options,
-                    viewLabel = viewScopeStore.viewLabel ?: "我自己",
-                    viewingFamily = !viewScopeStore.isSelfView(selfId)
+                    scopeOptions = options,
+                    selectedScope = nextScope
                 )
             }
         }
     }
 
-    fun openViewDialog() {
-        if (_state.value.viewOptions.size <= 1) {
-            _state.update { it.copy(toast = "还没有绑定家人，去「家庭关怀」添加") }
-            return
-        }
-        _state.update { it.copy(showViewDialog = true) }
-    }
-
-    fun dismissViewDialog() = _state.update { it.copy(showViewDialog = false) }
-
-    fun selectView(option: ViewOption) {
-        val selfId = authRepository.accountId
-        if (option.isSelf) {
-            viewScopeStore.resetToSelf(selfId)
-        } else {
-            viewScopeStore.setView(option.userId, option.label)
-        }
-        _state.update {
-            it.copy(
-                showViewDialog = false,
-                viewLabel = option.label,
-                viewingFamily = !option.isSelf,
-                toast = if (option.isSelf) "已切回我自己" else "已切换至${option.label}"
-            )
+    fun selectScope(option: MedicineRecipient) {
+        _state.update { current ->
+            val matched = current.scopeOptions.firstOrNull { it.userId == option.userId }
+                ?: current.scopeOptions.first()
+            current.copy(selectedScope = matched)
         }
     }
 
     fun consumeToast() = _state.update { it.copy(toast = null) }
 
     fun logout() {
-        viewScopeStore.clear()
         authRepository.logout()
     }
 }

@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 data class HomeUiState(
     val loading: Boolean = true,
@@ -70,12 +72,12 @@ class HomeViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(loading = false, refreshing = false, unauthorized = true) }
             } catch (e: ApiException) {
-                _state.update { it.copy(loading = false, refreshing = false, error = e.message) }
+                _state.update { it.copy(loading = false, refreshing = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             } catch (e: NetworkException) {
-                _state.update { it.copy(loading = false, refreshing = false, error = e.message) }
+                _state.update { it.copy(loading = false, refreshing = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(loading = false, refreshing = false, error = e.message ?: "加载失败")
+                    it.copy(loading = false, refreshing = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED))
                 }
             }
         }
@@ -124,7 +126,7 @@ class HomeViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(takingId = null, unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(takingId = null, toast = e.message ?: "打卡失败") }
+                _state.update { it.copy(takingId = null, toast = e.toUserMessage(ErrorMessageConstants.CHECKIN_FAILED)) }
             }
         }
     }

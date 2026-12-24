@@ -93,7 +93,9 @@ interface ApiService {
     suspend fun addMedicineFromLibrary(@Path("libraryId") libraryId: Long): ApiResponse<UserMedicine>
 
     @GET("api/app/user-medicine/list")
-    suspend fun listMedicines(): ApiResponse<List<UserMedicine>>
+    suspend fun listMedicines(
+        @Query("targetUserId") targetUserId: String? = null
+    ): ApiResponse<List<UserMedicine>>
 
     @GET("api/app/user-medicine/{id}")
     suspend fun getMedicine(@Path("id") id: Long): ApiResponse<UserMedicineDetail>
@@ -117,6 +119,11 @@ interface ApiService {
 
     @GET("api/app/reminder/{id}")
     suspend fun getReminder(@Path("id") id: Long): ApiResponse<Reminder>
+
+    @GET("api/app/reminder/drug-detail-rule")
+    suspend fun getRemindersByMedicine(
+        @Query("userMedicineId") userMedicineId: Long
+    ): ApiResponse<List<Reminder>>
 
     @DELETE("api/app/reminder/{id}")
     suspend fun deleteReminder(@Path("id") id: Long): ApiResponse<Unit>

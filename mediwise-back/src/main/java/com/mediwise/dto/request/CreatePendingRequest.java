@@ -1,5 +1,6 @@
 package com.mediwise.dto.request;
 
+import com.mediwise.common.exception.ExceptionMessageConstants;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
@@ -14,9 +15,9 @@ import java.util.List;
  */
 @Data
 public class CreatePendingRequest {
-    @NotBlank(message = "ownerUserId不能为空")
+    @NotBlank(message = ExceptionMessageConstants.OWNER_USER_ID_REQUIRED)
     private String ownerUserId;
-    @NotBlank(message = "name不能为空")
+    @NotBlank(message = ExceptionMessageConstants.MEDICINE_NAME_REQUIRED)
     private String name;
     private Boolean isQuantifiable;
     private String doseText;

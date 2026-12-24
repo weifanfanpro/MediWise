@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static com.mediwise.common.constant.AppConstants.REDIS_PHARMACY_CACHE;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * {@inheritDoc}
@@ -42,7 +43,8 @@ public class PharmacyServiceImpl implements PharmacyService {
     @Override
     public List<Map<String, Object>> nearby(double lat, double lng, int radius) {
         if (!StringUtils.hasText(mapProperties.getBaiduAk())) {
-            throw new BizException("未配置百度地图 AK（mediwise.map.baidu-ak）");
+            log.error("未配置百度地图 AK（mediwise.map.baidu-ak）");
+            throw new BizException(MAP_SERVICE_UNAVAILABLE);
         }
 
         int searchRadius = radius > 0 ? radius : mapProperties.getDefaultRadiusMeters();
@@ -72,7 +74,7 @@ public class PharmacyServiceImpl implements PharmacyService {
             if (json.getInt("status") != 0) {
                 log.warn("百度地图返回异常 status={}, message={}",
                         json.getInt("status"), json.getStr("message"));
-                throw new BizException("地图服务异常");
+                throw new BizException(MAP_SERVICE_ERROR);
             }
 
             List<Map<String, Object>> pharmacies = new ArrayList<>();
@@ -102,7 +104,7 @@ public class PharmacyServiceImpl implements PharmacyService {
             throw e;
         } catch (Exception e) {
             log.error("查询附近药店失败", e);
-            throw new BizException("查询附近药店失败");
+            throw new BizException(NEARBY_PHARMACY_FAILED);
         }
     }
 }

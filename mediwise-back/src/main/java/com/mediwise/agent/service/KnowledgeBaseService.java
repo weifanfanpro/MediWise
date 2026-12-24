@@ -29,6 +29,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 /**
  * 依尼药品知识库：状态探测、结构化入库、文档列表、批量从药品库导入。
  *
@@ -69,14 +71,14 @@ public class KnowledgeBaseService {
     public Map<String, Object> ingestText(KnowledgeIngestRequest request) {
         ensureAgentEnabled();
         if (!StringUtils.hasText(request.getApprovalNumber())) {
-            throw new BizException("批准文号不能为空");
+            throw new BizException(APPROVAL_NUMBER_REQUIRED);
         }
         // 勾选「同时写药品库」且未指定关联时，先落药品库再入库
         maybeSyncMedicineLibrary(request);
         normalizeRequest(request);
         String body = buildIngestBody(request);
         if (!StringUtils.hasText(body)) {
-            throw new BizException("请至少填写商品名/通用名及一项药品资料或补充正文");
+            throw new BizException(KB_DOC_CONTENT_REQUIRED);
         }
 
         VectorStore vectorStore = requireVectorStore();
@@ -112,7 +114,7 @@ public class KnowledgeBaseService {
      */
     public Map<String, Object> ingestFromLibraryIds(List<Long> ids) {
         if (ids == null || ids.isEmpty()) {
-            throw new BizException("请选择要导入的药品");
+            throw new BizException(IMPORT_MEDICINES_REQUIRED);
         }
         ensureAgentEnabled();
         int ok = 0;
@@ -150,7 +152,7 @@ public class KnowledgeBaseService {
     public List<KnowledgeDocVO> listDocuments() {
         ensureAgentEnabled();
         if (!agentProperties.getRag().isEnabled()) {
-            throw new BizException("RAG 未启用，无法列出知识库文档");
+            throw new BizException(RAG_LIST_DISABLED);
         }
         String collection = agentProperties.getRag().getCollectionName();
         Map<String, Agg> byDoc = new LinkedHashMap<>();
@@ -236,10 +238,10 @@ public class KnowledgeBaseService {
     public Map<String, Object> deleteDocument(String docId) {
         ensureAgentEnabled();
         if (!agentProperties.getRag().isEnabled()) {
-            throw new BizException("RAG 未启用，无法删除知识库文档");
+            throw new BizException(RAG_DELETE_DISABLED);
         }
         if (!StringUtils.hasText(docId)) {
-            throw new BizException("文档 ID 不能为空");
+            throw new BizException(DOC_ID_REQUIRED);
         }
         String collection = agentProperties.getRag().getCollectionName();
         Long libraryId = null;
@@ -249,7 +251,7 @@ public class KnowledgeBaseService {
             // 兜底分组：末段为 Qdrant point id
             int sep = docId.lastIndexOf('|');
             if (sep < 0 || sep >= docId.length() - 1) {
-                throw new BizException("无法解析旧文档 ID");
+                throw new BizException(OLD_DOC_ID_INVALID);
             }
             String pointId = docId.substring(sep + 1);
             libraryId = findLibraryIdByPointId(collection, pointId);
@@ -260,7 +262,7 @@ public class KnowledgeBaseService {
         }
 
         if (deleted <= 0) {
-            throw new BizException("未找到对应文档，可能已删除");
+            throw new BizException(DOC_NOT_FOUND);
         }
         if (libraryId != null) {
             try {
@@ -293,7 +295,7 @@ public class KnowledgeBaseService {
             return;
         }
         if (!StringUtils.hasText(request.getTradeName()) && !StringUtils.hasText(request.getGenericName())) {
-            throw new BizException("同时写入药品库时请填写商品名称或通用名称");
+            throw new BizException(LIBRARY_WRITE_NAME_REQUIRED);
         }
         MedicineLibrary lib = new MedicineLibrary();
         lib.setTradeName(StringUtils.hasText(request.getTradeName())
@@ -317,7 +319,7 @@ public class KnowledgeBaseService {
         lib.setIsNationalDrug(request.getIsNationalDrug());
         medicineLibraryService.save(lib);
         if (lib.getId() == null) {
-            throw new BizException("写入药品库失败，未获得主键");
+            throw new BizException(LIBRARY_WRITE_NO_ID);
         }
         request.setLibraryId(lib.getId());
     }
@@ -348,12 +350,14 @@ public class KnowledgeBaseService {
         }
         HttpResponse resp = req.execute();
         if (!resp.isOk()) {
-            throw new BizException("列出知识库失败 HTTP " + resp.getStatus() + ": " + resp.body());
+            log.error("列出知识库失败 HTTP {}: {}", resp.getStatus(), resp.body());
+            throw new BizException(KNOWLEDGE_LIST_FAILED);
         }
         JSONObject root = JSONUtil.parseObj(resp.body());
         JSONObject result = root.getJSONObject("result");
         if (result == null) {
-            throw new BizException("列出知识库失败：响应无 result");
+            log.error("列出知识库返回无 result: {}", resp.body());
+            throw new BizException(KNOWLEDGE_LIST_FAILED);
         }
         return result;
     }
@@ -468,7 +472,8 @@ public class KnowledgeBaseService {
         }
         HttpResponse resp = req.execute();
         if (!resp.isOk()) {
-            throw new BizException("删除知识库失败 HTTP " + resp.getStatus() + ": " + resp.body());
+            log.error("删除知识库失败 HTTP {}: {}", resp.getStatus(), resp.body());
+            throw new BizException(KNOWLEDGE_DELETE_FAILED);
         }
     }
 
@@ -487,17 +492,20 @@ public class KnowledgeBaseService {
 
     private void ensureAgentEnabled() {
         if (!agentProperties.isEnabled()) {
-            throw new BizException("依尼 Agent 未启用（mediwise.agent.enabled=false）");
+            log.error("依尼 Agent 未启用（mediwise.agent.enabled=false）");
+            throw new BizException(AGENT_NOT_ENABLED);
         }
     }
 
     private VectorStore requireVectorStore() {
         if (!agentProperties.getRag().isEnabled()) {
-            throw new BizException("RAG 未启用：请在 mediwise-agent.yaml 配置 embedding 后将 mediwise.agent.rag.enabled 设为 true");
+            log.error("RAG 未启用：请在 mediwise-agent.yaml 配置 embedding 后将 mediwise.agent.rag.enabled 设为 true");
+            throw new BizException(RAG_CONFIG_INCOMPLETE);
         }
         VectorStore store = vectorStoreProvider.getIfAvailable();
         if (store == null) {
-            throw new BizException("向量库未装配，请检查 RAG / Qdrant / Embedding 配置后重启");
+            log.error("向量库未装配，请检查 RAG / Qdrant / Embedding 配置后重启");
+            throw new BizException(VECTOR_STORE_UNAVAILABLE);
         }
         return store;
     }

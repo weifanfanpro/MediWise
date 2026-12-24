@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { ERROR_MESSAGES, toErrorMessage } from './errorMessage'
 
 const service = axios.create({
   baseURL: import.meta.env.VITE_APP_API_BASE || '/api',
@@ -20,8 +21,9 @@ service.interceptors.response.use(
   (response) => {
     const res = response.data
     if (res.code !== 0) {
-      const err = new Error(res.message || '请求失败')
+      const err = new Error(toErrorMessage({ code: res.code, message: res.message }, ERROR_MESSAGES.OPERATION_FAILED))
       err.code = res.code
+      err.isBusinessError = true
       return Promise.reject(err)
     }
     return res.data
@@ -32,7 +34,11 @@ service.interceptors.response.use(
       localStorage.removeItem('admin_user')
       window.location.href = '/login'
     }
-    return Promise.reject(error)
+    const err = new Error(toErrorMessage(error, ERROR_MESSAGES.REQUEST_FAILED))
+    err.status = error?.response?.status
+    err.code = error?.code
+    err.cause = error
+    return Promise.reject(err)
   }
 )
 
@@ -69,7 +75,7 @@ export async function download(url, filename) {
     headers: token ? { Authorization: `Bearer ${token}` } : {}
   })
   if (!res.ok) {
-    throw new Error('下载失败')
+    throw new Error(toErrorMessage({ status: res.status }, ERROR_MESSAGES.DOWNLOAD_FAILED))
   }
   const blob = await res.blob()
   const a = document.createElement('a')

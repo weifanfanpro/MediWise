@@ -15,6 +15,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 @Service
 @RequiredArgsConstructor
 public class AdminProductServiceImpl implements AdminProductService {
@@ -31,7 +33,7 @@ public class AdminProductServiceImpl implements AdminProductService {
     public void save(Map<String, Object> body) {
         String name = str(body.get("name"));
         if (!StringUtils.hasText(name)) {
-            throw new BizException("商品名称不能为空");
+            throw new BizException(PRODUCT_NAME_REQUIRED);
         }
         String productId = str(body.get("productId"));
         MallProduct product;
@@ -68,11 +70,11 @@ public class AdminProductServiceImpl implements AdminProductService {
     @Override
     public String uploadCover(MultipartFile file) {
         if (file == null || file.isEmpty()) {
-            throw new BizException("请选择图片文件");
+            throw new BizException(IMAGE_SELECT_REQUIRED);
         }
         String contentType = file.getContentType();
         if (contentType == null || !contentType.startsWith("image/")) {
-            throw new BizException("仅支持上传图片");
+            throw new BizException(IMAGE_TYPE_ONLY);
         }
         return minioUtil.uploadMallImage(file, "temp");
     }

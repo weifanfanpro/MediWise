@@ -13,6 +13,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 /**
  * 管理端 App 用户管理服务实现。
  *
@@ -40,12 +42,12 @@ public class AdminUserServiceImpl implements AdminUserService {
     public void updateStatus(String id, Map<String, String> body) {
         User user = userMapper.selectById(id);
         if (user == null) {
-            throw new BizException("用户不存在");
+            throw new BizException(USER_NOT_FOUND);
         }
         // 与 App 一致：active 正常 / disabled 禁用（禁止登录）
         String newStatus = body.get("status");
         if (!"active".equals(newStatus) && !"disabled".equals(newStatus)) {
-            throw new BizException("无效的状态值，仅支持 active / disabled");
+            throw new BizException(STATUS_VALUE_ACTIVE_DISABLED);
         }
         user.setStatus(newStatus);
         user.setUpdatedAt(LocalDateTime.now());

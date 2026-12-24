@@ -1,5 +1,6 @@
 package com.mediwise.dto.request;
 
+import com.mediwise.common.exception.ExceptionMessageConstants;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
@@ -17,7 +18,7 @@ public class AddMedicineRequest {
     /** 已有 medicines 记录 ID（扫药 / 药品库场景）；为空则按下方字段新建 */
     private Long medicineId;
 
-    @NotBlank(message = "药品名称不能为空")
+    @NotBlank(message = ExceptionMessageConstants.MEDICINE_NAME_REQUIRED)
     private String name;
 
     /** 适应症 */
@@ -44,4 +45,6 @@ public class AddMedicineRequest {
     private String contraindications;
     /** 用户侧用药规则备注（写入 user_medicines.rule） */
     private String rule;
+    /** 可选家人用户 id：绑定后直接把药品加入对方药箱，为空则加入本人药箱 */
+    private String targetUserId;
 }

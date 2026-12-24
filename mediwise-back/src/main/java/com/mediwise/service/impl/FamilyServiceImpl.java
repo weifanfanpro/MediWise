@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static com.mediwise.common.constant.AppConstants.*;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * {@inheritDoc}
@@ -39,12 +40,12 @@ public class FamilyServiceImpl implements FamilyService {
     @Transactional
     public void bind(String userId, String targetUserId) {
         if (userId.equals(targetUserId)) {
-            throw new BizException("不能绑定自己");
+            throw new BizException(CANNOT_BIND_SELF);
         }
 
         User target = userMapper.selectById(targetUserId);
         if (target == null) {
-            throw new BizException("目标用户不存在");
+            throw new BizException(TARGET_USER_NOT_FOUND);
         }
 
         FamilyRelation existing = familyRelationMapper.selectOne(
@@ -52,7 +53,7 @@ public class FamilyServiceImpl implements FamilyService {
                         .eq(FamilyRelation::getOwnerUserId, userId)
                         .eq(FamilyRelation::getMemberUserId, targetUserId));
         if (existing != null) {
-            throw new BizException("已绑定该成员");
+            throw new BizException(ALREADY_BOUND_MEMBER);
         }
 
         FamilyRelation relation = new FamilyRelation();
@@ -107,10 +108,10 @@ public class FamilyServiceImpl implements FamilyService {
     public void unbind(String userId, Long relationId) {
         FamilyRelation relation = familyRelationMapper.selectById(relationId);
         if (relation == null) {
-            throw new BizException("关系不存在");
+            throw new BizException(RELATION_NOT_FOUND);
         }
         if (!relation.getOwnerUserId().equals(userId)) {
-            throw new BizException("无权解绑");
+            throw new BizException(PERMISSION_UNBIND);
         }
         familyRelationMapper.deleteById(relationId);
     }
@@ -158,13 +159,13 @@ public class FamilyServiceImpl implements FamilyService {
     public void activatePending(String userId, Long id) {
         FamilyPendingMedicine pending = pendingMedicineMapper.selectById(id);
         if (pending == null) {
-            throw new BizException("待激活药品不存在");
+            throw new BizException(FAMILY_PENDING_NOT_FOUND);
         }
         if (!pending.getOwnerUserId().equals(userId)) {
-            throw new BizException("无权操作");
+            throw new BizException(OPERATION_FORBIDDEN);
         }
         if (!PENDING_STATUS.equals(pending.getStatus())) {
-            throw new BizException("药品已处理");
+            throw new BizException(FAMILY_PENDING_PROCESSED);
         }
 
         UserMedicine userMedicine = new UserMedicine();
@@ -222,13 +223,13 @@ public class FamilyServiceImpl implements FamilyService {
     public void ignorePending(String userId, Long id) {
         FamilyPendingMedicine pending = pendingMedicineMapper.selectById(id);
         if (pending == null) {
-            throw new BizException("待激活药品不存在");
+            throw new BizException(FAMILY_PENDING_NOT_FOUND);
         }
         if (!pending.getOwnerUserId().equals(userId)) {
-            throw new BizException("无权操作");
+            throw new BizException(OPERATION_FORBIDDEN);
         }
         if (!PENDING_STATUS.equals(pending.getStatus())) {
-            throw new BizException("药品已处理");
+            throw new BizException(FAMILY_PENDING_PROCESSED);
         }
 
         pending.setStatus(IGNORED_STATUS);
@@ -242,13 +243,17 @@ public class FamilyServiceImpl implements FamilyService {
         if (actorUserId.equals(ownerUserId)) {
             return;
         }
-        FamilyRelation relation = familyRelationMapper.selectOne(
+        Long count = familyRelationMapper.selectCount(
                 new LambdaQueryWrapper<FamilyRelation>()
-                        .eq(FamilyRelation::getOwnerUserId, ownerUserId)
-                        .eq(FamilyRelation::getMemberUserId, actorUserId)
-                        .eq(FamilyRelation::getStatus, FAMILY_ACCEPTED));
-        if (relation == null) {
-            throw new BizException("无权访问该用户数据，请先绑定家庭关系");
+                        .eq(FamilyRelation::getStatus, FAMILY_ACCEPTED)
+                        .and(wrapper -> wrapper
+                                .eq(FamilyRelation::getOwnerUserId, ownerUserId)
+                                .eq(FamilyRelation::getMemberUserId, actorUserId)
+                                .or()
+                                .eq(FamilyRelation::getOwnerUserId, actorUserId)
+                                .eq(FamilyRelation::getMemberUserId, ownerUserId)));
+        if (count == null || count == 0) {
+            throw new BizException(PERMISSION_FAMILY_ACCESS);
         }
     }
 

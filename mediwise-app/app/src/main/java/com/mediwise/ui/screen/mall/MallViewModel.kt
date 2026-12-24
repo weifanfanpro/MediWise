@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 data class MallUiState(
     val loading: Boolean = true,
@@ -58,7 +60,7 @@ class MallViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(loading = false, unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, error = e.message ?: "加载失败") }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             }
         }
     }
@@ -92,7 +94,7 @@ class MallViewModel(
                 _state.update { it.copy(redeemingProductId = null, unauthorized = true) }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(redeemingProductId = null, toast = e.message ?: "兑换失败")
+                    it.copy(redeemingProductId = null, toast = e.toUserMessage(ErrorMessageConstants.REDEEM_FAILED))
                 }
             }
         }
@@ -106,7 +108,7 @@ class MallViewModel(
                 _state.update { it.copy(toast = "订单状态已更新") }
                 load()
             } catch (e: Exception) {
-                _state.update { it.copy(toast = e.message ?: "操作失败") }
+                _state.update { it.copy(toast = e.toUserMessage(ErrorMessageConstants.OPERATION_FAILED)) }
             }
         }
     }
@@ -117,7 +119,7 @@ class MallViewModel(
                 mallRepository.deleteOrder(order.orderId)
                 _state.update { it.copy(orders = it.orders.filter { o -> o.orderId != order.orderId }) }
             } catch (e: Exception) {
-                _state.update { it.copy(toast = e.message ?: "删除失败") }
+                _state.update { it.copy(toast = e.toUserMessage(ErrorMessageConstants.DELETE_FAILED)) }
             }
         }
     }

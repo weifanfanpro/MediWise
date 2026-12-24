@@ -1,5 +1,6 @@
 package com.mediwise.dto.request;
 
+import com.mediwise.common.exception.ExceptionMessageConstants;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
@@ -12,8 +13,8 @@ import lombok.Data;
  */
 @Data
 public class TakeMedicineRequest {
-    @NotNull(message = "reminderId不能为空")
+    @NotNull(message = ExceptionMessageConstants.REMINDER_ID_REQUIRED)
     private Long reminderId;
-    @NotBlank(message = "date不能为空")
+    @NotBlank(message = ExceptionMessageConstants.DATE_REQUIRED)
     private String date;
 }

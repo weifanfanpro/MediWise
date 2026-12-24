@@ -335,6 +335,7 @@ import SegmentedControl from '../components/SegmentedControl.vue'
 import SuggestedSlotsPicker from '../components/SuggestedSlotsPicker.vue'
 import { get, post, del } from '../utils/request'
 import { confirmDialog, alertDialog, toast } from '../utils/dialog'
+import { ERROR_MESSAGES, toErrorMessage } from '../utils/errorMessage'
 
 const usageOptions = [
   { value: 'oral', label: '口服' },
@@ -526,7 +527,7 @@ async function loadStatus() {
   try {
     status.value = await get('/admin/agent/knowledge/status')
   } catch (e) {
-    statusError.value = e.message || '状态拉取失败'
+    statusError.value = toErrorMessage(e, ERROR_MESSAGES.STATUS_LOAD_FAILED)
   } finally {
     loadingStatus.value = false
   }
@@ -545,7 +546,7 @@ async function loadDocs() {
       chunkCount: d.chunkCount ?? 0
     }))
   } catch (e) {
-    docsError.value = e.message || '文档列表拉取失败'
+    docsError.value = toErrorMessage(e, ERROR_MESSAGES.DOCS_LOAD_FAILED)
     docs.value = []
   } finally {
     loadingDocs.value = false
@@ -557,6 +558,7 @@ async function loadLibraries() {
     libraryOptions.value = (await get('/admin/medicine-library/list')) || []
   } catch (e) {
     console.error(e)
+    toast(toErrorMessage(e, ERROR_MESSAGES.LOAD_FAILED), { tone: 'danger' })
   }
 }
 
@@ -578,7 +580,7 @@ async function deleteDoc(row) {
     toast('已从知识库删除', { tone: 'success' })
     await loadDocs()
   } catch (e) {
-    await alertDialog('删除失败: ' + (e.message || '未知错误'), { title: '删除失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.DELETE_FAILED), { title: '删除失败', tone: 'danger' })
   } finally {
     deletingId.value = ''
   }
@@ -634,7 +636,7 @@ async function saveKnowledge() {
     await Promise.all([loadStatus(), loadDocs()])
   } catch (e) {
     ingestFailed.value = true
-    ingestMsg.value = e.message || '保存失败'
+    ingestMsg.value = toErrorMessage(e, ERROR_MESSAGES.SAVE_FAILED)
   } finally {
     ingesting.value = false
   }

@@ -42,6 +42,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.mediwise.MediWiseApplication
+import com.mediwise.data.model.MedicineRecipient
 import com.mediwise.ui.animation.CircularRevealHost
 import com.mediwise.ui.screen.chat.ChatScreen
 import com.mediwise.ui.screen.chat.ChatViewModel
@@ -81,9 +82,9 @@ private const val TAB_CHAT = 2
 @Composable
 fun MainScreen(
     onLoggedOut: () -> Unit,
-    onOpenMedicineList: () -> Unit,
-    onOpenHistory: () -> Unit,
-    onOpenMissedStats: () -> Unit,
+    onOpenMedicineList: (MedicineRecipient?) -> Unit,
+    onOpenHistory: (MedicineRecipient?) -> Unit,
+    onOpenMissedStats: (MedicineRecipient?) -> Unit,
     onOpenPoints: () -> Unit,
     onOpenMall: () -> Unit,
     onOpenAddress: () -> Unit,
@@ -92,7 +93,7 @@ fun MainScreen(
     onOpenLibrary: () -> Unit,
     onOpenFamily: () -> Unit,
     onOpenPharmacy: () -> Unit,
-    onOpenStock: () -> Unit,
+    onOpenStock: (MedicineRecipient?) -> Unit,
     onOpenFeedback: () -> Unit,
     onOpenCamera: () -> Unit,
     onOpenManualAdd: () -> Unit,
@@ -141,8 +142,7 @@ fun MainScreen(
                 MineViewModel(
                     container.authRepository,
                     container.homeRepository,
-                    container.familyRepository,
-                    container.viewScopeStore
+                    container.familyRepository
                 )
             }
         }

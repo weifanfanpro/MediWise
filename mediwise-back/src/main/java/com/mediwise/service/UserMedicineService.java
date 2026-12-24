@@ -16,9 +16,9 @@ import java.util.List;
 public interface UserMedicineService {
 
     /**
-     * 向药箱添加药品。
+     * 向药箱添加药品；request.targetUserId 非空且已绑定家人时加入对方药箱。
      *
-     * @param userId  当前用户
+     * @param userId  当前操作人
      * @param request 添加参数
      * @return 药箱条目
      */

@@ -16,6 +16,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 /**
  * 管理端药品库维护。
  * <p>{@code status} 表示是否已进知识库，由知识库入库标记，不再提供上下架开关。</p>
@@ -63,14 +65,14 @@ public class AdminMedicineLibraryController {
     @PostMapping("/upload-image")
     public R<Map<String, String>> uploadImage(@RequestParam("file") MultipartFile file) {
         if (file == null || file.isEmpty()) {
-            throw new BizException("请选择要上传的图片");
+            throw new BizException(UPLOAD_IMAGE_SELECT_REQUIRED);
         }
         String contentType = file.getContentType();
         if (contentType == null || !contentType.startsWith("image/")) {
-            throw new BizException("仅支持图片文件");
+            throw new BizException(IMAGE_FILE_ONLY);
         }
         if (file.getSize() > 5 * 1024 * 1024) {
-            throw new BizException("图片大小不能超过 5MB");
+            throw new BizException(IMAGE_SIZE_EXCEED_5MB);
         }
         return R.ok(Map.of("url", minioUtil.uploadMedicineImage(file)));
     }

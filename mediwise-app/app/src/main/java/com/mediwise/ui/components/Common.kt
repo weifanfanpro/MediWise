@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mediwise.data.remote.toSafeErrorMessage
 import com.mediwise.ui.theme.AppBorder
 import com.mediwise.ui.theme.Brand
 import com.mediwise.ui.theme.BrandLight
@@ -44,6 +45,7 @@ import com.mediwise.ui.theme.CardBackground
 import com.mediwise.ui.theme.TextPrimary
 import com.mediwise.ui.theme.TextSecondary
 import com.mediwise.ui.theme.TextTertiary
+import com.mediwise.data.remote.ErrorMessageConstants
 
 /** 子页顶部氛围：浅蓝渐变 + 右上光斑，与「我的」页同一套底。 */
 @Composable
@@ -208,7 +210,7 @@ fun ErrorBox(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = message,
+            text = message.toSafeErrorMessage(ErrorMessageConstants.LOAD_FAILED),
             style = MaterialTheme.typography.bodyMedium,
             color = TextTertiary,
             textAlign = TextAlign.Center

@@ -25,6 +25,7 @@ import java.util.Map;
 
 import static com.mediwise.common.constant.AppConstants.LIB_STATUS_IN_KB;
 import static com.mediwise.common.constant.AppConstants.LIB_STATUS_NOT_IN_KB;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * 公共药品资料库服务实现：App 只读检索与管理端写入。
@@ -70,7 +71,7 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
     public MedicineLibrary getById(Long id) {
         MedicineLibrary library = medicineLibraryMapper.selectById(id);
         if (library == null) {
-            throw new BizException("药品库条目不存在");
+            throw new BizException(LIBRARY_ITEM_NOT_FOUND);
         }
         return library;
     }
@@ -89,10 +90,10 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
     @Override
     public void save(MedicineLibrary body) {
         if (!StringUtils.hasText(body.getTradeName())) {
-            throw new BizException("药品商品名称不能为空");
+            throw new BizException(MEDICINE_PRODUCT_NAME_REQUIRED);
         }
         if (!StringUtils.hasText(body.getApprovalNumber())) {
-            throw new BizException("批准文号不能为空");
+            throw new BizException(APPROVAL_NUMBER_REQUIRED);
         }
         normalizeBeforeSave(body);
         LocalDateTime now = LocalDateTime.now();
@@ -100,7 +101,7 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
             // 更新时不覆盖知识库入驻标记（由入库流程维护）
             MedicineLibrary existing = medicineLibraryMapper.selectById(body.getId());
             if (existing == null) {
-                throw new BizException("药品不存在");
+                throw new BizException(MEDICINE_NOT_FOUND);
             }
             body.setStatus(existing.getStatus());
             body.setUpdatedAt(now);
@@ -122,7 +123,7 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
     public void markKnowledgeBase(Long id, boolean inKb) {
         MedicineLibrary drug = medicineLibraryMapper.selectById(id);
         if (drug == null) {
-            throw new BizException("药品不存在");
+            throw new BizException(MEDICINE_NOT_FOUND);
         }
         drug.setStatus(inKb ? LIB_STATUS_IN_KB : LIB_STATUS_NOT_IN_KB);
         drug.setUpdatedAt(LocalDateTime.now());
@@ -143,11 +144,11 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
     @Override
     public Map<String, Object> importExcel(MultipartFile file) {
         if (file == null || file.isEmpty()) {
-            throw new BizException("请上传 Excel 文件");
+            throw new BizException(EXCEL_FILE_REQUIRED);
         }
         String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase();
         if (!name.endsWith(".xlsx") && !name.endsWith(".xls")) {
-            throw new BizException("仅支持 .xlsx / .xls");
+            throw new BizException(EXCEL_FORMAT_UNSUPPORTED);
         }
 
         int success = 0;
@@ -158,7 +159,7 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
             ExcelReader reader = ExcelUtil.getReader(in);
             List<Map<String, Object>> rows = reader.readAll();
             if (rows == null || rows.isEmpty()) {
-                throw new BizException("Excel 无数据行");
+                throw new BizException(EXCEL_NO_ROWS);
             }
             int rowNum = 1;
             for (Map<String, Object> row : rows) {
@@ -183,7 +184,7 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
             throw e;
         } catch (Exception e) {
             log.warn("药品库 Excel 导入失败: {}", e.getMessage());
-            throw new BizException("解析 Excel 失败：" + e.getMessage());
+            throw new BizException(EXCEL_PARSE_FAILED);
         } finally {
             IoUtil.close(in);
         }

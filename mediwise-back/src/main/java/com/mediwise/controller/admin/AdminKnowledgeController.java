@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.Map;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 /**
  * 管理端：依尼药品知识库运维入口（状态 / 列表 / 文本入库）。
  *
@@ -53,7 +55,7 @@ public class AdminKnowledgeController {
     public R<Map<String, Object>> ingestFromLibrary(@RequestBody Map<String, Object> body) {
         Object raw = body.get("ids");
         if (!(raw instanceof List<?> list) || list.isEmpty()) {
-            throw new BizException("请选择要导入的药品");
+            throw new BizException(IMPORT_MEDICINES_REQUIRED);
         }
         List<Long> ids = list.stream()
                 .map(v -> Long.valueOf(String.valueOf(v)))

@@ -74,7 +74,8 @@ data class AddMedicineRequest(
     @SerializedName("suggestedSlots") val suggestedSlots: String? = null,
     @SerializedName("warnings") val warnings: String? = null,
     @SerializedName("contraindications") val contraindications: String? = null,
-    @SerializedName("rule") val rule: String? = null
+    @SerializedName("rule") val rule: String? = null,
+    @SerializedName("targetUserId") val targetUserId: String? = null
 )
 
 /** 提醒条目，对应后端 Reminder 实体。 */

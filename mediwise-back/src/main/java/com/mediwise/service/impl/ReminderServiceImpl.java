@@ -24,6 +24,7 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 import static com.mediwise.common.constant.AppConstants.*;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * {@inheritDoc}
@@ -52,10 +53,10 @@ public class ReminderServiceImpl implements ReminderService {
     public List<ReminderResponse> createPlan(String userId, CreateReminderPlanRequest request) {
         UserMedicine userMedicine = userMedicineMapper.selectById(request.getUserMedicineId());
         if (userMedicine == null) {
-            throw new BizException("药品不存在");
+            throw new BizException(MEDICINE_NOT_FOUND);
         }
         if (!userMedicine.getOwnerUserId().equals(userId)) {
-            throw new BizException("无权操作此药品");
+            throw new BizException(PERMISSION_OPERATE_MEDICINE);
         }
 
         // 先取旧提醒 id 清日志，再删提醒本身（顺序反了会导致旧 id 查不到）
@@ -132,7 +133,7 @@ public class ReminderServiceImpl implements ReminderService {
     private Reminder requireReminder(Long id) {
         Reminder reminder = reminderMapper.selectById(id);
         if (reminder == null) {
-            throw new BizException("提醒不存在");
+            throw new BizException(REMINDER_NOT_FOUND);
         }
         return reminder;
     }
@@ -142,7 +143,7 @@ public class ReminderServiceImpl implements ReminderService {
     public void delete(String userId, Long id) {
         Reminder reminder = requireReminder(id);
         if (!reminder.getOwnerUserId().equals(userId)) {
-            throw new BizException("无权删除此提醒");
+            throw new BizException(PERMISSION_DELETE_REMINDER);
         }
         reminderLogMapper.delete(
                 new LambdaQueryWrapper<ReminderLog>()
@@ -155,13 +156,13 @@ public class ReminderServiceImpl implements ReminderService {
     public Map<String, Object> takeMedicine(String userId, TakeMedicineRequest request) {
         Reminder reminder = requireReminder(request.getReminderId());
         if (!reminder.getOwnerUserId().equals(userId)) {
-            throw new BizException("无权操作此提醒");
+            throw new BizException(PERMISSION_OPERATE_REMINDER);
         }
 
         String today = ChinaTimeUtil.todayString();
         String date = request.getDate() == null ? today : request.getDate().trim();
         if (!today.equals(date)) {
-            throw new BizException("只能打卡当天的提醒");
+            throw new BizException(CHECKIN_TODAY_ONLY);
         }
 
         ReminderLog existing = reminderLogMapper.selectOne(
@@ -252,17 +253,17 @@ public class ReminderServiceImpl implements ReminderService {
      */
     private void assertWithinCheckInWindow(String reminderTime) {
         if (reminderTime == null || reminderTime.isBlank()) {
-            throw new BizException("提醒时间无效");
+            throw new BizException(REMINDER_TIME_INVALID);
         }
         String nowTime = ChinaTimeUtil.currentTimeString();
         long delta = ChinaTimeUtil.minutesBetween(reminderTime.trim(), nowTime);
         int ahead = Math.max(0, reminderProperties.getDueAheadMinutes());
         int grace = Math.max(0, reminderProperties.getOverdueAfterMinutes());
         if (delta < -ahead) {
-            throw new BizException("还未到服药时间，请于 " + reminderTime.trim() + " 前后" + ahead + "分钟内打卡");
+            throw new BizException(String.format(CHECKIN_NOT_DUE_TEMPLATE, reminderTime.trim(), ahead));
         }
         if (delta > grace) {
-            throw new BizException("已超过打卡窗口，本次提醒已逾期");
+            throw new BizException(CHECKIN_OVERDUE);
         }
     }
 

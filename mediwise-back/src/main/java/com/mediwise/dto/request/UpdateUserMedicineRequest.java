@@ -1,5 +1,6 @@
 package com.mediwise.dto.request;
 
+import com.mediwise.common.exception.ExceptionMessageConstants;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
@@ -12,7 +13,7 @@ import lombok.Data;
  */
 @Data
 public class UpdateUserMedicineRequest {
-    @NotBlank(message = "药品名称不能为空")
+    @NotBlank(message = ExceptionMessageConstants.MEDICINE_NAME_REQUIRED)
     private String name;
     private String indication;
     private String dosageSummary;

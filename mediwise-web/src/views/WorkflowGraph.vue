@@ -245,6 +245,7 @@ import WorkflowNode from '../components/WorkflowNode.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { get } from '../utils/request'
 import '@xyflow/vue/dist/style.css'
+import { ERROR_MESSAGES, toErrorMessage } from '../utils/errorMessage'
 
 const wfPageRef = ref(null)
 const isFullscreen = ref(false)
@@ -629,7 +630,7 @@ async function load() {
     await nextTick()
     if (nodesInitialized) await switchScene(activeScene.value)
   } catch (e) {
-    error.value = e.message || '加载工作流失败'
+    error.value = toErrorMessage(e, ERROR_MESSAGES.WORKFLOW_LOAD_FAILED)
   } finally {
     loading.value = false
   }

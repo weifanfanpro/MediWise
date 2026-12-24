@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 /** 登录页模式 */
 enum class AuthMode { LOGIN, REGISTER }
@@ -112,12 +114,12 @@ class LoginViewModel(private val authRepository: AuthRepository) : ViewModel() {
                 // 仅在此处发送一次跳转事件
                 _loggedIn.send(Unit)
             } catch (e: ApiException) {
-                _state.update { it.copy(loading = false, error = e.message) }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.OPERATION_FAILED)) }
             } catch (e: NetworkException) {
-                _state.update { it.copy(loading = false, error = e.message) }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.OPERATION_FAILED)) }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(loading = false, error = e.message ?: "操作失败，请重试")
+                    it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.OPERATION_FAILED))
                 }
             }
         }

@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 data class StockUiState(
     val loading: Boolean = true,
@@ -48,7 +50,7 @@ class StockViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(loading = false, unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, error = e.message ?: "加载失败") }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             }
         }
     }

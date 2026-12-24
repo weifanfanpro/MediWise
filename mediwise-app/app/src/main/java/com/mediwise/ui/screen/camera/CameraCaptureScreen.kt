@@ -132,7 +132,7 @@ fun CameraCaptureScreen(
                     preview,
                     imageCapture
                 )
-            }.onFailure { error = "相机启动失败：${it.message}" }
+            }.onFailure { error = "相机启动失败，请检查相机权限后重试" }
         }, ContextCompat.getMainExecutor(context))
 
         onDispose {
@@ -174,7 +174,7 @@ fun CameraCaptureScreen(
                     file.delete()
                     mainExecutor.execute {
                         capturing = false
-                        error = "拍照失败：${exception.message}"
+                        error = "拍照失败，请重试"
                     }
                 }
             }

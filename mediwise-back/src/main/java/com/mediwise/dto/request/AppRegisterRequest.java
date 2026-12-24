@@ -1,5 +1,6 @@
 package com.mediwise.dto.request;
 
+import com.mediwise.common.exception.ExceptionMessageConstants;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -18,16 +19,16 @@ import lombok.Data;
 public class AppRegisterRequest {
 
     /** 登录账号，4-32 位字母、数字或下划线 */
-    @NotBlank(message = "账号不能为空")
-    @Pattern(regexp = "^[a-zA-Z0-9_]{4,32}$", message = "账号需为 4-32 位字母、数字或下划线")
+    @NotBlank(message = ExceptionMessageConstants.ACCOUNT_NOT_BLANK)
+    @Pattern(regexp = "^[a-zA-Z0-9_]{4,32}$", message = ExceptionMessageConstants.ACCOUNT_PATTERN_HINT)
     private String account;
 
     /** 登录密码明文，6-32 位 */
-    @NotBlank(message = "密码不能为空")
-    @Size(min = 6, max = 32, message = "密码长度需为 6-32 位")
+    @NotBlank(message = ExceptionMessageConstants.PASSWORD_NOT_BLANK)
+    @Size(min = 6, max = 32, message = ExceptionMessageConstants.PASSWORD_SIZE_HINT)
     private String password;
 
     /** 昵称，选填；不填时以账号名作为默认昵称 */
-    @Size(max = 64, message = "昵称过长")
+    @Size(max = 64, message = ExceptionMessageConstants.NICKNAME_TOO_LONG)
     private String nickName;
 }

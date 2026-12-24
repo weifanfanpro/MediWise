@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 /** 详情页编辑草稿：药档字段 + 药箱备注(rule)。 */
 data class MedicineEditDraft(
@@ -53,14 +55,17 @@ data class MedicineDetailUiState(
     val error: String? = null,
     val toast: String? = null,
     val unauthorized: Boolean = false,
-    val deleted: Boolean = false
+    val deleted: Boolean = false,
+    /** 非本人药箱（查看绑定家人）时只读展示 */
+    val readOnly: Boolean = false
 )
 
 class MedicineDetailViewModel(
     private val medicineId: Long,
     private val medicineRepository: MedicineRepository,
     private val reminderRepository: ReminderRepository,
-    private val notifier: ReminderNotifier? = null
+    private val notifier: ReminderNotifier? = null,
+    private val currentUserId: String? = null
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(MedicineDetailUiState())
@@ -71,14 +76,18 @@ class MedicineDetailViewModel(
         viewModelScope.launch {
             try {
                 val medicineDeferred = async { medicineRepository.get(medicineId) }
-                val remindersDeferred = async { reminderRepository.list() }
+                val remindersDeferred = async { reminderRepository.listByMedicine(medicineId) }
                 val medicine = medicineDeferred.await()
-                val reminders = remindersDeferred.await().filter { it.userMedicineId == medicineId }
+                val reminders = remindersDeferred.await()
+                val readOnly = currentUserId != null &&
+                    medicine.ownerUserId != null &&
+                    medicine.ownerUserId != currentUserId
                 _state.update {
                     it.copy(
                         loading = false,
                         medicine = medicine,
                         reminders = reminders,
+                        readOnly = readOnly,
                         // 非编辑态时用最新数据刷新草稿底稿
                         draft = if (it.editing) it.draft else medicine.toDraft()
                     )
@@ -86,16 +95,17 @@ class MedicineDetailViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(loading = false, unauthorized = true) }
             } catch (e: ApiException) {
-                _state.update { it.copy(loading = false, error = e.message) }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             } catch (e: NetworkException) {
-                _state.update { it.copy(loading = false, error = e.message) }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, error = e.message ?: "加载失败") }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             }
         }
     }
 
     fun startEdit() {
+        if (_state.value.readOnly) return
         val med = _state.value.medicine ?: return
         _state.update { it.copy(editing = true, draft = med.toDraft(), error = null) }
     }
@@ -137,7 +147,7 @@ class MedicineDetailViewModel(
     fun save() {
         val s = _state.value
         val draft = s.draft
-        if (!draft.canSave || s.saving) return
+        if (s.readOnly || !draft.canSave || s.saving) return
         _state.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             try {
@@ -175,16 +185,17 @@ class MedicineDetailViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(saving = false, unauthorized = true) }
             } catch (e: ApiException) {
-                _state.update { it.copy(saving = false, error = e.message) }
+                _state.update { it.copy(saving = false, error = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED)) }
             } catch (e: NetworkException) {
-                _state.update { it.copy(saving = false, error = e.message) }
+                _state.update { it.copy(saving = false, error = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED)) }
             } catch (e: Exception) {
-                _state.update { it.copy(saving = false, error = e.message ?: "保存失败") }
+                _state.update { it.copy(saving = false, error = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED)) }
             }
         }
     }
 
     fun delete() {
+        if (_state.value.readOnly) return
         viewModelScope.launch {
             try {
                 val reminderIds = _state.value.reminders.map { it.id }
@@ -194,7 +205,7 @@ class MedicineDetailViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(error = e.message ?: "删除失败") }
+                _state.update { it.copy(error = e.toUserMessage(ErrorMessageConstants.DELETE_FAILED)) }
             }
         }
     }

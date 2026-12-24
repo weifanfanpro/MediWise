@@ -134,6 +134,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import DataTable from '../components/DataTable.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { get } from '@/utils/request'
+import { ERROR_MESSAGES, toErrorMessage } from '@/utils/errorMessage'
 
 const feedback = ref([])
 const searchQuery = ref('')
@@ -229,6 +230,7 @@ onMounted(async () => {
     feedback.value = await get('/admin/feedbacks')
   } catch (e) {
     console.error('加载反馈失败:', e)
+    toast(toErrorMessage(e, ERROR_MESSAGES.LOAD_FAILED), { tone: 'danger' })
   }
 })
 </script>

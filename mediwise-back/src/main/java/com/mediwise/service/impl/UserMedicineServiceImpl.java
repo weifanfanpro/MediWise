@@ -25,6 +25,8 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 /**
  * {@inheritDoc}
  * <p>实现：药箱条目与关联药档的增删改查，删除时级联提醒与日志。</p>
@@ -48,12 +50,12 @@ public class UserMedicineServiceImpl implements UserMedicineService {
     public UserMedicine addFromLibrary(String userId, Long libraryId) {
         MedicineLibrary lib = medicineLibraryMapper.selectById(libraryId);
         if (lib == null) {
-            throw new BizException("药品库中不存在该药品");
+            throw new BizException(LIBRARY_MEDICINE_NOT_FOUND);
         }
         AddMedicineRequest req = new AddMedicineRequest();
         req.setName(StringUtils.hasText(lib.getTradeName()) ? lib.getTradeName().trim() : lib.getGenericName());
         if (!StringUtils.hasText(req.getName())) {
-            throw new BizException("药品名称为空");
+            throw new BizException(MEDICINE_NAME_EMPTY);
         }
         req.setIndication(lib.getIndication());
         req.setDosageSummary(lib.getDosageSummary());
@@ -73,11 +75,12 @@ public class UserMedicineServiceImpl implements UserMedicineService {
     @Override
     @Transactional
     public UserMedicine add(String userId, AddMedicineRequest request) {
+        String ownerUserId = familyService.resolveOwnerUserId(userId, request.getTargetUserId());
         // 去重：同 owner + 同 medicineId 不重复创建
         if (request.getMedicineId() != null) {
             UserMedicine existing = userMedicineMapper.selectOne(
                     new LambdaQueryWrapper<UserMedicine>()
-                            .eq(UserMedicine::getOwnerUserId, userId)
+                            .eq(UserMedicine::getOwnerUserId, ownerUserId)
                             .eq(UserMedicine::getMedicineId, request.getMedicineId()));
             if (existing != null) {
                 return existing;
@@ -87,7 +90,7 @@ public class UserMedicineServiceImpl implements UserMedicineService {
         if (request.getMedicineId() == null && request.getName() != null) {
             UserMedicine existing = userMedicineMapper.selectOne(
                     new LambdaQueryWrapper<UserMedicine>()
-                            .eq(UserMedicine::getOwnerUserId, userId)
+                            .eq(UserMedicine::getOwnerUserId, ownerUserId)
                             .eq(UserMedicine::getName, request.getName()));
             if (existing != null) {
                 return existing;
@@ -103,7 +106,7 @@ public class UserMedicineServiceImpl implements UserMedicineService {
         }
 
         UserMedicine medicine = new UserMedicine();
-        medicine.setOwnerUserId(userId);
+        medicine.setOwnerUserId(ownerUserId);
         medicine.setActorUserId(userId);
         medicine.setMedicineId(medicineId);
         medicine.setName(request.getName());
@@ -163,7 +166,7 @@ public class UserMedicineServiceImpl implements UserMedicineService {
     public UserMedicine getById(Long id) {
         UserMedicine medicine = userMedicineMapper.selectById(id);
         if (medicine == null) {
-            throw new BizException("药品不存在");
+            throw new BizException(MEDICINE_NOT_FOUND);
         }
         return medicine;
     }
@@ -198,7 +201,7 @@ public class UserMedicineServiceImpl implements UserMedicineService {
     public UserMedicineDetailVO update(String userId, Long id, UpdateUserMedicineRequest request) {
         UserMedicine um = getById(id);
         if (!um.getOwnerUserId().equals(userId)) {
-            throw new BizException("无权修改此药品");
+            throw new BizException(PERMISSION_MODIFY_MEDICINE);
         }
 
         String name = request.getName().trim();
@@ -293,7 +296,7 @@ public class UserMedicineServiceImpl implements UserMedicineService {
     public void delete(String userId, Long id) {
         UserMedicine medicine = getById(id);
         if (!medicine.getOwnerUserId().equals(userId)) {
-            throw new BizException("无权删除此药品");
+            throw new BizException(PERMISSION_DELETE_MEDICINE);
         }
 
         List<Reminder> reminders = reminderMapper.selectList(

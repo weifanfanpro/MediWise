@@ -15,6 +15,8 @@ import org.springframework.web.multipart.MultipartFile;
 import java.util.HashMap;
 import java.util.Map;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 /**
  * App 端药品识别与药档维护接口，前缀 {@code /api/app/medicine}。
  *
@@ -46,7 +48,7 @@ public class MedicineController {
         MultipartFile[] payload = files;
         if (payload == null || payload.length == 0) {
             if (file == null || file.isEmpty()) {
-                throw new BizException("请上传药品图片");
+                throw new BizException(MEDICINE_IMAGE_REQUIRED);
             }
             payload = new MultipartFile[]{file};
         }

@@ -12,14 +12,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,24 +30,30 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalPharmacy
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,25 +65,26 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.mediwise.common.MediaUrls
+import com.mediwise.data.model.MedicineRecipient
 import com.mediwise.ui.components.AppCard
 import com.mediwise.ui.components.AppHeader
 import com.mediwise.ui.components.FluidGlassBackground
+import com.mediwise.ui.components.RecipientAvatar
 import com.mediwise.ui.components.ThinDivider
 import com.mediwise.ui.theme.AppBackground
 import com.mediwise.ui.theme.AppBorder
 import com.mediwise.ui.theme.Brand
 import com.mediwise.ui.theme.BrandLight
 import com.mediwise.ui.theme.BrandLighter
-import com.mediwise.ui.theme.BrandTint
 import com.mediwise.ui.theme.Danger
 import com.mediwise.ui.theme.TextPrimary
 import com.mediwise.ui.theme.TextSecondary
 import com.mediwise.ui.theme.TextTertiary
-import com.mediwise.ui.theme.Warning
 
 private const val ENTER_MS = 420
 private const val ENTER_STAGGER_MS = 70
@@ -87,9 +97,9 @@ private const val ENTER_STAGGER_MS = 70
 fun MineScreen(
     viewModel: MineViewModel,
     onLoggedOut: () -> Unit,
-    onOpenMedicineList: () -> Unit,
-    onOpenHistory: () -> Unit,
-    onOpenMissedStats: () -> Unit,
+    onOpenMedicineList: (MedicineRecipient?) -> Unit,
+    onOpenHistory: (MedicineRecipient?) -> Unit,
+    onOpenMissedStats: (MedicineRecipient?) -> Unit,
     onOpenPoints: () -> Unit,
     onOpenMall: () -> Unit,
     onOpenAddress: () -> Unit,
@@ -97,7 +107,7 @@ fun MineScreen(
     onOpenProfile: () -> Unit,
     onOpenFamily: () -> Unit,
     onOpenPharmacy: () -> Unit,
-    onOpenStock: () -> Unit,
+    onOpenStock: (MedicineRecipient?) -> Unit,
     onOpenFeedback: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -116,16 +126,7 @@ fun MineScreen(
                 .padding(horizontal = 16.dp)
         ) {
             EnterItem(enterState, 0) {
-                Column {
-                    AppHeader(title = "我的")
-
-                    // 视角切换条
-                    ViewScopeBar(
-                        viewingFamily = state.viewingFamily,
-                        viewLabel = state.viewLabel,
-                        onClick = viewModel::openViewDialog
-                    )
-                }
+                AppHeader(title = "我的")
             }
 
             Spacer(Modifier.height(14.dp))
@@ -144,13 +145,39 @@ fun MineScreen(
             Spacer(Modifier.height(20.dp))
 
             EnterItem(enterState, 2) {
+                val scope = state.selectedScope
                 MenuGroup(
                     title = "用药管理",
+                    scopeOwner = scope.takeIf { it.userId != null },
+                    onResetScope = {
+                        state.scopeOptions.firstOrNull { it.userId == null }
+                            ?.let(viewModel::selectScope)
+                    },
+                    trailing = {
+                        MedicineScopeSelector(
+                            options = state.scopeOptions,
+                            selected = scope,
+                            onSelect = viewModel::selectScope,
+                            onManageFamily = onOpenFamily
+                        )
+                    },
                     items = listOf(
-                        MineMenuItem(Icons.Filled.Medication, "我的药品", "管理家庭药箱", onOpenMedicineList),
-                        MineMenuItem(Icons.Filled.History, "服药记录", "查看历史打卡", onOpenHistory),
-                        MineMenuItem(Icons.Outlined.BarChart, "漏服统计", "用药依从性分析", onOpenMissedStats),
-                        MineMenuItem(Icons.Filled.Inventory2, "药品余量监控", "按用量估算可用天数", onOpenStock)
+                        MineMenuItem(
+                            Icons.Filled.Medication, "我的药品", "管理家庭药箱",
+                            onClick = { onOpenMedicineList(scope.takeIf { it.userId != null }) }
+                        ),
+                        MineMenuItem(
+                            Icons.Filled.History, "服药记录", "查看历史打卡",
+                            onClick = { onOpenHistory(scope.takeIf { it.userId != null }) }
+                        ),
+                        MineMenuItem(
+                            Icons.Outlined.BarChart, "漏服统计", "用药依从性分析",
+                            onClick = { onOpenMissedStats(scope.takeIf { it.userId != null }) }
+                        ),
+                        MineMenuItem(
+                            Icons.Filled.Inventory2, "药品余量监控", "按用量估算可用天数",
+                            onClick = { onOpenStock(scope.takeIf { it.userId != null }) }
+                        )
                     )
                 )
             }
@@ -219,15 +246,6 @@ fun MineScreen(
             Spacer(Modifier.height(32.dp))
         }
 
-        if (state.showViewDialog) {
-            ViewSwitchDialog(
-                options = state.viewOptions,
-                currentUserId = state.viewOptions.firstOrNull { it.label == state.viewLabel }?.userId,
-                onSelect = viewModel::selectView,
-                onDismiss = viewModel::dismissViewDialog
-            )
-        }
-
         state.toast?.let { msg ->
             LaunchedEffect(msg) {
                 kotlinx.coroutines.delay(1600)
@@ -247,51 +265,104 @@ fun MineScreen(
     }
 }
 
-/** 当前视角切换条。 */
+/** 用药管理分组标题右侧的范围选择器：只影响下方 4 个入口。 */
 @Composable
-private fun ViewScopeBar(
-    viewingFamily: Boolean,
-    viewLabel: String,
-    onClick: () -> Unit
+private fun MedicineScopeSelector(
+    options: List<MedicineRecipient>,
+    selected: MedicineRecipient,
+    onSelect: (MedicineRecipient) -> Unit,
+    onManageFamily: () -> Unit
 ) {
-    val tint = if (viewingFamily) Warning else Brand
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.85f))
-            .border(1.dp, AppBorder, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .semantics { contentDescription = "切换查看视角" },
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = if (viewingFamily) Icons.Filled.FamilyRestroom else Icons.Filled.Person,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = "当前视角",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = viewLabel,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (viewingFamily) Warning else TextPrimary,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f)
-        )
-        Icon(
-            imageVector = Icons.Filled.SwapHoriz,
-            contentDescription = null,
-            tint = Brand,
-            modifier = Modifier.size(20.dp)
-        )
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { expanded = true }
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = "切换用药管理查看范围，当前为${selected.label}" },
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                modifier = Modifier
+                    .background(Color.White, RoundedCornerShape(14.dp))
+                    .border(1.dp, AppBorder, RoundedCornerShape(14.dp))
+                    .padding(start = 5.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RecipientAvatar(
+                    label = selected.label,
+                    avatarUrl = selected.avatarUrl,
+                    size = 24.dp,
+                    isSelf = selected.userId == null
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = selected.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 96.dp)
+                )
+                Spacer(Modifier.width(3.dp))
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = TextTertiary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                val isSelected = option.userId == selected.userId
+                DropdownMenuItem(
+                    leadingIcon = {
+                        RecipientAvatar(
+                            label = option.label,
+                            avatarUrl = option.avatarUrl,
+                            size = 28.dp,
+                            isSelf = option.userId == null
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = option.label,
+                            color = if (isSelected) Brand else TextPrimary,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = Brand,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    }
+                )
+            }
+            ThinDivider()
+            DropdownMenuItem(
+                text = {
+                    Text("绑定 / 管理家人", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                },
+                onClick = {
+                    expanded = false
+                    onManageFamily()
+                }
+            )
+        }
     }
 }
 
@@ -315,6 +386,7 @@ private fun ProfileHeroCard(
             )
             .clip(RoundedCornerShape(22.dp))
             .background(Brush.linearGradient(listOf(Brand, BrandLight)))
+            .border(1.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
             .semantics { contentDescription = "编辑个人资料" }
     ) {
@@ -325,8 +397,9 @@ private fun ProfileHeroCard(
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            Brand.copy(alpha = 0.12f),
-                            Color.Transparent
+                            Color(0xFF1F6FE0).copy(alpha = 0.36f),
+                            Color(0xFF2B8AEE).copy(alpha = 0.12f),
+                            Color(0xFF1F6FE0).copy(alpha = 0.24f)
                         )
                     )
                 )
@@ -402,16 +475,66 @@ private data class MineMenuItem(
 )
 
 @Composable
-private fun MenuGroup(title: String, items: List<MineMenuItem>) {
+private fun MenuGroup(
+    title: String,
+    items: List<MineMenuItem>,
+    trailing: @Composable (() -> Unit)? = null,
+    scopeOwner: MedicineRecipient? = null,
+    onResetScope: () -> Unit = {}
+) {
     Column {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = TextSecondary,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
-        )
-        AppCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = TextSecondary,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            trailing?.invoke()
+        }
+        AppCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+            if (scopeOwner != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RecipientAvatar(
+                        label = scopeOwner.label,
+                        avatarUrl = scopeOwner.avatarUrl,
+                        size = 32.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = scopeOwner.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "下方 4 个功能正在查看对方数据",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary
+                        )
+                    }
+                    TextButton(
+                        onClick = onResetScope,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text("切回自己", color = Brand, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                ThinDivider()
+            }
             items.forEachIndexed { index, item ->
                 if (index > 0) {
                     ThinDivider(modifier = Modifier.padding(start = 34.dp))

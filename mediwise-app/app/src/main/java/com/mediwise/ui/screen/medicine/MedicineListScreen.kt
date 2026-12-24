@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mediwise.data.model.UserMedicine
 import com.mediwise.ui.components.EmptyState
 import com.mediwise.ui.components.ErrorBox
+import com.mediwise.ui.components.FamilyScopeBanner
 import com.mediwise.ui.components.LoadingBox
 import com.mediwise.ui.components.PageAtmosphere
 import com.mediwise.ui.components.SubpageHeader
@@ -62,9 +63,12 @@ fun MedicineListScreen(
     viewModel: MedicineListViewModel,
     onBack: () -> Unit,
     onAdd: () -> Unit,
-    onOpenDetail: (Long) -> Unit
+    onOpenDetail: (Long) -> Unit,
+    scopeLabel: String? = null,
+    scopeAvatarUrl: String? = null
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isFamilyScope = !scopeLabel.isNullOrBlank()
 
     LaunchedEffect(Unit) { viewModel.load() }
     LaunchedEffect(state.unauthorized) { if (state.unauthorized) onBack() }
@@ -89,7 +93,7 @@ fun MedicineListScreen(
             ) {
                 item {
                     SubpageHeader(
-                        title = "我的药品",
+                        title = if (isFamilyScope) "${scopeLabel}的药品" else "我的药品",
                         subtitle = "共 ${state.medicines.size} 种",
                         onBack = onBack,
                         trailing = {
@@ -98,6 +102,17 @@ fun MedicineListScreen(
                             }
                         }
                     )
+                }
+
+                scopeLabel?.let { label ->
+                    item {
+                        FamilyScopeBanner(
+                            ownerLabel = label,
+                            ownerAvatarUrl = scopeAvatarUrl,
+                            hint = "仅查看药箱与提醒，添加药品请使用下方按钮"
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
                 }
 
                 if (state.medicines.isEmpty()) {
@@ -114,6 +129,7 @@ fun MedicineListScreen(
                         MedicineRow(
                             medicine = medicine,
                             deleting = state.deletingId == medicine.id,
+                            readOnly = isFamilyScope,
                             onClick = { onOpenDetail(medicine.id) },
                             onDelete = { viewModel.delete(medicine.id) }
                         )
@@ -160,6 +176,7 @@ fun MedicineListScreen(
 private fun MedicineRow(
     medicine: UserMedicine,
     deleting: Boolean,
+    readOnly: Boolean,
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -229,16 +246,18 @@ private fun MedicineRow(
                 modifier = Modifier.size(20.dp)
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
-        ) {
-            TextButton(onClick = onDelete, enabled = !deleting) {
-                Text(
-                    text = if (deleting) "删除中…" else "删除",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Danger
-                )
+        if (!readOnly) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDelete, enabled = !deleting) {
+                    Text(
+                        text = if (deleting) "删除中…" else "删除",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Danger
+                    )
+                }
             }
         }
     }

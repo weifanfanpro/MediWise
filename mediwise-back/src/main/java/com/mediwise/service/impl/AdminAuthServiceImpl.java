@@ -21,6 +21,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static com.mediwise.common.constant.AppConstants.*;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * 管理端认证与管理员账号维护服务实现。
@@ -47,14 +48,14 @@ public class AdminAuthServiceImpl implements AdminAuthService {
                 new LambdaQueryWrapper<AdminAccount>()
                         .eq(AdminAccount::getUsername, request.getUsername()));
         if (account == null) {
-            throw new BizException("用户名或密码错误");
+            throw new BizException(USERNAME_PASSWORD_ERROR);
         }
         if ("disabled".equals(account.getStatus())) {
-            throw new BizException("账号已禁用");
+            throw new BizException(ACCOUNT_DISABLED);
         }
         String hash = DigestUtil.sha256Hex(request.getPassword());
         if (!hash.equals(account.getPasswordHash())) {
-            throw new BizException("用户名或密码错误");
+            throw new BizException(USERNAME_PASSWORD_ERROR);
         }
 
         String token = UUID.randomUUID().toString().replace("-", "");
@@ -86,7 +87,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
         String token = extractToken(authorization);
         String username = redisUtil.get(REDIS_ADMIN_SESSION + token);
         if (username == null) {
-            throw new BizException("Token无效或已过期");
+            throw new BizException(TOKEN_INVALID_OR_EXPIRED);
         }
         AdminAccount account = accountMapper.selectOne(
                 new LambdaQueryWrapper<AdminAccount>()
@@ -104,7 +105,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
     public void bootstrap() {
         Long count = accountMapper.selectCount(null);
         if (count > 0) {
-            throw new BizException("管理员已存在");
+            throw new BizException(ADMIN_EXISTS);
         }
         AdminAccount admin = new AdminAccount();
         admin.setUsername("admin");
@@ -122,29 +123,29 @@ public class AdminAuthServiceImpl implements AdminAuthService {
      */
     @Override
     public void create(String authorization, Map<String, String> body) {
-        requireSuperAdmin(authorization, "无权创建管理员");
+        requireSuperAdmin(authorization, ADMIN_CREATE_DENIED);
 
         String username = body == null ? null : body.get("username");
         String password = body == null ? null : body.get("password");
         if (username == null || username.isBlank()) {
-            throw new BizException("请填写用户名");
+            throw new BizException(USERNAME_REQUIRED);
         }
         username = username.trim();
         if ("admin".equalsIgnoreCase(username)) {
-            throw new BizException("该用户名为系统保留");
+            throw new BizException(USERNAME_RESERVED);
         }
         if (password == null || password.isBlank()) {
-            throw new BizException("请填写密码");
+            throw new BizException(PASSWORD_REQUIRED);
         }
         if (password.length() < 6) {
-            throw new BizException("密码至少 6 位");
+            throw new BizException(PASSWORD_MIN_LENGTH);
         }
 
         Long exists = accountMapper.selectCount(
                 new LambdaQueryWrapper<AdminAccount>()
                         .eq(AdminAccount::getUsername, username));
         if (exists != null && exists > 0) {
-            throw new BizException("用户名已存在");
+            throw new BizException(USERNAME_EXISTS);
         }
 
         String role = body.getOrDefault("role", ROLE_OPERATOR);
@@ -152,7 +153,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
             role = ROLE_OPERATOR;
         }
         if (!isAssignableAdminRole(role)) {
-            throw new BizException("无效的角色");
+            throw new BizException(ROLE_INVALID);
         }
 
         AdminAccount admin = new AdminAccount();
@@ -187,17 +188,17 @@ public class AdminAuthServiceImpl implements AdminAuthService {
      */
     @Override
     public void updateStatus(String authorization, String username, Map<String, String> body) {
-        requireSuperAdmin(authorization, "无权修改管理员状态");
+        requireSuperAdmin(authorization, ADMIN_STATUS_DENIED);
 
         AdminAccount target = accountMapper.selectOne(
                 new LambdaQueryWrapper<AdminAccount>()
                         .eq(AdminAccount::getUsername, username));
         if (target == null) {
-            throw new BizException("管理员不存在");
+            throw new BizException(ADMIN_NOT_FOUND);
         }
         String newStatus = body.get("status");
         if (!"enabled".equals(newStatus) && !"disabled".equals(newStatus)) {
-            throw new BizException("无效的状态值");
+            throw new BizException(STATUS_VALUE_INVALID);
         }
         target.setStatus(newStatus);
         target.setUpdatedAt(LocalDateTime.now());
@@ -209,7 +210,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
      */
     @Override
     public void delete(String authorization, String username) {
-        requireSuperAdmin(authorization, "无权删除管理员");
+        requireSuperAdmin(authorization, ADMIN_DELETE_DENIED);
         accountMapper.delete(
                 new LambdaQueryWrapper<AdminAccount>()
                         .eq(AdminAccount::getUsername, username));
@@ -223,13 +224,16 @@ public class AdminAuthServiceImpl implements AdminAuthService {
         String token = extractToken(authorization);
         String operator = redisUtil.get(REDIS_ADMIN_SESSION + token);
         if (operator == null) {
-            throw new BizException("未登录");
+            throw new BizException(NOT_LOGGED_IN);
         }
         return operator;
     }
 
     /**
      * 校验当前操作者为已登录的超级管理员。
+     *
+     * @param authorization 请求头中的鉴权信息
+     * @param deniedMessage 权限不足时的异常提示常量（取自 ExceptionMessageConstants）
      */
     private void requireSuperAdmin(String authorization, String deniedMessage) {
         String operator = resolveOperatorUsername(authorization);

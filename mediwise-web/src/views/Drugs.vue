@@ -438,6 +438,7 @@ import DataTable from '../components/DataTable.vue'
 import SuggestedSlotsPicker from '../components/SuggestedSlotsPicker.vue'
 import { get, post, del, upload, download } from '@/utils/request'
 import { confirmDialog, alertDialog, toast } from '@/utils/dialog'
+import { ERROR_MESSAGES, toErrorMessage } from '@/utils/errorMessage'
 
 const categoryOptions = ['化学药品', '中成药', '生物制品', '进口药品', '保健药品', '体外诊断试剂', '药用辅料', '其他']
 const usageOptions = [
@@ -648,6 +649,7 @@ async function loadDrugs() {
     selectedIds.value = selectedIds.value.filter(id => alive.has(id))
   } catch (e) {
     console.error('加载药品库失败:', e)
+    toast(toErrorMessage(e, ERROR_MESSAGES.LOAD_FAILED), { tone: 'danger' })
   }
 }
 
@@ -669,7 +671,7 @@ async function saveDrug() {
     toast('保存成功', { tone: 'success' })
     await loadDrugs()
   } catch (e) {
-    await alertDialog('保存失败: ' + (e.message || '未知错误'), { title: '保存失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.SAVE_FAILED), { title: '保存失败', tone: 'danger' })
   }
 }
 
@@ -686,7 +688,7 @@ async function deleteDrug(row) {
     toast('已删除', { tone: 'success' })
     await loadDrugs()
   } catch (e) {
-    await alertDialog('删除失败: ' + (e.message || '未知错误'), { title: '删除失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.DELETE_FAILED), { title: '删除失败', tone: 'danger' })
   }
 }
 
@@ -706,7 +708,7 @@ async function onImageFile(e) {
     form.value.imageUrl = res.url
     toast('图片上传成功', { tone: 'success' })
   } catch (err) {
-    await alertDialog('图片上传失败: ' + (err.message || '未知错误'), { title: '上传失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(err, ERROR_MESSAGES.IMAGE_UPLOAD_FAILED), { title: '上传失败', tone: 'danger' })
   } finally {
     uploadingImage.value = false
   }
@@ -720,7 +722,7 @@ async function downloadTemplate() {
   try {
     await download('/admin/medicine-library/import-template', 'medicine-library-template.csv')
   } catch (e) {
-    await alertDialog('模板下载失败: ' + (e.message || '未知错误'), { title: '下载失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.TEMPLATE_DOWNLOAD_FAILED), { title: '下载失败', tone: 'danger' })
   }
 }
 
@@ -740,7 +742,7 @@ async function onImportFile(e) {
     toast('Excel 导入完成', { tone: 'success' })
     await loadDrugs()
   } catch (err) {
-    await alertDialog('导入失败: ' + (err.message || '未知错误'), { title: '导入失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(err, ERROR_MESSAGES.IMPORT_FAILED), { title: '导入失败', tone: 'danger' })
   } finally {
     importing.value = false
   }
@@ -768,7 +770,7 @@ async function batchIngest() {
     toast('批量写入已完成', { tone: 'success' })
     await loadDrugs()
   } catch (e) {
-    await alertDialog('批量导入失败: ' + (e.message || '未知错误'), { title: '导入失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.BATCH_IMPORT_FAILED), { title: '导入失败', tone: 'danger' })
   } finally {
     batching.value = false
   }

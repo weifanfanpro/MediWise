@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static com.mediwise.common.constant.AppConstants.REDIS_POINTS_BALANCE;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * {@inheritDoc}
@@ -78,7 +79,7 @@ public class PointsServiceImpl implements PointsService {
     public void deductPoints(String userId, int points, String source, String refId) {
         UserPointsWallet wallet = getWallet(userId);
         if (wallet.getPointsBalance() < points) {
-            throw new BizException("积分不足");
+            throw new BizException(POINTS_INSUFFICIENT);
         }
         wallet.setPointsBalance(wallet.getPointsBalance() - points);
         wallet.setUpdatedAt(LocalDateTime.now());

@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 
 import static com.mediwise.common.constant.AppConstants.NEW_USER_POINTS;
 import static com.mediwise.common.constant.AppConstants.REDIS_TOKEN_PREFIX;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * 认证服务实现：App 账号密码登录。
@@ -50,12 +51,6 @@ public class AuthServiceImpl implements AuthService {
     /** 账号状态：禁用，禁止登录但保留数据 */
     private static final String STATUS_DISABLED = "disabled";
 
-    /** 用户名重复时的统一提示 */
-    private static final String MSG_ACCOUNT_EXISTS = "该账号已被注册";
-
-    /** 账号或密码错误的统一提示，不区分账号是否存在 */
-    private static final String MSG_BAD_CREDENTIALS = "账号或密码错误";
-
     private final UserMapper userMapper;
     private final UserPointsWalletMapper pointsWalletMapper;
     private final JwtUtil jwtUtil;
@@ -78,7 +73,7 @@ public class AuthServiceImpl implements AuthService {
 
         // 友好提示：绝大多数重复注册能在这里被拦住
         if (existsAppAccount(account)) {
-            throw new BizException(MSG_ACCOUNT_EXISTS);
+            throw new BizException(ACCOUNT_ALREADY_REGISTERED);
         }
 
         String primaryKey = APP_PRIMARY_KEY_PREFIX + account;
@@ -95,7 +90,7 @@ public class AuthServiceImpl implements AuthService {
         } catch (DuplicateKeyException e) {
             // 并发注册同一账号：查重与插入之间的竞态由数据库唯一索引兜底
             log.warn("并发注册命中唯一索引: account={}", account);
-            throw new BizException(MSG_ACCOUNT_EXISTS);
+            throw new BizException(ACCOUNT_ALREADY_REGISTERED);
         }
         log.info("App 注册成功: account={}", account);
         return issueToken(user);
@@ -116,10 +111,10 @@ public class AuthServiceImpl implements AuthService {
 
         // 统一提示，避免暴露账号是否存在；密码为空时 verify 直接返回 false
         if (user == null || !PasswordUtil.verify(request.getPassword(), user.getPasswordHash())) {
-            throw new BizException(MSG_BAD_CREDENTIALS);
+            throw new BizException(ACCOUNT_PASSWORD_ERROR);
         }
         if (STATUS_DISABLED.equals(user.getStatus())) {
-            throw new BizException("账号已被禁用");
+            throw new BizException(ACCOUNT_BANNED);
         }
 
         touchLogin(user);

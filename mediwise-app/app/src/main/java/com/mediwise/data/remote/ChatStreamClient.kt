@@ -94,13 +94,13 @@ class ChatStreamClient(private val tokenStore: TokenStore) {
                         return@use
                     }
                     if (!response.isSuccessful) {
-                        trySend(ChatStreamEvent.Error("请求失败（HTTP ${response.code}）"))
+                        trySend(ChatStreamEvent.Error(httpErrorMessage(response.code)))
                         close()
                         return@use
                     }
 
                     val body = response.body ?: run {
-                        trySend(ChatStreamEvent.Error("服务端返回空响应"))
+                        trySend(ChatStreamEvent.Error(ErrorMessageConstants.SERVER_BUSY))
                         close()
                         return@use
                     }
@@ -134,9 +134,8 @@ class ChatStreamClient(private val tokenStore: TokenStore) {
                                 if (!t.isNullOrBlank()) trySend(ChatStreamEvent.Title(t))
                             }
                             "error" -> {
-                                val msg = obj.get("message")?.takeIf { !it.isJsonNull }?.asString
-                                    ?: "AI 服务异常"
-                                trySend(ChatStreamEvent.Error(msg))
+                                val raw = obj.get("message")?.takeIf { !it.isJsonNull }?.asString
+                                trySend(ChatStreamEvent.Error(raw.toSafeErrorMessage(ErrorMessageConstants.CHAT_REPLY_FAILED)))
                             }
                             "close" -> {
                                 trySend(ChatStreamEvent.Finished)
@@ -186,11 +185,11 @@ class ChatStreamClient(private val tokenStore: TokenStore) {
             } catch (e: IOException) {
                 // 主动 cancel 时不报错误
                 if (!call.isCanceled()) {
-                    trySend(ChatStreamEvent.Error("网络连接中断：${e.message ?: "请重试"}"))
+                    trySend(ChatStreamEvent.Error(ErrorMessageConstants.NETWORK_INTERRUPTED))
                 }
             } catch (e: Exception) {
                 if (!call.isCanceled()) {
-                    trySend(ChatStreamEvent.Error(e.message ?: "流式解析异常"))
+                    trySend(ChatStreamEvent.Error(ErrorMessageConstants.AI_STREAM_INTERRUPTED))
                 }
             } finally {
                 close()

@@ -65,15 +65,19 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mediwise.data.model.MedicineInfo
+import com.mediwise.data.model.MedicineRecipient
 import com.mediwise.data.model.MedicineSuggestion
 import com.mediwise.data.model.WebSearchHit
 import com.mediwise.data.model.applySuggestion
+import com.mediwise.data.model.buildMedicineRecipients
 import com.mediwise.data.remote.UnauthorizedException
+import com.mediwise.data.repository.FamilyRepository
 import com.mediwise.data.repository.MedicineRepository
 import com.mediwise.data.repository.RecognizeRepository
 import com.mediwise.ui.components.AppHeader
 import com.mediwise.ui.components.ErrorBox
 import com.mediwise.ui.components.LoadingBox
+import com.mediwise.ui.components.MedicineRecipientSelector
 import com.mediwise.ui.components.PageAtmosphere
 import com.mediwise.ui.components.SuggestedSlotsPicker
 import com.mediwise.ui.components.SuggestedTimeRange
@@ -96,6 +100,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 private val USAGE_OPTIONS = listOf(
     "oral" to "口服",
@@ -166,13 +172,21 @@ data class ScanResultUiState(
     val savingEdit: Boolean = false,
     val error: String? = null,
     val toast: String? = null,
-    val unauthorized: Boolean = false
+    val unauthorized: Boolean = false,
+    val recipients: List<MedicineRecipient> = listOf(MedicineRecipient(null, "我自己")),
+    val selectedRecipientId: String? = null,
+    /** 上一次已入箱对应的接收人 id（null 表示我本人） */
+    val addedRecipientId: String? = null,
+    /** 本次扫描是否已加入过任一药箱；加入后档案被引用，不能再作废 */
+    val hasAddedInSession: Boolean = false
 )
 
 class ScanResultViewModel(
     private val medicineId: Long,
     private val recognizeRepository: RecognizeRepository,
-    private val medicineRepository: MedicineRepository
+    private val medicineRepository: MedicineRepository,
+    private val familyRepository: FamilyRepository,
+    private val selfUserId: String? = null
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ScanResultUiState())
@@ -180,6 +194,27 @@ class ScanResultViewModel(
 
     init {
         load()
+        loadRecipients()
+    }
+
+    private fun loadRecipients() {
+        viewModelScope.launch {
+            val relations = runCatching { familyRepository.relations() }.getOrDefault(emptyList())
+            _state.update { it.copy(recipients = buildMedicineRecipients(selfUserId, relations)) }
+        }
+    }
+
+    fun onRecipientSelect(option: MedicineRecipient) {
+        _state.update { current ->
+            if (current.selectedRecipientId == option.userId) {
+                current
+            } else {
+                current.copy(
+                    selectedRecipientId = option.userId,
+                    addedUserMedicineId = null
+                )
+            }
+        }
     }
 
     fun load() {
@@ -198,7 +233,7 @@ class ScanResultViewModel(
                 _state.update { it.copy(loading = false, unauthorized = true) }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(loading = false, error = e.message ?: "加载识别结果失败")
+                    it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_SCAN_RESULT_FAILED))
                 }
             }
         }
@@ -287,7 +322,7 @@ class ScanResultViewModel(
                 _state.update { it.copy(savingEdit = false, unauthorized = true) }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(savingEdit = false, toast = e.message ?: "保存失败")
+                    it.copy(savingEdit = false, toast = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED))
                 }
             }
         }
@@ -313,7 +348,7 @@ class ScanResultViewModel(
                 _state.update { it.copy(verifying = false, unauthorized = true) }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(verifying = false, toast = e.message ?: "联网复查失败")
+                    it.copy(verifying = false, toast = e.toUserMessage(ErrorMessageConstants.WEB_VERIFY_FAILED))
                 }
             }
         }
@@ -345,15 +380,18 @@ class ScanResultViewModel(
                 _state.update { it.copy(applying = false, unauthorized = true) }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(applying = false, toast = e.message ?: "保存失败")
+                    it.copy(applying = false, toast = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED))
                 }
             }
         }
     }
 
     fun ensureInBox(onReady: (Long) -> Unit) {
+        val recipientUserId = _state.value.selectedRecipientId
+        val recipientLabel = _state.value.recipients
+            .firstOrNull { it.userId == recipientUserId }?.label ?: "家人"
         val existing = _state.value.addedUserMedicineId
-        if (existing != null && existing > 0L) {
+        if (existing != null && existing > 0L && _state.value.addedRecipientId == recipientUserId) {
             onReady(existing)
             return
         }
@@ -385,20 +423,23 @@ class ScanResultViewModel(
                     suggestedSlots = info.suggestedSlots,
                     warnings = info.warnings,
                     contraindications = info.contraindications,
-                    rule = info.dosageSummary
+                    rule = info.dosageSummary,
+                    targetUserId = recipientUserId
                 )
                 _state.update {
                     it.copy(
                         adding = false,
                         addedUserMedicineId = created.id,
-                        toast = "已加入我的药箱"
+                        addedRecipientId = recipientUserId,
+                        hasAddedInSession = true,
+                        toast = if (recipientUserId == null) "已加入我的药箱" else "已加入${recipientLabel}的药箱"
                     )
                 }
                 onReady(created.id)
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(adding = false, unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(adding = false, toast = e.message ?: "添加失败") }
+                _state.update { it.copy(adding = false, toast = e.toUserMessage(ErrorMessageConstants.ADD_FAILED)) }
             }
         }
     }
@@ -406,8 +447,8 @@ class ScanResultViewModel(
     /** 作废本次扫药结果：未入箱则删档案，已入箱则仅提示。 */
     fun discard(onDone: () -> Unit) {
         if (_state.value.discarding || _state.value.adding || _state.value.editing) return
-        if (_state.value.addedUserMedicineId != null) {
-            _state.update { it.copy(toast = "已加入药箱，无法作废，可直接返回") }
+        if (_state.value.hasAddedInSession) {
+            _state.update { it.copy(toast = "药品已加入药箱，无法作废本次结果") }
             return
         }
         val id = _state.value.medicine?.id ?: return
@@ -423,7 +464,7 @@ class ScanResultViewModel(
                 _state.update { it.copy(discarding = false, unauthorized = true) }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(discarding = false, toast = e.message ?: "作废失败")
+                    it.copy(discarding = false, toast = e.toUserMessage(ErrorMessageConstants.DISCARD_FAILED))
                 }
             }
         }
@@ -643,10 +684,19 @@ private fun ScanResultBody(
         onApply = viewModel::applySuggestion
     )
     Spacer(Modifier.height(20.dp))
+    MedicineRecipientSelector(
+        recipients = state.recipients,
+        selectedUserId = state.selectedRecipientId,
+        onSelect = viewModel::onRecipientSelect
+    )
+    Spacer(Modifier.height(14.dp))
     ActionBar(
         adding = state.adding,
         discarding = state.discarding,
-        alreadyInBox = state.addedUserMedicineId != null,
+        alreadyInBox = state.addedUserMedicineId != null &&
+            state.addedRecipientId == state.selectedRecipientId,
+        recipientLabel = state.recipients.firstOrNull { it.userId == state.selectedRecipientId }?.label
+            .takeIf { state.selectedRecipientId != null },
         onAddOnly = { viewModel.ensureInBox { } },
         onAddAndRemind = {
             viewModel.ensureInBox { id -> onOpenReminder(id) }
@@ -1195,43 +1245,72 @@ private fun ActionBar(
     adding: Boolean,
     discarding: Boolean,
     alreadyInBox: Boolean,
+    recipientLabel: String?,
     onAddOnly: () -> Unit,
     onAddAndRemind: () -> Unit,
     onDiscard: () -> Unit
 ) {
     val busy = adding || discarding
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Button(
-            onClick = onAddAndRemind,
-            enabled = !busy,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .semantics { contentDescription = "加入药箱并设置提醒" },
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Brand)
-        ) {
-            if (adding) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = Color.White
-                )
-            } else {
-                Icon(Icons.Filled.Alarm, null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("加入药箱并设置提醒", fontWeight = FontWeight.SemiBold)
+        if (recipientLabel != null) {
+            Button(
+                onClick = onAddOnly,
+                enabled = !busy && !alreadyInBox,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .semantics { contentDescription = "添加到${recipientLabel}的药箱" },
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Brand)
+            ) {
+                if (adding) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                } else {
+                    Text(
+                        text = if (alreadyInBox) "已加入${recipientLabel}的药箱" else "添加到${recipientLabel}的药箱",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-        }
-        OutlinedButton(
-            onClick = onAddOnly,
-            enabled = !busy && !alreadyInBox,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, BrandLight),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Brand)
-        ) {
-            Text(if (alreadyInBox) "已加入药箱" else "仅加入药箱")
+        } else {
+            Button(
+                onClick = onAddAndRemind,
+                enabled = !busy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .semantics { contentDescription = "加入药箱并设置提醒" },
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Brand)
+            ) {
+                if (adding) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                } else {
+                    Icon(Icons.Filled.Alarm, null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("加入药箱并设置提醒", fontWeight = FontWeight.SemiBold)
+                }
+            }
+            OutlinedButton(
+                onClick = onAddOnly,
+                enabled = !busy && !alreadyInBox,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BrandLight),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Brand)
+            ) {
+                Text(if (alreadyInBox) "已加入药箱" else "仅加入药箱")
+            }
         }
         TextButton(
             onClick = onDiscard,

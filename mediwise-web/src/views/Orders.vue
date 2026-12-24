@@ -101,6 +101,7 @@ import DataTable from '../components/DataTable.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { get, post } from '@/utils/request'
 import { alertDialog, toast } from '@/utils/dialog'
+import { ERROR_MESSAGES, toErrorMessage } from '@/utils/errorMessage'
 
 const orders = ref([])
 const searchQuery = ref('')
@@ -206,6 +207,7 @@ async function loadOrders() {
     orders.value = await get('/admin/orders')
   } catch (e) {
     console.error('加载订单失败:', e)
+    toast(toErrorMessage(e, ERROR_MESSAGES.LOAD_FAILED), { tone: 'danger' })
   }
 }
 
@@ -215,7 +217,7 @@ async function advanceOrder(row) {
     toast('订单状态已更新', { tone: 'success' })
     await loadOrders()
   } catch (e) {
-    await alertDialog('操作失败: ' + (e.message || '未知错误'), { title: '操作失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.OPERATION_FAILED), { title: '操作失败', tone: 'danger' })
   }
 }
 

@@ -44,6 +44,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 data class FeedbackUiState(
     val content: String = "",
@@ -85,7 +87,7 @@ class FeedbackViewModel(private val repository: FeedbackRepository) : ViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(submitting = false, unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(submitting = false, error = e.message ?: "提交失败") }
+                _state.update { it.copy(submitting = false, error = e.toUserMessage(ErrorMessageConstants.SUBMIT_FAILED)) }
             }
         }
     }

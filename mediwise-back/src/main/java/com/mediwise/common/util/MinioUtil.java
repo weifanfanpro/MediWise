@@ -10,6 +10,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import com.mediwise.common.exception.BizException;
+
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * MinIO 桶初始化、头像/扫药图上传统一封装。
@@ -115,7 +118,7 @@ public class MinioUtil {
             return endpoint + "/" + bucketName + "/" + objectName;
         } catch (Exception e) {
             log.error("上传文件失败: {}", objectName, e);
-            throw new RuntimeException("文件上传失败");
+            throw new BizException(MINIO_UPLOAD_FAILED);
         }
     }
 

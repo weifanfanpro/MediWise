@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 data class AddressListUiState(
     val loading: Boolean = true,
@@ -35,7 +37,7 @@ class AddressListViewModel(private val repository: AddressRepository) : ViewMode
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(loading = false, unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, error = e.message ?: "加载失败") }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             }
         }
     }
@@ -47,7 +49,7 @@ class AddressListViewModel(private val repository: AddressRepository) : ViewMode
                 load()
                 _state.update { it.copy(toast = "已设为默认地址") }
             } catch (e: Exception) {
-                _state.update { it.copy(toast = e.message ?: "操作失败") }
+                _state.update { it.copy(toast = e.toUserMessage(ErrorMessageConstants.OPERATION_FAILED)) }
             }
         }
     }
@@ -60,7 +62,7 @@ class AddressListViewModel(private val repository: AddressRepository) : ViewMode
                 val list = runCatching { repository.list() }.getOrDefault(emptyList())
                 _state.update { it.copy(deletingId = null, addresses = list, toast = "已删除") }
             } catch (e: Exception) {
-                _state.update { it.copy(deletingId = null, toast = e.message ?: "删除失败") }
+                _state.update { it.copy(deletingId = null, toast = e.toUserMessage(ErrorMessageConstants.DELETE_FAILED)) }
             }
         }
     }
@@ -136,7 +138,7 @@ class AddressEditViewModel(
                 _state.update { it.copy(loading = false, unauthorized = true) }
             } catch (e: Exception) {
                 _state.update {
-                    it.copy(loading = false, error = e.message ?: "加载地址失败")
+                    it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_ADDRESS_FAILED))
                 }
             }
         }
@@ -170,7 +172,7 @@ class AddressEditViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(saving = false, unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(saving = false, error = e.message ?: "保存失败") }
+                _state.update { it.copy(saving = false, error = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED)) }
             }
         }
     }

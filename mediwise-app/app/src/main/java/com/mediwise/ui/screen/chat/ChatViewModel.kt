@@ -23,6 +23,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.toSafeErrorMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 /** 一条聊天消息。 */
 data class ChatMessage(
@@ -111,7 +114,7 @@ class ChatViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(boxLoading = false, unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(boxLoading = false, toast = e.message ?: "加载药箱失败") }
+                _state.update { it.copy(boxLoading = false, toast = e.toUserMessage(ErrorMessageConstants.LOAD_MEDICINE_BOX_FAILED)) }
             }
         }
     }
@@ -196,7 +199,7 @@ class ChatViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(toast = e.message ?: "加入药箱失败") }
+                _state.update { it.copy(toast = e.toUserMessage(ErrorMessageConstants.ADD_TO_BOX_FAILED)) }
             }
         }
     }
@@ -239,7 +242,7 @@ class ChatViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(loadingOlder = false, unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(loadingOlder = false, toast = e.message ?: "加载历史消息失败") }
+                _state.update { it.copy(loadingOlder = false, toast = e.toUserMessage(ErrorMessageConstants.LOAD_CHAT_HISTORY_FAILED)) }
             }
         }
     }
@@ -334,7 +337,7 @@ class ChatViewModel(
                                 sending = false,
                                 messages = state.messages.map { m ->
                                     if (m.id == assistantMsgId && m.content.isBlank()) {
-                                        m.copy(content = "请求失败：${event.message}", isError = true)
+                                        m.copy(content = event.message.toSafeErrorMessage(ErrorMessageConstants.CHAT_REPLY_FAILED), isError = true)
                                     } else m
                                 }
                             )
@@ -377,7 +380,7 @@ class ChatViewModel(
                 _state.update {
                     it.copy(
                         sessionsLoading = false,
-                        toast = e.message ?: "加载会话失败"
+                        toast = e.toUserMessage(ErrorMessageConstants.LOAD_SESSIONS_FAILED)
                     )
                 }
             }
@@ -415,10 +418,10 @@ class ChatViewModel(
                     it.copy(
                         sending = false,
                         sessionLoading = false,
-                        sessionError = e.message ?: "打开会话失败",
+                        sessionError = e.toUserMessage(ErrorMessageConstants.OPEN_SESSION_FAILED),
                         sessionId = sessionId,
                         messages = if (cached.isEmpty()) it.messages else cached,
-                        toast = if (cached.isEmpty()) "打开会话失败：${e.message ?: "请重试"}" else "当前网络不可用，已展示本地缓存"
+                        toast = if (cached.isEmpty()) e.toUserMessage(ErrorMessageConstants.OPEN_SESSION_FAILED) else "当前网络不可用，已展示本地缓存"
                     )
                 }
             }
@@ -451,7 +454,7 @@ class ChatViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(toast = e.message ?: "重命名失败") }
+                _state.update { it.copy(toast = e.toUserMessage(ErrorMessageConstants.RENAME_FAILED)) }
             }
         }
     }
@@ -480,7 +483,7 @@ class ChatViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(toast = e.message ?: "删除失败") }
+                _state.update { it.copy(toast = e.toUserMessage(ErrorMessageConstants.DELETE_FAILED)) }
             }
         }
     }

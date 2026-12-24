@@ -1,5 +1,6 @@
 package com.mediwise.dto.request;
 
+import com.mediwise.common.exception.ExceptionMessageConstants;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
@@ -13,10 +14,10 @@ import lombok.Data;
 public class AppPasswordLoginRequest {
 
     /** 登录账号，服务端会 trim 并转小写后再查询 */
-    @NotBlank(message = "账号不能为空")
+    @NotBlank(message = ExceptionMessageConstants.ACCOUNT_NOT_BLANK)
     private String account;
 
     /** 登录密码明文，仅在传输层使用，服务端用 PBKDF2 校验后即丢弃 */
-    @NotBlank(message = "密码不能为空")
+    @NotBlank(message = ExceptionMessageConstants.PASSWORD_NOT_BLANK)
     private String password;
 }

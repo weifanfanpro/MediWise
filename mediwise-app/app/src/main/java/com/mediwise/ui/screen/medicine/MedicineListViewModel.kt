@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 data class MedicineListUiState(
     val loading: Boolean = true,
@@ -22,7 +24,10 @@ data class MedicineListUiState(
     val toast: String? = null
 )
 
-class MedicineListViewModel(private val repository: MedicineRepository) : ViewModel() {
+class MedicineListViewModel(
+    private val repository: MedicineRepository,
+    private val targetUserId: String? = null
+) : ViewModel() {
 
     private val _state = MutableStateFlow(MedicineListUiState())
     val state: StateFlow<MedicineListUiState> = _state.asStateFlow()
@@ -31,33 +36,34 @@ class MedicineListViewModel(private val repository: MedicineRepository) : ViewMo
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
-                val list = repository.list()
+                val list = repository.list(targetUserId)
                 _state.update { it.copy(loading = false, medicines = list) }
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(loading = false, unauthorized = true) }
             } catch (e: ApiException) {
-                _state.update { it.copy(loading = false, error = e.message) }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             } catch (e: NetworkException) {
-                _state.update { it.copy(loading = false, error = e.message) }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, error = e.message ?: "加载失败") }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             }
         }
     }
 
     fun delete(id: Long) {
+        if (targetUserId != null) return
         _state.update { it.copy(deletingId = id) }
         viewModelScope.launch {
             try {
                 repository.delete(id)
-                val list = runCatching { repository.list() }.getOrDefault(emptyList())
+                val list = runCatching { repository.list(targetUserId) }.getOrDefault(emptyList())
                 _state.update {
                     it.copy(deletingId = null, medicines = list, toast = "已删除")
                 }
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(deletingId = null, unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(deletingId = null, toast = e.message ?: "删除失败") }
+                _state.update { it.copy(deletingId = null, toast = e.toUserMessage(ErrorMessageConstants.DELETE_FAILED)) }
             }
         }
     }

@@ -2,9 +2,12 @@ package com.mediwise.ui.screen.medicine
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mediwise.data.model.MedicineRecipient
+import com.mediwise.data.model.buildMedicineRecipients
 import com.mediwise.data.remote.ApiException
 import com.mediwise.data.remote.NetworkException
 import com.mediwise.data.remote.UnauthorizedException
+import com.mediwise.data.repository.FamilyRepository
 import com.mediwise.data.repository.MedicineRepository
 import com.mediwise.ui.components.SuggestedTimeRange
 import com.mediwise.ui.components.formatSuggestedSlots
@@ -13,6 +16,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 /**
  * 手动录入表单状态。
@@ -41,7 +46,10 @@ data class AddMedicineUiState(
     val saving: Boolean = false,
     val error: String? = null,
     val unauthorized: Boolean = false,
-    val savedId: Long? = null
+    val savedId: Long? = null,
+    val savedTargetUserId: String? = null,
+    val recipients: List<MedicineRecipient> = listOf(MedicineRecipient(null, "我自己")),
+    val selectedRecipientId: String? = null
 ) {
     val canSave: Boolean get() = name.isNotBlank() && !saving
 
@@ -50,10 +58,52 @@ data class AddMedicineUiState(
         get() = dailyFrequencyText.trim().toIntOrNull()?.takeIf { it in 1..24 }
 }
 
-class AddMedicineViewModel(private val repository: MedicineRepository) : ViewModel() {
+class AddMedicineViewModel(
+    private val repository: MedicineRepository,
+    private val familyRepository: FamilyRepository,
+    private val selfUserId: String? = null,
+    initialRecipientId: String? = null,
+    initialRecipientLabel: String? = null
+) : ViewModel() {
 
-    private val _state = MutableStateFlow(AddMedicineUiState())
+    private val _state = MutableStateFlow(
+        AddMedicineUiState(
+            selectedRecipientId = initialRecipientId,
+            recipients = if (initialRecipientId.isNullOrBlank()) {
+                listOf(MedicineRecipient(null, "我自己"))
+            } else {
+                listOf(
+                    MedicineRecipient(null, "我自己"),
+                    MedicineRecipient(
+                        initialRecipientId,
+                        initialRecipientLabel?.takeIf { it.isNotBlank() } ?: "家人"
+                    )
+                )
+            }
+        )
+    )
     val state: StateFlow<AddMedicineUiState> = _state.asStateFlow()
+
+    init {
+        loadRecipients()
+    }
+
+    private fun loadRecipients() {
+        viewModelScope.launch {
+            val relations = runCatching { familyRepository.relations() }.getOrNull() ?: return@launch
+            val options = buildMedicineRecipients(selfUserId, relations)
+            _state.update { current ->
+                val validSelected = options.any { it.userId == current.selectedRecipientId }
+                current.copy(
+                    recipients = options,
+                    selectedRecipientId = if (validSelected) current.selectedRecipientId else null
+                )
+            }
+        }
+    }
+
+    fun onRecipientSelect(option: MedicineRecipient) =
+        _state.update { it.copy(selectedRecipientId = option.userId) }
 
     fun onNameChange(v: String) = _state.update { it.copy(name = v, error = null) }
     fun onIndicationChange(v: String) = _state.update { it.copy(indication = v) }
@@ -100,17 +150,24 @@ class AddMedicineViewModel(private val repository: MedicineRepository) : ViewMod
                     suggestedSlots = formatSuggestedSlots(s.suggestedSlotRanges),
                     warnings = s.warnings.trim().ifEmpty { null },
                     contraindications = s.contraindications.trim().ifEmpty { null },
-                    rule = s.rule.trim().ifEmpty { null }
+                    rule = s.rule.trim().ifEmpty { null },
+                    targetUserId = s.selectedRecipientId
                 )
-                _state.update { it.copy(saving = false, savedId = created.id) }
+                _state.update {
+                    it.copy(
+                        saving = false,
+                        savedId = created.id,
+                        savedTargetUserId = s.selectedRecipientId
+                    )
+                }
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(saving = false, unauthorized = true) }
             } catch (e: ApiException) {
-                _state.update { it.copy(saving = false, error = e.message) }
+                _state.update { it.copy(saving = false, error = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED)) }
             } catch (e: NetworkException) {
-                _state.update { it.copy(saving = false, error = e.message) }
+                _state.update { it.copy(saving = false, error = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED)) }
             } catch (e: Exception) {
-                _state.update { it.copy(saving = false, error = e.message ?: "保存失败") }
+                _state.update { it.copy(saving = false, error = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED)) }
             }
         }
     }

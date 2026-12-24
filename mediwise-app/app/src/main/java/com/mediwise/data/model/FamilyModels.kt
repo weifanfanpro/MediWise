@@ -15,6 +15,36 @@ data class FamilyRelation(
     val accepted: Boolean get() = status == "accepted"
 }
 
+/** 药品接收人 / 用药查看范围选项；userId 为 null 表示我自己。 */
+data class MedicineRecipient(
+    val userId: String?,
+    val label: String,
+    val avatarUrl: String? = null
+)
+
+/** 由家人关系生成「我自己 + 已绑定家人」选项，双向去重且排除自己。 */
+fun buildMedicineRecipients(
+    selfUserId: String?,
+    relations: List<FamilyRelation>
+): List<MedicineRecipient> {
+    val list = mutableListOf(MedicineRecipient(null, "我自己"))
+    val seen = mutableSetOf<String>()
+    relations.filter { it.status == null || it.accepted }.forEach { relation ->
+        val other = when {
+            selfUserId.isNullOrBlank() -> null
+            relation.ownerUserId == selfUserId -> relation.memberUserId
+            relation.memberUserId == selfUserId -> relation.ownerUserId
+            else -> null
+        }
+        if (!other.isNullOrBlank() && other != selfUserId && seen.add(other)) {
+            val label = relation.nickName?.takeIf { it.isNotBlank() } ?: "家人"
+            val avatar = relation.avatarUrl?.takeIf { it.isNotBlank() }
+            list.add(MedicineRecipient(other, label, avatar))
+        }
+    }
+    return list
+}
+
 /** 待激活药品（家人代添加），对应后端 FamilyPendingMedicine。 */
 data class FamilyPendingMedicine(
     @SerializedName("id") val id: Long,

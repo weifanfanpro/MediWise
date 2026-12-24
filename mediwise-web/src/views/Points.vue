@@ -227,6 +227,7 @@ import DataTable from '../components/DataTable.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { get, post } from '@/utils/request'
 import { alertDialog, toast } from '@/utils/dialog'
+import { ERROR_MESSAGES, toErrorMessage } from '@/utils/errorMessage'
 
 const rows = ref([])
 const loading = ref(false)
@@ -319,7 +320,7 @@ async function loadWallets() {
     rows.value = (await get('/admin/points/wallets')) || []
   } catch (e) {
     console.error(e)
-    await alertDialog('加载积分列表失败: ' + (e.message || '未知错误'), { title: '加载失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.POINTS_LIST_FAILED), { title: '加载失败', tone: 'danger' })
   } finally {
     loading.value = false
   }
@@ -356,7 +357,7 @@ async function submitAdjust() {
     toast('积分已调整', { tone: 'success' })
     await loadWallets()
   } catch (e) {
-    adjustMsg.value = e.message || '调整失败'
+    adjustMsg.value = toErrorMessage(e, ERROR_MESSAGES.ADJUST_FAILED)
     adjustMsgType.value = 'error'
   } finally {
     adjusting.value = false
@@ -372,7 +373,7 @@ async function openLogs(row) {
     logs.value = (await get('/admin/points/logs', { userId: row.userId })) || []
   } catch (e) {
     showLogs.value = false
-    await alertDialog('加载流水失败: ' + (e.message || '未知错误'), { title: '加载失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.POINTS_LOGS_FAILED), { title: '加载失败', tone: 'danger' })
   } finally {
     logsLoading.value = false
   }

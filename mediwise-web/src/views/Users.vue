@@ -180,6 +180,7 @@ import DataTable from '../components/DataTable.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { get, post, del } from '@/utils/request'
 import { confirmDialog, alertDialog, toast } from '@/utils/dialog'
+import { ERROR_MESSAGES, toErrorMessage } from '@/utils/errorMessage'
 
 const users = ref([])
 const searchQuery = ref('')
@@ -288,6 +289,7 @@ async function loadUsers() {
     users.value = await get('/admin/users/list')
   } catch (e) {
     console.error('加载用户失败:', e)
+    toast(toErrorMessage(e, ERROR_MESSAGES.LOAD_FAILED), { tone: 'danger' })
   }
 }
 
@@ -305,7 +307,7 @@ async function toggleStatus(row) {
     toast(`已${action}`, { tone: 'success' })
     await loadUsers()
   } catch (e) {
-    await alertDialog(`${action}失败: ` + (e.message || '未知错误'), { title: '操作失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.OPERATION_FAILED), { title: '操作失败', tone: 'danger' })
   }
 }
 
@@ -321,7 +323,7 @@ async function deleteUser(row) {
     toast('已删除', { tone: 'success' })
     await loadUsers()
   } catch (e) {
-    await alertDialog('删除失败: ' + (e.message || '未知错误'), { title: '删除失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.DELETE_FAILED), { title: '删除失败', tone: 'danger' })
   }
 }
 

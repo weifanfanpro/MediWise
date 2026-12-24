@@ -1,5 +1,6 @@
 package com.mediwise.dto.request;
 
+import com.mediwise.common.exception.ExceptionMessageConstants;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
@@ -12,7 +13,7 @@ import lombok.Data;
 @Data
 public class AiChatSendRequest {
     private Long sessionId;
-    @NotBlank(message = "message不能为空")
+    @NotBlank(message = ExceptionMessageConstants.CHAT_MESSAGE_REQUIRED)
     private String message;
     private Boolean deepThinking;
     private Boolean webSearch;

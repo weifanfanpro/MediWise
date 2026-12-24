@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
 import java.util.Map;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 /**
  * AI 消息反馈：点赞/点踩，用于运营统计与误判分析。
  */
@@ -31,7 +33,7 @@ public class MessageFeedbackController {
         String userId = CurrentUser.id(request);
         int vote = body.get("vote") == null ? 0 : Integer.parseInt(String.valueOf(body.get("vote")));
         if (vote != 1 && vote != -1) {
-            return R.fail(400, "vote 只能为 1 或 -1");
+            return R.fail(400, VOTE_VALUE_INVALID);
         }
         AiMessageFeedback fb = new AiMessageFeedback();
         fb.setMessageId(messageId);

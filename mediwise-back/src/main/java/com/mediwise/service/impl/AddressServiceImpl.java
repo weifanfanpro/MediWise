@@ -13,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 /**
  * {@inheritDoc}
  * <p>实现：维护默认地址互斥，新增/更新在事务内落库。</p>
@@ -52,7 +54,7 @@ public class AddressServiceImpl implements AddressService {
                             .eq(UserShippingAddress::getAddressId, request.getAddressId())
                             .eq(UserShippingAddress::getUserId, userId));
             if (address == null) {
-                throw new BizException("地址不存在");
+                throw new BizException(ADDRESS_NOT_FOUND);
             }
             address.setReceiver(request.getReceiver());
             address.setPhone(request.getPhone());
@@ -92,7 +94,7 @@ public class AddressServiceImpl implements AddressService {
                         .eq(UserShippingAddress::getAddressId, addressId)
                         .eq(UserShippingAddress::getUserId, userId));
         if (address == null) {
-            throw new BizException("地址不存在");
+            throw new BizException(ADDRESS_NOT_FOUND);
         }
         address.setIsDefault(true);
         address.setUpdatedAt(LocalDateTime.now());

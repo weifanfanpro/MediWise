@@ -40,6 +40,7 @@ import com.mediwise.data.repository.LowStockItem
 import com.mediwise.data.repository.StockLevel
 import com.mediwise.ui.components.EmptyState
 import com.mediwise.ui.components.ErrorBox
+import com.mediwise.ui.components.FamilyScopeBanner
 import com.mediwise.ui.components.LoadingBox
 import com.mediwise.ui.components.PageAtmosphere
 import com.mediwise.ui.components.PillTag
@@ -62,7 +63,9 @@ import com.mediwise.ui.theme.Warning
 fun StockScreen(
     viewModel: StockViewModel,
     onBack: () -> Unit,
-    onOpenMedicine: (Long) -> Unit
+    onOpenMedicine: (Long) -> Unit,
+    scopeLabel: String? = null,
+    scopeAvatarUrl: String? = null
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
@@ -87,6 +90,17 @@ fun StockScreen(
                         subtitle = "按每日用量估算可用天数",
                         onBack = onBack
                     )
+                }
+
+                if (!scopeLabel.isNullOrBlank()) {
+                    item {
+                        FamilyScopeBanner(
+                            ownerLabel = scopeLabel,
+                            ownerAvatarUrl = scopeAvatarUrl,
+                            hint = "仅查看该家人的药品余量估算"
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
                 }
 
                 item {

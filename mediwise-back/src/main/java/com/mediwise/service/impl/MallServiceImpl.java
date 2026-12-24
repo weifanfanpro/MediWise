@@ -16,6 +16,7 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 import static com.mediwise.common.constant.AppConstants.*;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * {@inheritDoc}
@@ -48,7 +49,7 @@ public class MallServiceImpl implements MallService {
                 new LambdaQueryWrapper<MallProduct>()
                         .eq(MallProduct::getProductId, productId));
         if (product == null) {
-            throw new BizException("商品不存在");
+            throw new BizException(PRODUCT_NOT_FOUND);
         }
         return product;
     }
@@ -61,7 +62,7 @@ public class MallServiceImpl implements MallService {
                         .eq(UserShippingAddress::getAddressId, request.getAddressId())
                         .eq(UserShippingAddress::getUserId, userId));
         if (address == null) {
-            throw new BizException("收货地址不存在");
+            throw new BizException(RECEIVE_ADDRESS_NOT_FOUND);
         }
 
         int totalPoints = 0;
@@ -72,10 +73,10 @@ public class MallServiceImpl implements MallService {
                             .eq(MallProduct::getProductId, reqItem.getProductId())
                             .eq(MallProduct::getStatus, "on"));
             if (product == null) {
-                throw new BizException("商品不存在: " + reqItem.getProductId());
+                throw new BizException(REDEEM_PRODUCT_UNAVAILABLE);
             }
             if (product.getStock() < reqItem.getQuantity()) {
-                throw new BizException("库存不足: " + product.getName());
+                throw new BizException(String.format(STOCK_INSUFFICIENT_TEMPLATE, product.getName()));
             }
             totalPoints += product.getPointsPrice() * reqItem.getQuantity();
 
@@ -146,7 +147,7 @@ public class MallServiceImpl implements MallService {
                         .eq(MallOrder::getOrderId, orderId)
                         .eq(MallOrder::getUserId, userId));
         if (order == null) {
-            throw new BizException("订单不存在");
+            throw new BizException(ORDER_NOT_FOUND);
         }
         return order;
     }
@@ -168,7 +169,7 @@ public class MallServiceImpl implements MallService {
         MallOrder order = getOrderById(userId, orderId);
         String nextStatus = getNextStatus(order.getStatus());
         if (nextStatus == null) {
-            throw new BizException("订单已完成，无法继续推进");
+            throw new BizException(ORDER_ALREADY_FINISHED);
         }
 
         List<Map<String, Object>> timeline = JSON.parseObject(order.getStatusTimeline(), List.class);

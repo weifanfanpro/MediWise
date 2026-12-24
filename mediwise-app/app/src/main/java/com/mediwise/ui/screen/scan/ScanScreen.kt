@@ -106,6 +106,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 private const val ENTER_MS = 420
 private const val ENTER_STAGGER_MS = 70
@@ -197,7 +199,7 @@ class ScanViewModel(
                 _state.update {
                     it.copy(
                         recognizing = false,
-                        error = e.message ?: "识别失败，请换更清晰的图片"
+                        error = e.toUserMessage(ErrorMessageConstants.RECOGNIZE_FAILED_RETRY)
                     )
                 }
             }

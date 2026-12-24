@@ -198,6 +198,7 @@ import DataTable from '../components/DataTable.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { get, post, del } from '@/utils/request'
 import { confirmDialog, alertDialog, toast } from '@/utils/dialog'
+import { ERROR_MESSAGES, toErrorMessage } from '@/utils/errorMessage'
 
 const products = ref([])
 const searchQuery = ref('')
@@ -288,6 +289,7 @@ async function loadProducts() {
     products.value = await get('/admin/products')
   } catch (e) {
     console.error('加载商品失败:', e)
+    toast(toErrorMessage(e, ERROR_MESSAGES.LOAD_FAILED), { tone: 'danger' })
   }
 }
 
@@ -305,7 +307,7 @@ async function onCoverSelected(e) {
     form.value.coverUrl = data.url
     toast('封面上传成功', { tone: 'success' })
   } catch (err) {
-    await alertDialog('上传失败: ' + (err.message || '未知错误'), { title: '上传失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(err, ERROR_MESSAGES.UPLOAD_FAILED), { title: '上传失败', tone: 'danger' })
   } finally {
     uploading.value = false
   }
@@ -327,7 +329,7 @@ async function saveProduct() {
     toast('保存成功', { tone: 'success' })
     await loadProducts()
   } catch (e) {
-    await alertDialog('保存失败: ' + (e.message || '未知错误'), { title: '保存失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.SAVE_FAILED), { title: '保存失败', tone: 'danger' })
   } finally {
     saving.value = false
   }
@@ -345,7 +347,7 @@ async function deleteProduct(row) {
     toast('已删除', { tone: 'success' })
     await loadProducts()
   } catch (e) {
-    await alertDialog('删除失败: ' + (e.message || '未知错误'), { title: '删除失败', tone: 'danger' })
+    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.DELETE_FAILED), { title: '删除失败', tone: 'danger' })
   }
 }
 

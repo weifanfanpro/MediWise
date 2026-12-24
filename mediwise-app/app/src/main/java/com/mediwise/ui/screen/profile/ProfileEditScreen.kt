@@ -81,6 +81,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 data class ProfileEditUiState(
     val nickName: String = "",
@@ -193,7 +195,7 @@ class ProfileEditViewModel(
                     it.copy(
                         uploadingAvatar = false,
                         pendingAvatar = null,
-                        error = e.message ?: "头像上传失败"
+                        error = e.toUserMessage(ErrorMessageConstants.AVATAR_UPLOAD_FAILED)
                     )
                 }
             }
@@ -228,7 +230,7 @@ class ProfileEditViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(saving = false, unauthorized = true) }
             } catch (e: Exception) {
-                _state.update { it.copy(saving = false, error = e.message ?: "保存失败") }
+                _state.update { it.copy(saving = false, error = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED)) }
             }
         }
     }

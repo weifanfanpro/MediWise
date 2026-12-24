@@ -1,5 +1,6 @@
 package com.mediwise.dto.request;
 
+import com.mediwise.common.exception.ExceptionMessageConstants;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
@@ -14,11 +15,11 @@ import java.util.List;
  */
 @Data
 public class CreateReminderPlanRequest {
-    @NotNull(message = "userMedicineId不能为空")
+    @NotNull(message = ExceptionMessageConstants.USER_MEDICINE_ID_REQUIRED)
     private Long userMedicineId;
-    @NotNull(message = "frequency不能为空")
+    @NotNull(message = ExceptionMessageConstants.FREQUENCY_REQUIRED)
     private Integer frequency;
-    @NotNull(message = "times不能为空")
+    @NotNull(message = ExceptionMessageConstants.TIMES_REQUIRED)
     private List<String> times;
     private String doseValue;
     private String doseUnit;

@@ -24,6 +24,8 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 /**
  * 药品场景下 DeepSeek 外调：OCR、结构化解析、网页搜索与搜索摘要整理。
  *
@@ -48,7 +50,8 @@ public class DeepSeekMedicineClient {
 
     public void ensureConfigured() {
         if (aiProperties.getDeepseekApiKey() == null || aiProperties.getDeepseekApiKey().isBlank()) {
-            throw new BizException("AI 未配置 API Key，请检查 Nacos mediwise-agent.yaml → mediwise.ai.deepseek-api-key");
+            log.error("AI 未配置 API Key，请检查 Nacos mediwise-agent.yaml → mediwise.ai.deepseek-api-key");
+            throw new BizException(AI_SERVICE_UNAVAILABLE);
         }
     }
 
@@ -72,11 +75,11 @@ public class DeepSeekMedicineClient {
                     .body();
         } catch (Exception e) {
             log.error("DeepSeek OCR 网络异常", e);
-            throw new BizException("OCR 服务网络异常，请稍后重试");
+            throw new BizException(OCR_NETWORK_ERROR);
         }
 
         if (result == null || result.isBlank()) {
-            throw new BizException("OCR 返回为空，请重试");
+            throw new BizException(OCR_RESPONSE_EMPTY);
         }
 
         // 文档说明：识别过程可能先推送换行保活，整段仍可按 JSON 解析
@@ -84,7 +87,7 @@ public class DeepSeekMedicineClient {
         if (json.containsKey("error")) {
             String errMsg = json.getJSONObject("error").getStr("message");
             log.error("DeepSeek OCR 错误: {}", errMsg);
-            throw new BizException("OCR 识别失败：" + (errMsg != null ? errMsg : "未知错误"));
+            throw new BizException(IMAGE_RECOGNIZE_FAILED);
         }
 
         JSONArray pages = json.getJSONArray("pages");
@@ -145,19 +148,19 @@ public class DeepSeekMedicineClient {
             if (json.containsKey("error")) {
                 String errMsg = json.getJSONObject("error").getStr("message");
                 log.error("DeepSeek 结构化错误: {}", errMsg);
-                throw new BizException("AI整理失败：" + (errMsg != null ? errMsg : "未知错误"));
+                throw new BizException(AI_ORGANIZE_FAILED);
             }
 
             JSONArray choices = json.getJSONArray("choices");
             if (choices == null || choices.isEmpty()) {
-                throw new BizException("AI整理返回为空，请重试");
+                throw new BizException(AI_ORGANIZE_EMPTY);
             }
 
             String rawContent = choices.getJSONObject(0)
                     .getJSONObject("message")
                     .getStr("content");
             if (rawContent == null || rawContent.isBlank()) {
-                throw new BizException("AI未能整理出药品信息，请换更清晰的图片");
+                throw new BizException(AI_ORGANIZE_NO_MEDICINE);
             }
 
             return mapMedicine(JSONUtil.parseObj(stripMarkdownFence(rawContent)));
@@ -165,7 +168,7 @@ public class DeepSeekMedicineClient {
             throw e;
         } catch (Exception e) {
             log.error("DeepSeek 结构化失败", e);
-            throw new BizException("AI整理失败，请重试");
+            throw new BizException(AI_ORGANIZE_FAILED);
         }
     }
 
@@ -193,13 +196,14 @@ public class DeepSeekMedicineClient {
                     .body();
         } catch (Exception e) {
             log.error("DeepSeek 网页搜索网络异常", e);
-            throw new BizException("联网搜索失败，请稍后重试");
+            throw new BizException(WEB_SEARCH_FAILED);
         }
 
         JSONObject json = JSONUtil.parseObj(result);
         if (json.containsKey("error")) {
             String errMsg = json.getJSONObject("error").getStr("message");
-            throw new BizException("联网搜索失败：" + (errMsg != null ? errMsg : "未知错误"));
+            log.error("DeepSeek 网页搜索错误: {}", errMsg);
+            throw new BizException(WEB_SEARCH_FAILED);
         }
 
         JSONArray results = json.getJSONArray("results");
@@ -316,7 +320,7 @@ public class DeepSeekMedicineClient {
         // 兼容旧提示词仍返回 name 的场景，避免 Nacos 配置尚未刷新时识别失败。
         medicine.setTradeName(blankToNull(medicineJson.getStr("tradeName", medicineJson.getStr("name"))));
         if (medicine.getTradeName() == null) {
-            throw new BizException("未能识别药品名称，请换更清晰的图片");
+            throw new BizException(MEDICINE_NAME_UNRECOGNIZED);
         }
         medicine.setGenericName(blankToNull(medicineJson.getStr("genericName")));
         medicine.setIndication(blankToNull(medicineJson.getStr("indication")));
@@ -464,8 +468,8 @@ public class DeepSeekMedicineClient {
     /** 提示词统一来自 mediwise-agent-prompts.yaml，缺失时直接失败以免静默用空 prompt。 */
     private static String requirePrompt(String value, String key) {
         if (!StringUtils.hasText(value)) {
-            throw new BizException("未配置提示词 mediwise.agent.prompts." + key
-                    + "，请检查 Nacos mediwise-agent-prompts.yaml");
+            log.error("未配置提示词 mediwise.agent.prompts.{}，请检查 Nacos mediwise-agent-prompts.yaml", key);
+            throw new BizException(AI_SERVICE_UNAVAILABLE);
         }
         return value.trim();
     }

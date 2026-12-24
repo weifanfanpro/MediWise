@@ -48,6 +48,7 @@ import com.mediwise.data.model.Reminder
 import com.mediwise.data.model.UserMedicineDetail
 import com.mediwise.ui.components.AppHeader
 import com.mediwise.ui.components.ErrorBox
+import com.mediwise.ui.components.FamilyScopeBanner
 import com.mediwise.ui.components.LoadingBox
 import com.mediwise.ui.components.PageAtmosphere
 import com.mediwise.ui.components.SuggestedSlotsPicker
@@ -108,7 +109,9 @@ private fun usageLabel(method: String?): String =
 fun MedicineDetailScreen(
     viewModel: MedicineDetailViewModel,
     onBack: () -> Unit,
-    onEditReminder: () -> Unit
+    onEditReminder: () -> Unit,
+    scopeLabel: String? = null,
+    scopeAvatarUrl: String? = null
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
@@ -143,10 +146,14 @@ fun MedicineDetailScreen(
                     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                         AppHeader(
                             title = if (state.editing) "编辑药档" else "药品详情",
-                            subtitle = if (state.editing) "名称必填，其余可以后补" else "药箱中的用法与提醒",
+                            subtitle = when {
+                                state.editing -> "名称必填，其余可以后补"
+                                state.readOnly -> "家人药箱中的药品"
+                                else -> "药箱中的用法与提醒"
+                            },
                             trailing = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (!state.editing) {
+                                    if (!state.readOnly && !state.editing) {
                                         TextButton(onClick = viewModel::startEdit) {
                                             Text("编辑", color = Brand)
                                         }
@@ -174,6 +181,14 @@ fun MedicineDetailScreen(
                             .padding(horizontal = 16.dp)
                     ) {
                         if (medicine != null && !state.editing) {
+                            if (state.readOnly) {
+                                FamilyScopeBanner(
+                                    ownerLabel = scopeLabel?.takeIf { it.isNotBlank() } ?: "家人",
+                                    ownerAvatarUrl = scopeAvatarUrl,
+                                    hint = "仅查看药品详情与提醒计划，不会修改对方数据"
+                                )
+                                Spacer(Modifier.height(16.dp))
+                            }
                             MedicineOverview(medicine)
                             Spacer(Modifier.height(20.dp))
                             MedicineArchiveSection(medicine)
@@ -182,18 +197,21 @@ fun MedicineDetailScreen(
                             Spacer(Modifier.height(16.dp))
                             ReminderSection(
                                 reminders = state.reminders,
+                                readOnly = state.readOnly,
                                 onEditReminder = onEditReminder
                             )
 
-                            Spacer(Modifier.height(8.dp))
-                            TextButton(
-                                onClick = viewModel::delete,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .semantics { contentDescription = "删除该药品" }
-                            ) {
-                                Text("删除该药品", color = Danger)
+                            if (!state.readOnly) {
+                                Spacer(Modifier.height(8.dp))
+                                TextButton(
+                                    onClick = viewModel::delete,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .semantics { contentDescription = "删除该药品" }
+                                ) {
+                                    Text("删除该药品", color = Danger)
+                                }
                             }
 
                             state.error?.let { err ->
@@ -343,6 +361,7 @@ private fun MedicineArchiveSection(medicine: UserMedicineDetail) {
 @Composable
 private fun ReminderSection(
     reminders: List<Reminder>,
+    readOnly: Boolean,
     onEditReminder: () -> Unit
 ) {
     SectionLabel("提醒计划")
@@ -358,6 +377,8 @@ private fun ReminderSection(
             ReminderRow(reminder)
         }
     }
+
+    if (readOnly) return
 
     Spacer(Modifier.height(16.dp))
     Button(

@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 data class ReminderSettingUiState(
     val loading: Boolean = true,
@@ -51,9 +53,9 @@ class ReminderSettingViewModel(
         viewModelScope.launch {
             try {
                 val medicineDeferred = async { medicineRepository.get(medicineId) }
-                val remindersDeferred = async { reminderRepository.list() }
+                val remindersDeferred = async { reminderRepository.listByMedicine(medicineId) }
                 val medicine = medicineDeferred.await()
-                val existing = remindersDeferred.await().filter { it.userMedicineId == medicineId }
+                val existing = remindersDeferred.await()
                 val first = existing.firstOrNull()
                 _state.update {
                     it.copy(
@@ -75,11 +77,11 @@ class ReminderSettingViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(loading = false, unauthorized = true) }
             } catch (e: ApiException) {
-                _state.update { it.copy(loading = false, error = e.message) }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             } catch (e: NetworkException) {
-                _state.update { it.copy(loading = false, error = e.message) }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, error = e.message ?: "加载失败") }
+                _state.update { it.copy(loading = false, error = e.toUserMessage(ErrorMessageConstants.LOAD_FAILED)) }
             }
         }
     }
@@ -181,11 +183,11 @@ class ReminderSettingViewModel(
             } catch (e: UnauthorizedException) {
                 _state.update { it.copy(saving = false, unauthorized = true) }
             } catch (e: ApiException) {
-                _state.update { it.copy(saving = false, error = e.message) }
+                _state.update { it.copy(saving = false, error = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED)) }
             } catch (e: NetworkException) {
-                _state.update { it.copy(saving = false, error = e.message) }
+                _state.update { it.copy(saving = false, error = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED)) }
             } catch (e: Exception) {
-                _state.update { it.copy(saving = false, error = e.message ?: "保存失败") }
+                _state.update { it.copy(saving = false, error = e.toUserMessage(ErrorMessageConstants.SAVE_FAILED)) }
             }
         }
     }

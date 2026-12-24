@@ -1,5 +1,6 @@
 package com.mediwise.ui.navigation
 
+import android.net.Uri
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
@@ -14,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -91,11 +93,50 @@ object Routes {
     const val STOCK = "stock"
     const val FEEDBACK = "feedback"
 
-    fun medicineDetail(id: Long) = "medicine/detail/$id"
+    fun medicineDetail(id: Long, targetLabel: String? = null, targetAvatarUrl: String? = null): String {
+        val base = "medicine/detail/$id"
+        if (targetLabel.isNullOrBlank()) return base
+        val avatarParam = targetAvatarUrl?.takeIf { it.isNotBlank() }
+            ?.let { "&targetAvatar=${Uri.encode(it)}" }.orEmpty()
+        return "$base?targetLabel=${Uri.encode(targetLabel)}$avatarParam"
+    }
+    fun medicineAdd(targetUserId: String?, targetLabel: String? = null): String =
+        withScope(MEDICINE_ADD, targetUserId, targetLabel)
+    fun medicineList(targetUserId: String?, targetLabel: String?, targetAvatarUrl: String? = null) =
+        withScope(MEDICINE_LIST, targetUserId, targetLabel, targetAvatarUrl)
+    fun history(targetUserId: String?, targetLabel: String?, targetAvatarUrl: String? = null) =
+        withScope(HISTORY, targetUserId, targetLabel, targetAvatarUrl)
+    fun missed(targetUserId: String?, targetLabel: String?, targetAvatarUrl: String? = null) =
+        withScope(MISSED, targetUserId, targetLabel, targetAvatarUrl)
+    fun stock(targetUserId: String?, targetLabel: String?, targetAvatarUrl: String? = null) =
+        withScope(STOCK, targetUserId, targetLabel, targetAvatarUrl)
     fun reminderSetting(id: Long) = "reminder/$id"
     fun libraryDetail(id: Long) = "library/detail/$id"
     fun scanResult(id: Long) = "scan/result/$id"
+
+    private fun withScope(
+        base: String,
+        targetUserId: String?,
+        targetLabel: String?,
+        targetAvatarUrl: String? = null
+    ): String {
+        if (targetUserId.isNullOrBlank()) return base
+        val labelParam = targetLabel?.takeIf { it.isNotBlank() }
+            ?.let { "&targetLabel=${Uri.encode(it)}" }.orEmpty()
+        val avatarParam = targetAvatarUrl?.takeIf { it.isNotBlank() }
+            ?.let { "&targetAvatar=${Uri.encode(it)}" }.orEmpty()
+        return "$base?targetUserId=${Uri.encode(targetUserId)}$labelParam$avatarParam"
+    }
 }
+
+private val scopePatternSuffix =
+    "?targetUserId={targetUserId}&targetLabel={targetLabel}&targetAvatar={targetAvatar}"
+
+private fun scopeArguments(): List<NamedNavArgument> = listOf(
+    navArgument("targetUserId") { type = NavType.StringType; defaultValue = "" },
+    navArgument("targetLabel") { type = NavType.StringType; defaultValue = "" },
+    navArgument("targetAvatar") { type = NavType.StringType; defaultValue = "" }
+)
 
 /**
  * 顶层导航。登录成功后清空回退栈，避免返回键回到登录页。
@@ -249,9 +290,15 @@ fun MediWiseNavHost() {
                         }
                     }
                 },
-                onOpenMedicineList = { navController.navigate(Routes.MEDICINE_LIST) },
-                onOpenHistory = { navController.navigate(Routes.HISTORY) },
-                onOpenMissedStats = { navController.navigate(Routes.MISSED) },
+                onOpenMedicineList = { target ->
+                    navController.navigate(Routes.medicineList(target?.userId, target?.label, target?.avatarUrl))
+                },
+                onOpenHistory = { target ->
+                    navController.navigate(Routes.history(target?.userId, target?.label, target?.avatarUrl))
+                },
+                onOpenMissedStats = { target ->
+                    navController.navigate(Routes.missed(target?.userId, target?.label, target?.avatarUrl))
+                },
                 onOpenPoints = { navController.navigate(Routes.POINTS) },
                 onOpenMall = { navController.navigate(Routes.MALL) },
                 onOpenAddress = { navController.navigate(Routes.ADDRESS_LIST) },
@@ -259,12 +306,14 @@ fun MediWiseNavHost() {
                 onOpenProfile = { navController.navigate(Routes.PROFILE_EDIT) },
                 onOpenLibrary = { navController.navigate(Routes.LIBRARY) },
                 onOpenCamera = { navController.navigate(Routes.CAMERA) },
-                onOpenManualAdd = { navController.navigate(Routes.MEDICINE_ADD) },
+                onOpenManualAdd = { navController.navigate(Routes.medicineAdd(null)) },
                 onOpenScanResult = { id -> navController.navigate(Routes.scanResult(id)) },
                 scanViewModel = scanViewModel,
                 onOpenFamily = { navController.navigate(Routes.FAMILY) },
                 onOpenPharmacy = { navController.navigate(Routes.PHARMACY) },
-                onOpenStock = { navController.navigate(Routes.STOCK) },
+                onOpenStock = { target ->
+                    navController.navigate(Routes.stock(target?.userId, target?.label, target?.avatarUrl))
+                },
                 onOpenFeedback = { navController.navigate(Routes.FEEDBACK) }
             )
         }
@@ -282,7 +331,9 @@ fun MediWiseNavHost() {
                         ScanResultViewModel(
                             id,
                             container.recognizeRepository,
-                            container.medicineHub.medicines
+                            container.medicineHub.medicines,
+                            container.familyRepository,
+                            container.tokenStore.accountId
                         )
                     }
                 }
@@ -305,46 +356,79 @@ fun MediWiseNavHost() {
             )
         }
 
-        // ===== 我的药箱 =====
-        composable(Routes.MEDICINE_LIST) {
+        // ===== 我的药箱（范围由「我的-用药管理」路由参数显式指定）=====
+        composable(
+            route = Routes.MEDICINE_LIST + scopePatternSuffix,
+            arguments = scopeArguments()
+        ) { entry ->
+            val targetId = entry.arguments?.getString("targetUserId")?.takeIf { it.isNotBlank() }
+            val targetLabel = targetId?.let {
+                entry.arguments?.getString("targetLabel")?.takeIf { label -> label.isNotBlank() } ?: "家人"
+            }
+            val targetAvatar = targetId?.let {
+                entry.arguments?.getString("targetAvatar")?.takeIf { url -> url.isNotBlank() }
+            }
             val vm: MedicineListViewModel = viewModel(
-                key = "medicine-list",
+                key = "medicine-list-${targetId ?: "self"}",
                 factory = viewModelFactory {
-                    initializer { MedicineListViewModel(container.medicineHub.medicines) }
+                    initializer { MedicineListViewModel(container.medicineHub.medicines, targetId) }
                 }
             )
             MedicineListScreen(
                 viewModel = vm,
                 onBack = { navController.popBackStack() },
-                onAdd = { navController.navigate(Routes.MEDICINE_ADD) },
-                onOpenDetail = { id -> navController.navigate(Routes.medicineDetail(id)) }
+                onAdd = { navController.navigate(Routes.medicineAdd(targetId, targetLabel)) },
+                onOpenDetail = { id ->
+                    navController.navigate(Routes.medicineDetail(id, targetLabel, targetAvatar))
+                },
+                scopeLabel = targetLabel,
+                scopeAvatarUrl = targetAvatar
             )
         }
 
-        composable(Routes.MEDICINE_ADD) {
+        composable(
+            route = "${Routes.MEDICINE_ADD}" + scopePatternSuffix,
+            arguments = scopeArguments()
+        ) { entry ->
+            val initialTargetId = entry.arguments?.getString("targetUserId")?.takeIf { it.isNotBlank() }
+            val initialTargetLabel = entry.arguments?.getString("targetLabel")?.takeIf { it.isNotBlank() }
             val vm: AddMedicineViewModel = viewModel(
-                key = "medicine-add",
+                key = "medicine-add-${initialTargetId ?: "self"}",
                 factory = viewModelFactory {
-                    initializer { AddMedicineViewModel(container.medicineHub.medicines) }
+                    initializer {
+                        AddMedicineViewModel(
+                            container.medicineHub.medicines,
+                            container.familyRepository,
+                            container.tokenStore.accountId,
+                            initialTargetId,
+                            initialTargetLabel
+                        )
+                    }
                 }
             )
             AddMedicineScreen(
                 viewModel = vm,
                 onBack = { navController.popBackStack() },
-                onSaved = { id ->
-                    // 保存成功后直接进入该药品详情，便于继续设置提醒
-                    navController.navigate(Routes.medicineDetail(id)) {
-                        popUpTo(Routes.MEDICINE_ADD) { inclusive = true }
-                    }
+                onSaved = { id, savedTargetId, label ->
+                    navController.popBackStack()
+                    navController.navigate(
+                        Routes.medicineDetail(id, label.takeIf { savedTargetId != null })
+                    )
                 }
             )
         }
 
         composable(
-            route = Routes.MEDICINE_DETAIL,
-            arguments = listOf(navArgument("medicineId") { type = NavType.LongType })
+            route = Routes.MEDICINE_DETAIL + "?targetLabel={targetLabel}&targetAvatar={targetAvatar}",
+            arguments = listOf(
+                navArgument("medicineId") { type = NavType.LongType },
+                navArgument("targetLabel") { type = NavType.StringType; defaultValue = "" },
+                navArgument("targetAvatar") { type = NavType.StringType; defaultValue = "" }
+            )
         ) { entry ->
             val id = entry.arguments?.getLong("medicineId") ?: return@composable
+            val label = entry.arguments?.getString("targetLabel")?.takeIf { it.isNotBlank() }
+            val avatar = entry.arguments?.getString("targetAvatar")?.takeIf { it.isNotBlank() }
             val vm: MedicineDetailViewModel = viewModel(
                 key = "medicine-detail-$id",
                 factory = viewModelFactory {
@@ -353,7 +437,8 @@ fun MediWiseNavHost() {
                             id,
                             container.medicineHub.medicines,
                             container.medicineHub.reminders,
-                            container.reminderNotifier
+                            container.reminderNotifier,
+                            container.tokenStore.accountId
                         )
                     }
                 }
@@ -361,7 +446,9 @@ fun MediWiseNavHost() {
             MedicineDetailScreen(
                 viewModel = vm,
                 onBack = { navController.popBackStack() },
-                onEditReminder = { navController.navigate(Routes.reminderSetting(id)) }
+                onEditReminder = { navController.navigate(Routes.reminderSetting(id)) },
+                scopeLabel = label,
+                scopeAvatarUrl = avatar
             )
         }
 
@@ -390,37 +477,54 @@ fun MediWiseNavHost() {
             )
         }
 
-        composable(Routes.HISTORY) {
+        composable(
+            route = Routes.HISTORY + scopePatternSuffix,
+            arguments = scopeArguments()
+        ) { entry ->
+            val targetId = entry.arguments?.getString("targetUserId")?.takeIf { it.isNotBlank() }
+            val targetLabel = targetId?.let {
+                entry.arguments?.getString("targetLabel")?.takeIf { label -> label.isNotBlank() } ?: "家人"
+            }
+            val targetAvatar = targetId?.let {
+                entry.arguments?.getString("targetAvatar")?.takeIf { url -> url.isNotBlank() }
+            }
             val vm: HistoryViewModel = viewModel(
-                key = "history",
+                key = "history-${targetId ?: "self"}",
                 factory = viewModelFactory {
-                    initializer {
-                        HistoryViewModel(
-                            container.apiService,
-                            container.viewScopeStore.targetUserId(container.authRepository.accountId)
-                        )
-                    }
-                }
-            )
-            HistoryScreen(viewModel = vm, onBack = { navController.popBackStack() })
-        }
-
-        composable(Routes.MISSED) {
-            val vm: HistoryViewModel = viewModel(
-                key = "history-missed",
-                factory = viewModelFactory {
-                    initializer {
-                        HistoryViewModel(
-                            container.apiService,
-                            container.viewScopeStore.targetUserId(container.authRepository.accountId)
-                        )
-                    }
+                    initializer { HistoryViewModel(container.apiService, targetId) }
                 }
             )
             HistoryScreen(
                 viewModel = vm,
                 onBack = { navController.popBackStack() },
-                startOnMissed = true
+                scopeLabel = targetLabel,
+                scopeAvatarUrl = targetAvatar
+            )
+        }
+
+        composable(
+            route = Routes.MISSED + scopePatternSuffix,
+            arguments = scopeArguments()
+        ) { entry ->
+            val targetId = entry.arguments?.getString("targetUserId")?.takeIf { it.isNotBlank() }
+            val targetLabel = targetId?.let {
+                entry.arguments?.getString("targetLabel")?.takeIf { label -> label.isNotBlank() } ?: "家人"
+            }
+            val targetAvatar = targetId?.let {
+                entry.arguments?.getString("targetAvatar")?.takeIf { url -> url.isNotBlank() }
+            }
+            val vm: HistoryViewModel = viewModel(
+                key = "history-missed-${targetId ?: "self"}",
+                factory = viewModelFactory {
+                    initializer { HistoryViewModel(container.apiService, targetId) }
+                }
+            )
+            HistoryScreen(
+                viewModel = vm,
+                onBack = { navController.popBackStack() },
+                startOnMissed = true,
+                scopeLabel = targetLabel,
+                scopeAvatarUrl = targetAvatar
             )
         }
 
@@ -598,22 +702,31 @@ fun MediWiseNavHost() {
         }
 
         // ===== 药品余量监控 =====
-        composable(Routes.STOCK) {
+        composable(
+            route = Routes.STOCK + scopePatternSuffix,
+            arguments = scopeArguments()
+        ) { entry ->
+            val targetId = entry.arguments?.getString("targetUserId")?.takeIf { it.isNotBlank() }
+            val targetLabel = targetId?.let {
+                entry.arguments?.getString("targetLabel")?.takeIf { label -> label.isNotBlank() } ?: "家人"
+            }
+            val targetAvatar = targetId?.let {
+                entry.arguments?.getString("targetAvatar")?.takeIf { url -> url.isNotBlank() }
+            }
             val vm: StockViewModel = viewModel(
-                key = "stock",
+                key = "stock-${targetId ?: "self"}",
                 factory = viewModelFactory {
-                    initializer {
-                        StockViewModel(
-                            container.stockRepository,
-                            container.viewScopeStore.targetUserId(container.authRepository.accountId)
-                        )
-                    }
+                    initializer { StockViewModel(container.stockRepository, targetId) }
                 }
             )
             StockScreen(
                 viewModel = vm,
                 onBack = { navController.popBackStack() },
-                onOpenMedicine = { id -> navController.navigate(Routes.medicineDetail(id)) }
+                onOpenMedicine = { id ->
+                    navController.navigate(Routes.medicineDetail(id, targetLabel, targetAvatar))
+                },
+                scopeLabel = targetLabel,
+                scopeAvatarUrl = targetAvatar
             )
         }
 

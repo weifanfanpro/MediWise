@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static com.mediwise.common.constant.AppConstants.REDIS_RATE_RECOGNIZE;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * {@inheritDoc}
@@ -56,18 +57,18 @@ public class MedicineServiceImpl implements MedicineService {
     @Override
     public MedicineResponse recognize(String userId, MultipartFile[] files) {
         if (files == null || files.length == 0) {
-            throw new BizException("请至少上传一张药品图片");
+            throw new BizException(MEDICINE_IMAGE_AT_LEAST_ONE);
         }
         int maxImages = Math.max(1, aiProperties.getRecognizeMaxImages());
         if (files.length > maxImages) {
-            throw new BizException("一次最多上传 " + maxImages + " 张图片");
+            throw new BizException(String.format(MAX_UPLOAD_IMAGES_TEMPLATE, maxImages));
         }
 
         String countKey = REDIS_RATE_RECOGNIZE + userId;
         String count = redisUtil.get(countKey);
         int limit = Math.max(1, aiProperties.getRecognizeDailyLimit());
         if (count != null && Integer.parseInt(count) >= limit) {
-            throw new BizException("识别次数已达上限，请稍后再试");
+            throw new BizException(RECOGNIZE_RATE_LIMIT);
         }
 
         deepSeekMedicineClient.ensureConfigured();
@@ -104,12 +105,12 @@ public class MedicineServiceImpl implements MedicineService {
                 throw e;
             } catch (Exception e) {
                 log.error("第 {} 张图处理失败", i + 1, e);
-                throw new BizException("图片识别失败，请重试");
+                throw new BizException(IMAGE_RECOGNIZE_FAILED);
             }
         }
 
         if (ocrMerged.length() == 0) {
-            throw new BizException("未能识别出文字，请换更清晰的药盒/说明书照片");
+            throw new BizException(OCR_TEXT_UNRECOGNIZED);
         }
 
         // 3) 文本模型按固定字段整理成 JSON 并落库
@@ -152,7 +153,7 @@ public class MedicineServiceImpl implements MedicineService {
     public Medicine getEntityById(Long id) {
         Medicine medicine = medicineMapper.selectById(id);
         if (medicine == null) {
-            throw new BizException("药品不存在");
+            throw new BizException(MEDICINE_NOT_FOUND);
         }
         return medicine;
     }
@@ -196,7 +197,7 @@ public class MedicineServiceImpl implements MedicineService {
     @Override
     public void updateEntity(Medicine medicine) {
         if (medicine.getId() == null) {
-            throw new BizException("药品 ID 不能为空");
+            throw new BizException(MEDICINE_ID_REQUIRED);
         }
         Medicine existing = getEntityById(medicine.getId());
         existing.setTradeName(medicine.getTradeName());
@@ -226,7 +227,7 @@ public class MedicineServiceImpl implements MedicineService {
     @Override
     public void discard(Long medicineId) {
         if (medicineId == null) {
-            throw new BizException("药品 ID 不能为空");
+            throw new BizException(MEDICINE_ID_REQUIRED);
         }
         Medicine existing = medicineMapper.selectById(medicineId);
         if (existing == null) {
@@ -236,7 +237,7 @@ public class MedicineServiceImpl implements MedicineService {
         Long refs = userMedicineMapper.selectCount(
                 new LambdaQueryWrapper<UserMedicine>().eq(UserMedicine::getMedicineId, medicineId));
         if (refs != null && refs > 0) {
-            throw new BizException("该药品已加入药箱，无法作废扫描结果");
+            throw new BizException(SCAN_ARCHIVE_REFERENCED);
         }
         medicineMapper.deleteById(medicineId);
     }
@@ -251,7 +252,7 @@ public class MedicineServiceImpl implements MedicineService {
                 ? genericName.trim()
                 : (tradeName == null ? null : tradeName.trim());
         if (searchName == null || searchName.isEmpty()) {
-            throw new BizException("药品名称缺失，无法联网复查");
+            throw new BizException(MEDICINE_NAME_REQUIRED_FOR_VERIFY);
         }
 
         // 搜索词控制在 128 字符内（DeepSeek 限制）

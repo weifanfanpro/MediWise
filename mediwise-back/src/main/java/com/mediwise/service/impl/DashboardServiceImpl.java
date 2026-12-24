@@ -16,6 +16,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.mediwise.common.constant.AppConstants.*;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * 首页看板服务实现。
@@ -261,11 +262,11 @@ public class DashboardServiceImpl implements DashboardService {
     public WeeklyMissedStat getWeeklyStatById(String userId, String id) {
         WeeklyMissedStat stat = weeklyMissedStatMapper.selectById(id);
         if (stat == null) {
-            throw new BizException("统计数据不存在");
+            throw new BizException(STAT_NOT_FOUND);
         }
         String owner = stat.getOwnerUserId();
         if (owner != null && !owner.equals(userId)) {
-            throw new BizException("无权查看该统计数据");
+            throw new BizException(PERMISSION_VIEW_STATS);
         }
         return stat;
     }

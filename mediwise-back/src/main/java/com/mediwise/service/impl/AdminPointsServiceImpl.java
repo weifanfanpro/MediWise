@@ -20,6 +20,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 /**
  * 管理端积分：用户 × 钱包列表、流水查询、手工调整。
  *
@@ -72,11 +74,11 @@ public class AdminPointsServiceImpl implements AdminPointsService {
     @Override
     public List<UserPointsLog> listLogs(String userId) {
         if (!StringUtils.hasText(userId)) {
-            throw new BizException("用户 ID 不能为空");
+            throw new BizException(USER_ID_REQUIRED);
         }
         User user = userMapper.selectById(userId);
         if (user == null) {
-            throw new BizException("用户不存在");
+            throw new BizException(USER_NOT_FOUND);
         }
         return pointsService.getLogs(userId);
     }
@@ -84,32 +86,32 @@ public class AdminPointsServiceImpl implements AdminPointsService {
     @Override
     public void adjust(Map<String, Object> body) {
         if (body == null) {
-            throw new BizException("参数不能为空");
+            throw new BizException(PARAM_EMPTY);
         }
         String userId = body.get("userId") == null ? null : String.valueOf(body.get("userId")).trim();
         if (!StringUtils.hasText(userId)) {
-            throw new BizException("用户 ID 不能为空");
+            throw new BizException(USER_ID_REQUIRED);
         }
         User user = userMapper.selectById(userId);
         if (user == null) {
-            throw new BizException("用户不存在");
+            throw new BizException(USER_NOT_FOUND);
         }
         Object rawPoints = body.get("points");
         if (rawPoints == null) {
-            throw new BizException("积分值不能为空");
+            throw new BizException(POINTS_VALUE_REQUIRED);
         }
         int points;
         try {
             points = Integer.parseInt(String.valueOf(rawPoints));
         } catch (NumberFormatException e) {
-            throw new BizException("积分值无效");
+            throw new BizException(POINTS_VALUE_INVALID);
         }
         if (points == 0) {
-            throw new BizException("积分值不能为 0");
+            throw new BizException(POINTS_VALUE_ZERO);
         }
         String reason = body.get("reason") == null ? "" : String.valueOf(body.get("reason")).trim();
         if (!StringUtils.hasText(reason)) {
-            throw new BizException("请填写调整原因");
+            throw new BizException(ADJUST_REASON_REQUIRED);
         }
         // reason 写入流水 refId（现有 PointsService 约定）；source 标记后台调整
         if (points > 0) {

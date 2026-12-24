@@ -52,6 +52,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static com.mediwise.common.constant.AppConstants.REDIS_RATE_AI_CHAT;
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
  * {@inheritDoc}
@@ -118,7 +119,7 @@ public class AiChatServiceImpl implements AiChatService {
         AiChatSession session = sessionMapper.selectById(sessionId);
         log.info("getSessionDetail: session={}", session);
         if (session == null || !session.getUserId().equals(userId)) {
-            throw new BizException("会话不存在");
+            throw new BizException(CHAT_SESSION_NOT_FOUND);
         }
         return session;
     }
@@ -139,7 +140,7 @@ public class AiChatServiceImpl implements AiChatService {
     public void deleteSession(String userId, Long sessionId) {
         AiChatSession session = sessionMapper.selectById(sessionId);
         if (session == null || !session.getUserId().equals(userId)) {
-            throw new BizException("会话不存在");
+            throw new BizException(CHAT_SESSION_NOT_FOUND);
         }
         sessionMapper.deleteById(sessionId);
         evictSessionsCache(userId);
@@ -149,11 +150,11 @@ public class AiChatServiceImpl implements AiChatService {
     public AiChatSession renameSession(String userId, Long sessionId, String title) {
         AiChatSession session = sessionMapper.selectById(sessionId);
         if (session == null || !session.getUserId().equals(userId)) {
-            throw new BizException("会话不存在");
+            throw new BizException(CHAT_SESSION_NOT_FOUND);
         }
         String trimmed = title == null ? "" : title.trim();
         if (!StringUtils.hasText(trimmed)) {
-            throw new BizException("标题不能为空");
+            throw new BizException(TITLE_REQUIRED);
         }
         if (trimmed.length() > 40) {
             trimmed = trimmed.substring(0, 40);
@@ -173,14 +174,14 @@ public class AiChatServiceImpl implements AiChatService {
         String count = redisUtil.get(rateKey);
         int dailyRateLimit = Math.max(1, aiProperties.getDailyRateLimit());
         if (count != null && Integer.parseInt(count) >= dailyRateLimit) {
-            throw new BizException("请求过于频繁，请稍后再试");
+            throw new BizException(REQUEST_RATE_LIMIT);
         }
 
         AiChatSession session;
         if (request.getSessionId() != null) {
             session = sessionMapper.selectById(request.getSessionId());
             if (session == null || !session.getUserId().equals(userId)) {
-                throw new BizException("会话不存在");
+                throw new BizException(CHAT_SESSION_NOT_FOUND);
             }
         } else {
             session = new AiChatSession();
@@ -341,7 +342,8 @@ public class AiChatServiceImpl implements AiChatService {
                 log.error("DeepSeek 流式 HTTP {} : {}", resp.statusCode(), errBody);
                 workflowTraceService.llm(session.getUserId(), session.getId(), llmModel,
                         System.currentTimeMillis() - llmStartedAt, 0, false, "HTTP " + resp.statusCode());
-                sendErrorAndClose(emitter, cancelled, "AI 服务异常（HTTP " + resp.statusCode() + "）");
+                log.error("AI 服务流式请求异常 HTTP {}", resp.statusCode());
+                sendErrorAndClose(emitter, cancelled, AI_SERVICE_BUSY);
                 return;
             }
 
@@ -487,7 +489,7 @@ public class AiChatServiceImpl implements AiChatService {
                     System.currentTimeMillis() - llmStartedAt, 0, false, e.getMessage());
             if (!cancelled.get()) {
                 log.error("DeepSeek 流式输出异常: {}", e.getMessage(), e);
-                sendErrorAndClose(emitter, cancelled, "AI 服务异常：" + e.getMessage());
+                sendErrorAndClose(emitter, cancelled, AI_STREAM_INTERRUPTED);
             }
         }
     }
@@ -705,7 +707,7 @@ public class AiChatServiceImpl implements AiChatService {
             workflowTraceService.llm(userId, null, aiProperties.getDeepseekModel(),
                     System.currentTimeMillis() - llmStart, 0, false, e.getMessage());
             log.error("调用DeepSeek API网络异常: {}", e.getMessage(), e);
-            throw new BizException("AI服务网络异常，请检查网络后重试");
+            throw new BizException(AI_NETWORK_ERROR);
         }
 
         JSONObject json = JSONUtil.parseObj(result);
@@ -714,7 +716,7 @@ public class AiChatServiceImpl implements AiChatService {
             workflowTraceService.llm(userId, null, aiProperties.getDeepseekModel(),
                     System.currentTimeMillis() - llmStart, 0, false, errMsg);
             log.error("DeepSeek API返回错误: {}", errMsg);
-            throw new BizException("AI服务异常：" + (errMsg != null ? errMsg : "未知错误"));
+            throw new BizException(AI_SERVICE_BUSY);
         }
         long tokens = json.getJSONObject("usage") == null ? 0
                 : json.getJSONObject("usage").getLong("total_tokens", 0L);
@@ -725,7 +727,7 @@ public class AiChatServiceImpl implements AiChatService {
                 ? choices.getJSONObject(0).getJSONObject("message") : null;
         if (message == null) {
             log.error("DeepSeek API返回空message，原始响应: {}", result);
-            throw new BizException("AI服务返回数据异常，请稍后重试");
+            throw new BizException(AI_RESPONSE_INVALID);
         }
         return AiChatResponse.builder()
                 .content(message.getStr("content"))
@@ -738,7 +740,7 @@ public class AiChatServiceImpl implements AiChatService {
     public AiChatResponse checkReminder(String userId, Long reminderId) {
         Reminder reminder = reminderMapper.selectById(reminderId);
         if (reminder == null) {
-            throw new BizException("提醒不存在");
+            throw new BizException(REMINDER_NOT_FOUND);
         }
 
         String prompt = String.format("""
@@ -779,7 +781,7 @@ public class AiChatServiceImpl implements AiChatService {
     public AiChatResponse checkReminderPlan(String userId, CheckReminderPlanRequest req) {
         CheckReminderPlanRequest.PlanInfo plan = req.getPlan();
         if (plan == null) {
-            throw new BizException("计划信息不能为空");
+            throw new BizException(PLAN_INFO_EMPTY);
         }
 
         String timesStr = plan.getTimes() != null ? String.join(", ", plan.getTimes()) : "未设置";

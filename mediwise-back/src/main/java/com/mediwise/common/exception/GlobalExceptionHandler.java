@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import static com.mediwise.common.exception.ExceptionMessageConstants.*;
+
 /**
  * 全局异常处理：把异常统一转换成 {@link R} 结构。
  *
@@ -32,7 +34,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 参数校验失败：取第一条字段错误，拼成「字段名: 提示」，方便客户端定位问题。
+     * 参数校验失败：取第一条中文约束提示，不拼接英文字段名给客户端。
      *
      * @param e 参数校验异常
      * @return 失败响应，业务码为 {@link ResultCode#PARAM_ERROR}
@@ -40,14 +42,15 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public R<?> handleValidException(MethodArgumentNotValidException e) {
         String message = e.getBindingResult().getFieldErrors().stream()
-                .map(error -> error.getField() + ": " + error.getDefaultMessage())
+                .map(error -> error.getDefaultMessage())
+                .filter(text -> text != null && !text.isBlank())
                 .findFirst()
-                .orElse("参数校验失败");
+                .orElse(PARAM_CHECK_FAILED);
         return R.fail(ResultCode.PARAM_ERROR.getCode(), message);
     }
 
     /**
-     * 请求方法不支持 / 路径未注册：多为后端未热更新到最新接口。
+     * 请求方法不支持 / 路径未注册：详细原因仅记服务端日志，对客户端返回通用提示。
      */
     @ExceptionHandler({
             HttpRequestMethodNotSupportedException.class,
@@ -55,7 +58,7 @@ public class GlobalExceptionHandler {
     })
     public R<?> handleNotFound(Exception e) {
         log.warn("接口未命中: {}", e.getMessage());
-        return R.fail(ResultCode.PARAM_ERROR.getCode(), "接口不存在或服务未更新，请重启后端后重试");
+        return R.fail(ResultCode.PARAM_ERROR.getCode(), API_NOT_READY);
     }
 
     /**

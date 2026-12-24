@@ -248,7 +248,7 @@ fun ChatScreen(
                     state.sessionError?.let { err ->
                         item(key = "session_error") {
                             ChatErrorState(
-                                message = "会话加载失败：$err",
+                                message = err,
                                 onRetry = state.sessionId?.let { sid ->
                                     { viewModel.openSession(sid) }
                                 }

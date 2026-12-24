@@ -7,7 +7,6 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.mediwise.data.local.ChatPinStore
 import com.mediwise.data.local.TokenStore
-import com.mediwise.data.local.ViewScopeStore
 import com.mediwise.data.remote.ApiClient
 import com.mediwise.data.remote.ApiService
 import com.mediwise.data.remote.ChatStreamClient
@@ -43,9 +42,6 @@ class AppContainer(application: Application) {
     /** 咨询会话本地消息缓存（离线兜底）。 */
     val chatCacheStore: com.mediwise.data.local.ChatCacheStore = com.mediwise.data.local.ChatCacheStore(application)
 
-    /** 家庭代看视角（我自己 / 某位家人）。需先于各 Repository 声明。 */
-    val viewScopeStore: ViewScopeStore by lazy { ViewScopeStore(application) }
-
     private val api: ApiService by lazy { ApiClient.create(tokenStore) }
 
     /** 供轻量页面直接调用接口（无需独立仓库的只读查询）。 */
@@ -57,7 +53,7 @@ class AppContainer(application: Application) {
     val authRepository: AuthRepository by lazy { AuthRepository(api, tokenStore) }
 
     val homeRepository: HomeRepository by lazy {
-        HomeRepository(api, tokenStore, viewScopeStore)
+        HomeRepository(api, tokenStore)
     }
 
     val medicineHub: MedicineHub by lazy {
@@ -99,6 +95,8 @@ class MediWiseApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         // Debug 联调：强制走 WiFi，避免智能双通道导致访问电脑局域网 IP 超时
         DevNetworkBinder.bindToWifiIfNeeded(this)
+        // 清理旧版全局视角切换遗留的本地缓存（view_user_id / view_label）
+        deleteSharedPreferences("mediwise_view")
         container = AppContainer(this)
         instance = this
 

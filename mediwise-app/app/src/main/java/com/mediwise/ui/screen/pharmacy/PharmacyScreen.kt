@@ -67,6 +67,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
+import com.mediwise.data.remote.toUserMessage
+import com.mediwise.data.remote.ErrorMessageConstants
 
 data class PharmacyUiState(
     val loading: Boolean = false,
@@ -94,7 +96,7 @@ class PharmacyViewModel(private val repository: PharmacyRepository) : ViewModel(
                     it.copy(
                         loading = false,
                         located = true,
-                        error = e.message ?: "查询失败"
+                        error = e.toUserMessage(ErrorMessageConstants.QUERY_FAILED)
                     )
                 }
             }
