@@ -480,7 +480,7 @@ onMounted(() => {
   margin: 0;
   font-size: 0.94rem;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .status-checks {
@@ -502,7 +502,7 @@ onMounted(() => {
 
 .check-chip.ok {
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
 }
 
 .status-desc {
@@ -550,7 +550,7 @@ onMounted(() => {
 }
 .metric-dot--blue { background: var(--primary); }
 .metric-dot--mint { background: var(--accent); }
-.metric-dot--navy { background: var(--brand-navy); }
+.metric-dot--navy { background: var(--dot-navy); }
 
 .metric-card__label {
   font-size: 0.82rem;
@@ -570,7 +570,7 @@ onMounted(() => {
   font-size: 1.65rem;
   font-weight: 700;
   line-height: 1.1;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
@@ -593,13 +593,13 @@ onMounted(() => {
 .banner--info {
   border: 1px solid rgba(20, 130, 245, 0.2);
   background: var(--primary-ghost);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .banner--error {
   border: 1px solid rgba(217, 62, 62, 0.24);
   background: rgba(217, 62, 62, 0.06);
-  color: #b82e2e;
+  color: var(--text-red);
 }
 
 .banner__text {
@@ -656,8 +656,8 @@ onMounted(() => {
   padding: 0 30px 0 34px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.85rem;
   outline: none;
   transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
@@ -685,7 +685,7 @@ onMounted(() => {
 
 .search-box__clear:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .type-select {
@@ -703,7 +703,7 @@ onMounted(() => {
 
 .doc-name {
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -724,7 +724,7 @@ onMounted(() => {
   padding: 3px 10px;
   border-radius: 6px;
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
   font-size: 0.78rem;
   font-weight: 500;
   white-space: nowrap;
@@ -738,7 +738,7 @@ onMounted(() => {
 .chunk-num {
   font-family: 'Outfit', sans-serif;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
@@ -766,7 +766,7 @@ onMounted(() => {
   margin: 0 0 12px;
   font-size: 0.84rem;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .form-input.textarea {
@@ -790,7 +790,7 @@ onMounted(() => {
 
 .modal-msg.error {
   background: rgba(217, 62, 62, 0.08);
-  color: #b82e2e;
+  color: var(--text-red);
 }
 
 .fade-banner-enter-active { transition: all 0.2s var(--ease-out); }

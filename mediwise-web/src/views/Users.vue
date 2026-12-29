@@ -382,7 +382,7 @@ onUnmounted(() => {
 .metric-dot--blue { background: var(--primary); }
 .metric-dot--mint { background: var(--accent); }
 .metric-dot--amber { background: var(--accent-amber); }
-.metric-dot--navy { background: var(--brand-navy); }
+.metric-dot--navy { background: var(--dot-navy); }
 
 .metric-card__label {
   font-size: 0.82rem;
@@ -402,7 +402,7 @@ onUnmounted(() => {
   font-size: 1.65rem;
   font-weight: 700;
   line-height: 1.1;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
@@ -450,8 +450,8 @@ onUnmounted(() => {
   padding: 0 30px 0 34px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.85rem;
   outline: none;
   transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
@@ -479,7 +479,7 @@ onUnmounted(() => {
 
 .search-box__clear:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .custom-select {
@@ -493,8 +493,8 @@ onUnmounted(() => {
   padding: 0 10px 0 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.85rem;
   font-weight: 500;
   display: flex;
@@ -505,7 +505,7 @@ onUnmounted(() => {
 }
 
 .custom-select__trigger:hover {
-  border-color: #b7cce2;
+  border-color: var(--border-hover);
 }
 
 .custom-select.open .custom-select__trigger,
@@ -544,7 +544,7 @@ onUnmounted(() => {
   list-style: none;
   border: 1px solid var(--border-light);
   border-radius: var(--radius-md);
-  background: #ffffff;
+  background: var(--bg-card);
   box-shadow: var(--shadow-lg);
   z-index: 60;
 }
@@ -564,7 +564,7 @@ onUnmounted(() => {
 
 .custom-select__option:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .custom-select__option.active {
@@ -617,7 +617,7 @@ onUnmounted(() => {
 
 .user-name {
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .user-account {
@@ -661,13 +661,13 @@ onUnmounted(() => {
 }
 
 .level-badge.silver {
-  background: #edf2f7;
-  color: #4a5568;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
 }
 
 .level-badge.gold {
   background: var(--accent-amber-soft);
-  color: #a36214;
+  color: var(--text-amber);
 }
 
 .level-badge.diamond {
@@ -695,7 +695,7 @@ onUnmounted(() => {
 
 .pill-badge--mint {
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
 }
 
 .pill-badge--neutral {

@@ -9,6 +9,7 @@
     </div>
 
     <div class="header-right">
+      <ThemeSwitch />
       <div
         class="header-user"
         role="button"
@@ -71,6 +72,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '../stores/app'
+import ThemeSwitch from './ThemeSwitch.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -163,7 +165,7 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
   margin: 0;
   font-size: 1.05rem;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   letter-spacing: -0.01em;
   white-space: nowrap;
   overflow: hidden;
@@ -173,6 +175,7 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
 .header-right {
   display: flex;
   align-items: center;
+  gap: 14px;
 }
 
 .header-user {
@@ -223,7 +226,7 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
 .user-name {
   font-size: 0.84rem;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .user-role {
@@ -266,7 +269,7 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
   margin: 0;
   font-size: 0.85rem;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .dropdown-role {
@@ -299,7 +302,7 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
 
 .dropdown-item:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .dropdown-item.danger {
@@ -308,7 +311,7 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
 
 .dropdown-item.danger:hover {
   background: rgba(217, 62, 62, 0.08);
-  color: #b82e2e;
+  color: var(--text-red);
 }
 
 .dropdown-enter-active {

@@ -421,7 +421,7 @@ onMounted(loadWallets)
 .metric-dot--blue { background: var(--primary); }
 .metric-dot--mint { background: var(--accent); }
 .metric-dot--amber { background: var(--accent-amber); }
-.metric-dot--navy { background: var(--brand-navy); }
+.metric-dot--navy { background: var(--dot-navy); }
 
 .metric-card__label {
   font-size: 0.82rem;
@@ -441,7 +441,7 @@ onMounted(loadWallets)
   font-size: 1.65rem;
   font-weight: 700;
   line-height: 1.1;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
@@ -482,8 +482,8 @@ onMounted(loadWallets)
   padding: 0 30px 0 34px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.85rem;
   outline: none;
   transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
@@ -511,7 +511,7 @@ onMounted(loadWallets)
 
 .search-box__clear:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .user-cell {
@@ -544,7 +544,7 @@ onMounted(loadWallets)
 
 .user-name {
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .user-id {
@@ -568,7 +568,7 @@ onMounted(loadWallets)
   padding: 3px 10px;
   border-radius: 6px;
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
   font-family: 'Outfit', sans-serif;
   font-size: 0.86rem;
   font-weight: 700;
@@ -595,7 +595,7 @@ onMounted(loadWallets)
 
 .pill-badge--mint {
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
 }
 
 .pill-badge--neutral {
@@ -625,7 +625,7 @@ onMounted(loadWallets)
 .target-card__name {
   margin: 0;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-size: 0.9rem;
 }
 
@@ -650,7 +650,7 @@ onMounted(loadWallets)
 .target-card__balance strong {
   font-family: 'Outfit', sans-serif;
   font-size: 1.05rem;
-  color: #0f8a70;
+  color: var(--text-mint);
 }
 
 .required {
@@ -671,7 +671,7 @@ onMounted(loadWallets)
 
 .msg.error {
   background: rgba(217, 62, 62, 0.08);
-  color: #b82e2e;
+  color: var(--text-red);
 }
 
 .hint {
@@ -726,12 +726,12 @@ onMounted(loadWallets)
 
 .delta-plus {
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
 }
 
 .delta-minus {
   background: rgba(217, 62, 62, 0.08);
-  color: #b82e2e;
+  color: var(--text-red);
 }
 
 @media (max-width: 1100px) {

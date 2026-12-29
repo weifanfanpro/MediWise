@@ -109,7 +109,7 @@ const uid = useId()
   font-family: 'Outfit', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .mw-brand__en {

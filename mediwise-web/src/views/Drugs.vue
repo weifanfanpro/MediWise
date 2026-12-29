@@ -665,7 +665,7 @@ onUnmounted(() => {
 .metric-dot--blue { background: var(--primary); }
 .metric-dot--mint { background: var(--accent); }
 .metric-dot--amber { background: var(--accent-amber); }
-.metric-dot--navy { background: var(--brand-navy); }
+.metric-dot--navy { background: var(--dot-navy); }
 
 .metric-card__label {
   font-size: 0.82rem;
@@ -685,7 +685,7 @@ onUnmounted(() => {
   font-size: 1.65rem;
   font-weight: 700;
   line-height: 1.1;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
@@ -696,7 +696,7 @@ onUnmounted(() => {
 
 .kb-immediate-banner {
   border-color: rgba(20, 130, 245, 0.24);
-  background: #ebf4ff;
+  background: var(--primary-ghost);
 }
 
 /* ─── 结果横幅 ─── */
@@ -713,7 +713,7 @@ onUnmounted(() => {
 .result-banner {
   border: 1px solid rgba(20, 130, 245, 0.2);
   background: var(--primary-ghost);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .result-banner__icon {
@@ -742,12 +742,12 @@ onUnmounted(() => {
 
 .result-banner__close:hover {
   background: rgba(11, 36, 71, 0.06);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .batch-bar {
   border: 1px solid rgba(20, 130, 245, 0.24);
-  background: #ebf4ff;
+  background: var(--primary-ghost);
 }
 
 .batch-bar__left {
@@ -771,7 +771,7 @@ onUnmounted(() => {
 }
 
 .batch-bar__clear:hover {
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 /* ─── 筛选栏 ─── */
@@ -836,8 +836,8 @@ onUnmounted(() => {
   padding: 0 30px 0 34px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.85rem;
   outline: none;
   transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
@@ -865,7 +865,7 @@ onUnmounted(() => {
 
 .search-box__clear:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 /* 自定义分类下拉框 */
@@ -880,8 +880,8 @@ onUnmounted(() => {
   padding: 0 10px 0 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.85rem;
   font-weight: 500;
   display: flex;
@@ -892,7 +892,7 @@ onUnmounted(() => {
 }
 
 .custom-select__trigger:hover {
-  border-color: #b7cce2;
+  border-color: var(--border-hover);
 }
 
 .custom-select.open .custom-select__trigger,
@@ -931,7 +931,7 @@ onUnmounted(() => {
   list-style: none;
   border: 1px solid var(--border-light);
   border-radius: var(--radius-md);
-  background: #ffffff;
+  background: var(--bg-card);
   box-shadow: var(--shadow-lg);
   z-index: 60;
 }
@@ -951,7 +951,7 @@ onUnmounted(() => {
 
 .custom-select__option:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .custom-select__option.active {
@@ -981,7 +981,7 @@ onUnmounted(() => {
   bottom: 3px;
   left: 0;
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--bg-card);
   box-shadow: var(--shadow-sm);
   pointer-events: none;
   z-index: 0;
@@ -1010,7 +1010,7 @@ onUnmounted(() => {
 }
 
 .segmented__btn:hover {
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .segmented__btn.active {
@@ -1052,7 +1052,7 @@ onUnmounted(() => {
 
 .drug-img {
   object-fit: cover;
-  background: #ffffff;
+  background: var(--bg-card);
 }
 
 .drug-info {
@@ -1064,7 +1064,7 @@ onUnmounted(() => {
 
 .drug-name {
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   line-height: 1.3;
 }
 
@@ -1093,7 +1093,7 @@ onUnmounted(() => {
   border: 1px solid var(--border-light);
   border-radius: 6px;
   background: var(--bg-root);
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.78rem;
   letter-spacing: 0.01em;
@@ -1119,7 +1119,7 @@ onUnmounted(() => {
 
 .pill-badge--mint {
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
 }
 
 .pill-badge--blue {
@@ -1129,7 +1129,7 @@ onUnmounted(() => {
 
 .pill-badge--amber {
   background: var(--accent-amber-soft);
-  color: #a36214;
+  color: var(--text-amber);
 }
 
 .pill-badge--neutral {
@@ -1175,7 +1175,7 @@ onUnmounted(() => {
   margin: 0 0 12px;
   font-size: 0.84rem;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   letter-spacing: 0.02em;
 }
 
@@ -1192,7 +1192,7 @@ onUnmounted(() => {
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--border);
-  background: #ffffff;
+  background: var(--bg-card);
 }
 
 .image-preview img {

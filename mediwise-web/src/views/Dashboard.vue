@@ -83,7 +83,7 @@
         <div class="coverage-body">
           <div class="ring-wrap" aria-label="知识库覆盖率">
             <svg viewBox="0 0 120 120" class="ring-svg">
-              <circle cx="60" cy="60" r="48" fill="none" stroke="#E8EFF6" stroke-width="10" />
+              <circle cx="60" cy="60" r="48" fill="none" stroke="#E8EFF6" style="stroke: var(--border-light)" stroke-width="10" />
               <circle
                 cx="60"
                 cy="60"
@@ -140,10 +140,13 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import * as echarts from 'echarts'
 import 'echarts-gl'
 import { get } from '@/utils/request'
+import { useTheme } from '../composables/useTheme'
+
+const { isDark } = useTheme()
 
 const chart3dRef = ref(null)
 const orderDonutRef = ref(null)
@@ -194,7 +197,7 @@ const kpiCards = computed(() => [
     label: '用户反馈工单',
     tag: '服务',
     tone: 'navy',
-    stroke: '#0B2447',
+    stroke: isDark.value ? '#6E93C8' : '#0B2447',
     sparkPath: 'M2 23 C18 18, 28 19, 42 12 C54 6, 62 9, 70 6',
     sub: 'App 端用药与体验反馈'
   }
@@ -259,7 +262,21 @@ function animateKpis(data) {
   })
 }
 
-function render3dChart() {
+function getChartPalette() {
+  const dark = isDark.value
+  return {
+    axis: dark ? '#2C3E57' : '#cbd9e7',
+    label: dark ? '#A5B7CC' : '#475E75',
+    muted: dark ? '#8096AE' : '#7D92A8',
+    split: dark ? '#223249' : '#e6eff7',
+    splitDashed: dark ? '#223249' : '#eef3f8',
+    navy: dark ? '#6E93C8' : '#0B2447',
+    heading: dark ? '#E6EEF8' : '#0B2447',
+    tooltipBg: dark ? 'rgba(30, 44, 66, 0.96)' : 'rgba(11, 36, 71, 0.92)'
+  }
+}
+
+function render3dChart(animate = true) {
   if (!chart3dRef.value) return
   if (!chart3d) chart3d = echarts.init(chart3dRef.value)
 
@@ -294,9 +311,11 @@ function render3dChart() {
     })
   })
 
+  const p = getChartPalette()
   chart3d.setOption({
+    animation: animate,
     tooltip: {
-      backgroundColor: 'rgba(11, 36, 71, 0.92)',
+      backgroundColor: p.tooltipBg,
       borderWidth: 0,
       textStyle: { color: '#ffffff', fontSize: 12 },
       formatter: (params) => {
@@ -308,31 +327,34 @@ function render3dChart() {
       type: 'category',
       name: '',
       data: categories,
-      axisLine: { lineStyle: { color: '#cbd9e7' } },
-      axisLabel: { color: '#475E75', fontSize: 11, margin: 10 }
+      axisLine: { lineStyle: { color: p.axis } },
+      axisLabel: { color: p.label, fontSize: 11, margin: 10 }
     },
     yAxis3D: {
       type: 'category',
       name: '',
       data: yLabels,
-      axisLine: { lineStyle: { color: '#cbd9e7' } },
-      axisLabel: { color: '#475E75', fontSize: 11, margin: 10 }
+      axisLine: { lineStyle: { color: p.axis } },
+      axisLabel: { color: p.label, fontSize: 11, margin: 10 }
     },
     zAxis3D: {
       type: 'value',
       name: '药品数',
       minInterval: 1,
       max: Math.max(maxVal + 1, 4),
-      nameTextStyle: { color: '#7D92A8', fontSize: 11 },
-      axisLine: { lineStyle: { color: '#cbd9e7' } },
-      axisLabel: { color: '#7D92A8', fontSize: 10 },
-      splitLine: { lineStyle: { color: '#e6eff7' } }
+      nameTextStyle: { color: p.muted, fontSize: 11 },
+      axisLine: { lineStyle: { color: p.axis } },
+      axisLabel: { color: p.muted, fontSize: 10 },
+      splitLine: { lineStyle: { color: p.split } }
     },
     grid3D: {
       boxWidth: 118,
       boxDepth: 48,
       boxHeight: 62,
       environment: 'none',
+      axisLine: { lineStyle: { color: p.axis } },
+      axisTick: { lineStyle: { color: p.axis } },
+      splitLine: { lineStyle: { color: p.split, width: 1 } },
       viewControl: {
         projection: 'perspective',
         autoRotate: autoRotate.value,
@@ -359,11 +381,11 @@ function render3dChart() {
         barSize: 14,
         emphasis: {
           label: { show: false },
-          itemStyle: { color: '#0B2447' }
+          itemStyle: { color: p.navy }
         }
       }
     ]
-  })
+  }, true)
 }
 
 function toggleAutoRotate() {
@@ -375,15 +397,16 @@ function toggleAutoRotate() {
   }
 }
 
-function renderOrderDonut() {
+function renderOrderDonut(animate = true) {
   if (!orderDonutRef.value) return
   if (!orderDonut) orderDonut = echarts.init(orderDonutRef.value)
 
+  const p = getChartPalette()
   const statusMeta = [
     { key: 'created', name: '已创建', color: '#D98A2B' },
     { key: 'paid', name: '已支付', color: '#54A9FF' },
     { key: 'packing', name: '打包中', color: '#1482F5' },
-    { key: 'shipping', name: '配送中', color: '#0B2447' },
+    { key: 'shipping', name: '配送中', color: p.navy },
     { key: 'delivered', name: '已送达', color: '#17B897' }
   ]
 
@@ -399,9 +422,10 @@ function renderOrderDonut() {
   }))
 
   orderDonut.setOption({
+    animation: animate,
     tooltip: {
       trigger: 'item',
-      backgroundColor: 'rgba(11, 36, 71, 0.92)',
+      backgroundColor: p.tooltipBg,
       borderWidth: 0,
       textStyle: { color: '#ffffff', fontSize: 12 },
       formatter: '{b}：<strong>{c}</strong> 单（{d}%）'
@@ -412,7 +436,7 @@ function renderOrderDonut() {
       itemWidth: 8,
       itemHeight: 8,
       itemGap: 14,
-      textStyle: { color: '#475E75', fontSize: 11 }
+      textStyle: { color: p.label, fontSize: 11 }
     },
     series: [
       {
@@ -430,12 +454,12 @@ function renderOrderDonut() {
               fontFamily: 'Outfit, sans-serif',
               fontSize: 24,
               fontWeight: 700,
-              color: '#0B2447',
+              color: p.heading,
               lineHeight: 30
             },
             lbl: {
               fontSize: 11,
-              color: '#7D92A8',
+              color: p.muted,
               lineHeight: 18
             }
           }
@@ -444,10 +468,10 @@ function renderOrderDonut() {
         data: seriesData
       }
     ]
-  })
+  }, true)
 }
 
-function renderCategoryBar() {
+function renderCategoryBar(animate = true) {
   if (!categoryBarRef.value) return
   if (!categoryBar) categoryBar = echarts.init(categoryBarRef.value)
 
@@ -465,11 +489,13 @@ function renderCategoryBar() {
     }
   }))
 
+  const p = getChartPalette()
   categoryBar.setOption({
+    animation: animate,
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
-      backgroundColor: 'rgba(11, 36, 71, 0.92)',
+      backgroundColor: p.tooltipBg,
       borderWidth: 0,
       textStyle: { color: '#ffffff', fontSize: 12 },
       formatter: (params) => {
@@ -481,15 +507,15 @@ function renderCategoryBar() {
     xAxis: {
       type: 'value',
       minInterval: 1,
-      splitLine: { lineStyle: { color: '#eef3f8', type: 'dashed' } },
-      axisLabel: { color: '#7D92A8', fontSize: 11 }
+      splitLine: { lineStyle: { color: p.splitDashed, type: 'dashed' } },
+      axisLabel: { color: p.muted, fontSize: 11 }
     },
     yAxis: {
       type: 'category',
       data: names.length ? names : ['暂无分类数据'],
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: '#475E75', fontSize: 11 }
+      axisLabel: { color: p.label, fontSize: 11 }
     },
     series: [
       {
@@ -499,7 +525,7 @@ function renderCategoryBar() {
         label: {
           show: values.length > 0,
           position: 'right',
-          color: '#0B2447',
+          color: p.heading,
           fontFamily: 'Outfit, sans-serif',
           fontWeight: 600,
           fontSize: 11,
@@ -507,8 +533,14 @@ function renderCategoryBar() {
         }
       }
     ]
-  })
+  }, true)
 }
+
+watch(isDark, () => {
+  render3dChart(false)
+  renderOrderDonut(false)
+  renderCategoryBar(false)
+})
 
 function handleResize() {
   chart3d?.resize()
@@ -595,7 +627,7 @@ onBeforeUnmount(() => {
 .kpi-dot--blue { background: var(--primary); }
 .kpi-dot--mint { background: var(--accent); }
 .kpi-dot--amber { background: var(--accent-amber); }
-.kpi-dot--navy { background: var(--brand-navy); }
+.kpi-dot--navy { background: var(--dot-navy); }
 
 .kpi-label {
   font-size: 0.82rem;
@@ -625,7 +657,7 @@ onBeforeUnmount(() => {
   font-size: 1.9rem;
   font-weight: 700;
   line-height: 1;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
@@ -671,7 +703,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 0.98rem;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .viz-card__head p {
@@ -708,7 +740,7 @@ onBeforeUnmount(() => {
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--bg-card);
   color: var(--text-secondary);
   font-size: 0.74rem;
   font-weight: 500;
@@ -735,7 +767,7 @@ onBeforeUnmount(() => {
   padding: 0 9px;
   border-radius: var(--radius-full);
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
   font-size: 0.72rem;
   font-weight: 600;
 }
@@ -782,12 +814,12 @@ onBeforeUnmount(() => {
   font-family: 'Outfit', sans-serif;
   font-size: 1.08rem;
   font-weight: 700;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
 .donut-stat strong.warn {
-  color: #b85d12;
+  color: var(--text-amber);
 }
 
 /* ─── 底部双栏 ─── */
@@ -836,7 +868,7 @@ onBeforeUnmount(() => {
   font-size: 1.45rem;
   font-weight: 700;
   line-height: 1.1;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .ring-center span {
@@ -874,16 +906,16 @@ onBeforeUnmount(() => {
   margin: 0;
   font-family: 'Outfit', 'PingFang SC', sans-serif;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
 .val-mint {
-  color: #0f8a70 !important;
+  color: var(--text-mint) !important;
 }
 
 .val-warn {
-  color: #b85d12;
+  color: var(--text-amber);
 }
 
 .stock-summary {

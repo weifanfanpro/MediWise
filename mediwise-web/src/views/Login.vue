@@ -1,5 +1,6 @@
 <template>
   <main class="login-shell">
+    <ThemeSwitch class="login-theme-switch" />
     <!-- 左栏：临床白 + 极淡冰蓝结构面，确立品牌气质与真实业务域 -->
     <section class="brand-stage" aria-label="智药助理系统概览">
       <div class="brand-stage__inner">
@@ -158,6 +159,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import BrandLogo from '@/components/BrandLogo.vue'
+import ThemeSwitch from '@/components/ThemeSwitch.vue'
 import { ERROR_MESSAGES, toErrorMessage } from '@/utils/errorMessage'
 
 const router = useRouter()
@@ -245,12 +247,21 @@ async function handleLogin() {
 
 <style scoped>
 .login-shell {
+  position: relative;
   min-height: 100vh;
   height: 100vh;
   display: grid;
   grid-template-columns: minmax(0, 1.12fr) minmax(420px, 0.88fr);
   background: var(--bg-card);
   overflow: auto;
+}
+
+.login-theme-switch {
+  position: fixed;
+  top: 24px;
+  right: 28px;
+  z-index: 20;
+  box-shadow: var(--shadow-sm);
 }
 
 /* ─── 左栏：临床冰蓝画布 ─── */
@@ -291,7 +302,7 @@ async function handleLogin() {
   padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
-  background: #ffffff;
+  background: var(--bg-card);
   color: var(--text-secondary);
   font-size: 0.78rem;
   font-weight: 500;
@@ -313,7 +324,7 @@ async function handleLogin() {
 
 .brand-statement h1 {
   margin: 0 0 14px;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-size: clamp(1.65rem, 2.25vw, 2.15rem);
   font-weight: 700;
   line-height: 1.28;
@@ -339,7 +350,7 @@ async function handleLogin() {
   padding: 18px 20px;
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  background: #ffffff;
+  background: var(--bg-card);
   box-shadow: var(--shadow-sm);
   transition:
     border-color var(--duration-fast) var(--ease-out),
@@ -385,7 +396,7 @@ async function handleLogin() {
   margin: 0 0 6px;
   font-size: 0.98rem;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .domain-card p {
@@ -415,7 +426,7 @@ async function handleLogin() {
   align-items: center;
   justify-content: center;
   padding: 48px 56px;
-  background: #ffffff;
+  background: var(--bg-card);
 }
 
 .auth-panel {
@@ -437,7 +448,7 @@ async function handleLogin() {
   font-size: 1.75rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .auth-head p {
@@ -461,7 +472,7 @@ async function handleLogin() {
 .field label {
   font-size: 0.86rem;
   font-weight: 500;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .field-input {
@@ -470,8 +481,8 @@ async function handleLogin() {
   padding: 0 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.98rem;
   outline: none;
   transition:
@@ -484,7 +495,7 @@ async function handleLogin() {
 }
 
 .field-input:hover {
-  border-color: #b7cce2;
+  border-color: var(--border-hover);
 }
 
 .field-input:focus {
@@ -586,7 +597,7 @@ async function handleLogin() {
 }
 
 .field-hint {
-  color: #9a5d13;
+  color: var(--text-amber);
 }
 
 .auth-alert {
@@ -595,7 +606,7 @@ async function handleLogin() {
   border: 1px solid rgba(217, 62, 62, 0.22);
   border-radius: var(--radius-md);
   background: rgba(217, 62, 62, 0.06);
-  color: #b82e2e;
+  color: var(--text-red);
   font-size: 0.86rem;
   line-height: 1.45;
 }
@@ -610,7 +621,7 @@ async function handleLogin() {
   margin-top: 4px;
   border: none;
   border-radius: var(--radius-md);
-  background: var(--primary);
+  background: var(--primary-btn-bg);
   color: #ffffff;
   font-size: 0.98rem;
   font-weight: 600;
@@ -623,7 +634,7 @@ async function handleLogin() {
 }
 
 .submit-btn:hover:not(:disabled) {
-  background: var(--primary-dark);
+  background: var(--primary-hover-bg);
   box-shadow: 0 6px 16px rgba(14, 102, 200, 0.28);
   transform: translateY(-1px);
 }
@@ -707,7 +718,7 @@ async function handleLogin() {
     padding: 32px 28px;
     border: 1px solid var(--border-light);
     border-radius: var(--radius-xl);
-    background: #ffffff;
+    background: var(--bg-card);
     box-shadow: var(--shadow-md);
   }
 

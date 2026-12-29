@@ -273,7 +273,7 @@ onMounted(async () => {
 }
 .metric-dot--blue { background: var(--primary); }
 .metric-dot--mint { background: var(--accent); }
-.metric-dot--navy { background: var(--brand-navy); }
+.metric-dot--navy { background: var(--dot-navy); }
 
 .metric-card__label {
   font-size: 0.82rem;
@@ -293,7 +293,7 @@ onMounted(async () => {
   font-size: 1.65rem;
   font-weight: 700;
   line-height: 1.1;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
@@ -334,8 +334,8 @@ onMounted(async () => {
   padding: 0 30px 0 34px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.85rem;
   outline: none;
   transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
@@ -363,7 +363,7 @@ onMounted(async () => {
 
 .search-box__clear:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .mono-code {
@@ -372,7 +372,7 @@ onMounted(async () => {
   border: 1px solid var(--border-light);
   border-radius: 6px;
   background: var(--bg-root);
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.78rem;
 }
@@ -390,7 +390,7 @@ onMounted(async () => {
   text-align: left;
   font-size: 0.88rem;
   font-weight: 500;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   line-height: 1.45;
   transition: color var(--duration-fast);
 }
@@ -421,7 +421,7 @@ onMounted(async () => {
 
 .user-name {
   font-weight: 500;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .modal-sub {
@@ -465,7 +465,7 @@ onMounted(async () => {
 .detail-user-name {
   display: block;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-size: 0.9rem;
 }
 
@@ -486,14 +486,14 @@ onMounted(async () => {
   padding: 16px 18px;
   border: 1px solid var(--border-light);
   border-radius: var(--radius-md);
-  background: #ffffff;
+  background: var(--bg-card);
 }
 
 .detail-content {
   margin: 0;
   white-space: pre-wrap;
   line-height: 1.7;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-size: 0.92rem;
 }
 

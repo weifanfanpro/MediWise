@@ -374,7 +374,7 @@ onMounted(loadAdmins)
 .metric-dot--blue { background: var(--primary); }
 .metric-dot--mint { background: var(--accent); }
 .metric-dot--amber { background: var(--accent-amber); }
-.metric-dot--navy { background: var(--brand-navy); }
+.metric-dot--navy { background: var(--dot-navy); }
 
 .metric-card__label {
   font-size: 0.82rem;
@@ -394,7 +394,7 @@ onMounted(loadAdmins)
   font-size: 1.65rem;
   font-weight: 700;
   line-height: 1.1;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
@@ -435,8 +435,8 @@ onMounted(loadAdmins)
   padding: 0 30px 0 34px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.85rem;
   outline: none;
   transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
@@ -464,7 +464,7 @@ onMounted(loadAdmins)
 
 .search-box__clear:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .admin-cell {
@@ -496,7 +496,7 @@ onMounted(loadAdmins)
 
 .admin-name {
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .builtin-tag {
@@ -518,7 +518,7 @@ onMounted(loadAdmins)
 
 .role-badge.super {
   background: rgba(11, 36, 71, 0.08);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .role-badge.ops {
@@ -528,17 +528,17 @@ onMounted(loadAdmins)
 
 .role-badge.cs {
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
 }
 
 .role-badge.tech {
   background: var(--accent-amber-soft);
-  color: #a36214;
+  color: var(--text-amber);
 }
 
 .role-badge.fin {
   background: rgba(217, 62, 62, 0.08);
-  color: #b82e2e;
+  color: var(--text-red);
 }
 
 .mono-text {
@@ -567,7 +567,7 @@ onMounted(loadAdmins)
 
 .pill-badge--mint {
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
 }
 
 .pill-badge--neutral {
@@ -597,7 +597,7 @@ onMounted(loadAdmins)
   padding: 9px 12px;
   border-radius: 8px;
   background: rgba(217, 62, 62, 0.08);
-  color: #b82e2e;
+  color: var(--text-red);
   font-size: 0.84rem;
 }
 

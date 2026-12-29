@@ -263,7 +263,7 @@ onMounted(loadOrders)
 .metric-dot--blue { background: var(--primary); }
 .metric-dot--mint { background: var(--accent); }
 .metric-dot--amber { background: var(--accent-amber); }
-.metric-dot--navy { background: var(--brand-navy); }
+.metric-dot--navy { background: var(--dot-navy); }
 
 .metric-card__label {
   font-size: 0.82rem;
@@ -283,7 +283,7 @@ onMounted(loadOrders)
   font-size: 1.65rem;
   font-weight: 700;
   line-height: 1.1;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
@@ -324,8 +324,8 @@ onMounted(loadOrders)
   padding: 0 30px 0 34px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.85rem;
   outline: none;
   transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
@@ -353,7 +353,7 @@ onMounted(loadOrders)
 
 .search-box__clear:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .mono-code {
@@ -362,7 +362,7 @@ onMounted(loadOrders)
   border: 1px solid var(--border-light);
   border-radius: 6px;
   background: var(--bg-root);
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.78rem;
 }
@@ -379,7 +379,7 @@ onMounted(loadOrders)
   padding: 3px 9px;
   border-radius: 6px;
   background: var(--accent-amber-soft);
-  color: #a36214;
+  color: var(--text-amber);
   font-family: 'Outfit', sans-serif;
   font-size: 0.82rem;
   font-weight: 600;
@@ -406,7 +406,7 @@ onMounted(loadOrders)
 
 .pill-badge--mint {
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
 }
 
 .pill-badge--blue {
@@ -416,7 +416,7 @@ onMounted(loadOrders)
 
 .pill-badge--amber {
   background: var(--accent-amber-soft);
-  color: #a36214;
+  color: var(--text-amber);
 }
 
 .pill-badge--neutral {

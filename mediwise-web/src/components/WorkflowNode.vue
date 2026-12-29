@@ -122,10 +122,10 @@ const rows = computed(() => {
 .wf-node {
   position: relative;
   width: 244px;
-  border: 1px solid #d6e2ee;
+  border: 1px solid var(--border);
   border-radius: 11px;
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   box-shadow: 0 1px 3px rgba(11, 36, 71, 0.05), 0 4px 12px rgba(11, 36, 71, 0.04);
   overflow: hidden;
   transition:
@@ -136,13 +136,13 @@ const rows = computed(() => {
 }
 
 .wf-node:hover {
-  border-color: #9dc2e6;
+  border-color: var(--primary-light);
   box-shadow: 0 6px 20px rgba(11, 36, 71, 0.09);
   transform: translateY(-1px);
 }
 
 .wf-node.related {
-  border-color: #7ab6f7;
+  border-color: var(--primary-light);
 }
 
 .wf-node.selected {
@@ -160,7 +160,7 @@ const rows = computed(() => {
   width: 100%;
   background: var(--primary);
 }
-.role-io .wf-node__bar { background: var(--brand-navy); }
+.role-io .wf-node__bar { background: var(--dot-navy); }
 .role-ai .wf-node__bar { background: var(--primary); }
 .role-mysql .wf-node__bar { background: #2563eb; }
 .role-retrieval .wf-node__bar { background: var(--accent); }
@@ -184,11 +184,11 @@ const rows = computed(() => {
   color: var(--primary-dark);
   background: var(--primary-ghost);
 }
-.role-io .wf-node__icon { color: var(--brand-navy); background: rgba(11, 36, 71, 0.07); }
-.role-mysql .wf-node__icon { color: #1d4ed8; background: rgba(37, 99, 235, 0.1); }
-.role-retrieval .wf-node__icon { color: #0f8a70; background: var(--accent-soft); }
-.role-interact .wf-node__icon { color: #a36214; background: var(--accent-amber-soft); }
-.role-exec .wf-node__icon { color: #0369a1; background: rgba(2, 132, 199, 0.1); }
+.role-io .wf-node__icon { color: var(--text-heading); background: rgba(11, 36, 71, 0.07); }
+.role-mysql .wf-node__icon { color: var(--text-blue-strong); background: rgba(37, 99, 235, 0.1); }
+.role-retrieval .wf-node__icon { color: var(--text-mint); background: var(--accent-soft); }
+.role-interact .wf-node__icon { color: var(--text-amber); background: var(--accent-amber-soft); }
+.role-exec .wf-node__icon { color: var(--text-blue-strong); background: rgba(2, 132, 199, 0.1); }
 
 .wf-node__icon :deep(svg) {
   width: 16px;
@@ -230,7 +230,7 @@ const rows = computed(() => {
 .wf-node__title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
@@ -240,7 +240,7 @@ const rows = computed(() => {
 .wf-node__body {
   padding: 8px 13px 10px;
   border-top: 1px solid var(--border-light);
-  background: #fafcfe;
+  background: var(--bg-subtle);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -273,7 +273,7 @@ const rows = computed(() => {
 .wf-handle {
   width: 8px;
   height: 8px;
-  border: 2px solid #ffffff;
+  border: 2px solid var(--bg-card);
   background: #9db3c4;
   transition: background 150ms;
 }

@@ -77,7 +77,7 @@ watch(() => props.options, syncThumb, { deep: true })
   bottom: 3px;
   left: 0;
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--bg-card);
   box-shadow: var(--shadow-sm);
   pointer-events: none;
   z-index: 0;
@@ -106,7 +106,7 @@ watch(() => props.options, syncThumb, { deep: true })
 }
 
 .segmented__btn:hover {
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .segmented__btn.active {

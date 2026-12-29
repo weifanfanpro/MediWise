@@ -175,9 +175,9 @@ function getCellClass(col, value) {
   font-size: 0.78rem;
   font-weight: 500;
 }
-.status-tag.success { background: var(--accent-soft); color: #0F7A6E; }
-.status-tag.warning { background: var(--accent-amber-soft); color: #B36F14; }
-.status-tag.danger { background: rgba(224, 69, 69, 0.1); color: #C03535; }
+.status-tag.success { background: var(--accent-soft); color: var(--text-mint); }
+.status-tag.warning { background: var(--accent-amber-soft); color: var(--text-amber); }
+.status-tag.danger { background: rgba(224, 69, 69, 0.14); color: var(--text-red); }
 .status-tag.info { background: var(--primary-ghost); color: var(--primary-dark); }
 .status-tag.default { background: var(--bg-muted); color: var(--text-secondary); }
 
@@ -224,8 +224,8 @@ function getCellClass(col, value) {
   color: var(--primary);
 }
 .page-btn.active {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--primary-btn-bg);
+  border-color: var(--primary-btn-bg);
   color: #fff;
 }
 .page-btn:disabled { opacity: 0.4; cursor: not-allowed; }

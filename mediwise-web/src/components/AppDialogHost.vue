@@ -102,24 +102,20 @@ function onOverlay() {
   width: 420px;
   padding: 0;
   overflow: hidden;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96), #fff 40%),
-    radial-gradient(120% 80% at 0% 0%, rgba(47, 127, 209, 0.08), transparent 55%);
+  background-color: var(--bg-card);
+  background-image: radial-gradient(120% 80% at 0% 0%, rgba(47, 127, 209, 0.08), transparent 55%);
 }
 .dialog-card.tone-danger {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96), #fff 42%),
-    radial-gradient(120% 80% at 0% 0%, rgba(224, 69, 69, 0.1), transparent 55%);
+  background-color: var(--bg-card);
+  background-image: radial-gradient(120% 80% at 0% 0%, rgba(224, 69, 69, 0.1), transparent 55%);
 }
 .dialog-card.tone-warn {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96), #fff 42%),
-    radial-gradient(120% 80% at 0% 0%, rgba(217, 146, 47, 0.12), transparent 55%);
+  background-color: var(--bg-card);
+  background-image: radial-gradient(120% 80% at 0% 0%, rgba(217, 146, 47, 0.12), transparent 55%);
 }
 .dialog-card.tone-success {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96), #fff 42%),
-    radial-gradient(120% 80% at 0% 0%, rgba(31, 168, 154, 0.12), transparent 55%);
+  background-color: var(--bg-card);
+  background-image: radial-gradient(120% 80% at 0% 0%, rgba(31, 168, 154, 0.12), transparent 55%);
 }
 
 .dialog-body {
@@ -142,17 +138,17 @@ function onOverlay() {
 }
 .dialog-icon svg { width: 22px; height: 22px; }
 .tone-danger .dialog-icon {
-  color: #C03535;
+  color: var(--text-red);
   background: rgba(224, 69, 69, 0.1);
   box-shadow: inset 0 0 0 1px rgba(224, 69, 69, 0.14);
 }
 .tone-warn .dialog-icon {
-  color: #B36F14;
+  color: var(--text-amber);
   background: var(--accent-amber-soft);
   box-shadow: inset 0 0 0 1px rgba(217, 146, 47, 0.18);
 }
 .tone-success .dialog-icon {
-  color: #0F7A6E;
+  color: var(--text-mint);
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px rgba(31, 168, 154, 0.16);
 }
@@ -208,7 +204,7 @@ function onOverlay() {
   gap: 10px;
   padding: 12px 16px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--bg-toast);
   border: 1px solid var(--border-light);
   box-shadow: var(--shadow-xl);
   backdrop-filter: blur(8px);

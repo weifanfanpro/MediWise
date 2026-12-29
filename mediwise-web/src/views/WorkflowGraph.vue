@@ -77,7 +77,7 @@
       <div class="flow-canvas">
         <VueFlow
           v-model:nodes="flowNodes"
-          v-model:edges="decoratedEdges"
+          :edges="decoratedEdges"
           :min-zoom="0.25"
           :max-zoom="1.6"
           :default-viewport="{ zoom: 0.78 }"
@@ -90,7 +90,7 @@
           @node-click="onNodeClick"
           @pane-click="selectedId = ''"
         >
-          <Background :gap="22" :size="1" pattern-color="#d2dde8" />
+          <Background :gap="22" :size="1" :pattern-color="isDark ? '#26374E' : '#d2dde8'" />
           <Controls position="bottom-left" :show-interactive="false" />
           <MiniMap
             position="bottom-right"
@@ -98,7 +98,7 @@
             :zoomable="true"
             :node-color="miniMapNodeColor"
             :node-border-radius="4"
-            mask-color="rgba(11, 36, 71, 0.08)"
+            :mask-color="isDark ? 'rgba(5, 12, 24, 0.45)' : 'rgba(11, 36, 71, 0.08)'"
           />
           <template #node-custom="nodeProps">
             <WorkflowNode v-bind="nodeProps" :data="decoratedData(nodeProps.data)" />
@@ -249,8 +249,11 @@ import { VueFlow, Background, Controls, MiniMap, MarkerType } from '@xyflow/vue'
 import WorkflowNode from '../components/WorkflowNode.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { get } from '../utils/request'
+import { useTheme } from '../composables/useTheme'
 import '@xyflow/vue/dist/style.css'
 import { ERROR_MESSAGES, toErrorMessage } from '../utils/errorMessage'
+
+const { isDark } = useTheme()
 
 const wfPageRef = ref(null)
 const isFullscreen = ref(false)
@@ -442,6 +445,7 @@ const relatedNodeIds = computed(() => {
 const decoratedEdges = computed(() => {
   const sid = selectedId.value
   const visible = visibleNodeSet.value
+  const dark = isDark.value
   const { upstreamEdgeIdx, downstreamEdgeIdx } = traceState.value
   return rawEdges.value.map((e, i) => {
     const hidden = !visible.has(e.source) || !visible.has(e.target)
@@ -449,7 +453,21 @@ const decoratedEdges = computed(() => {
     const isDownstream = downstreamEdgeIdx.has(i)
     const isHighlighted = isUpstream || isDownstream
     const isDimmed = !!sid && !isHighlighted
-    const stroke = isUpstream ? '#1482F5' : isDownstream ? '#17B897' : '#a9bdd0'
+    const stroke = isUpstream
+      ? (dark ? '#4DA3FF' : '#1482F5')
+      : isDownstream
+        ? (dark ? '#2BC4A5' : '#17B897')
+        : (dark ? '#5A7492' : '#a9bdd0')
+    const labelFill = isUpstream
+      ? (dark ? '#7CC0FF' : '#0E66C8')
+      : isDownstream
+        ? (dark ? '#4AD9BC' : '#0f8a70')
+        : (dark ? '#A5B7CC' : '#5e748a')
+    const labelBg = isUpstream
+      ? (dark ? '#162C48' : '#ebf4ff')
+      : isDownstream
+        ? (dark ? '#12312D' : '#e9faf5')
+        : (dark ? '#1A283B' : '#f5f8fc')
 
     return {
       id: `edge-${i}`,
@@ -468,15 +486,15 @@ const decoratedEdges = computed(() => {
       style: {
         stroke,
         strokeWidth: isHighlighted ? 2.2 : 1.4,
-        opacity: isDimmed ? 0.25 : 1
+        opacity: isDimmed ? (dark ? 0.35 : 0.25) : 1
       },
       labelStyle: {
-        fill: isUpstream ? '#0E66C8' : isDownstream ? '#0f8a70' : '#5e748a',
+        fill: labelFill,
         fontSize: 11,
         fontWeight: isHighlighted ? 600 : 500
       },
       labelBgStyle: {
-        fill: isUpstream ? '#ebf4ff' : isDownstream ? '#e9faf5' : '#f5f8fc',
+        fill: labelBg,
         fillOpacity: 0.96
       },
       labelBgPadding: [6, 3],
@@ -487,14 +505,14 @@ const decoratedEdges = computed(() => {
 
 function miniMapNodeColor(node) {
   if (node.id === selectedId.value) return '#1482F5'
-  if (traceState.value.upstreamNodes.has(node.id)) return '#7ab6f7'
+  if (traceState.value.upstreamNodes.has(node.id)) return isDark.value ? '#5DABFF' : '#7ab6f7'
   if (traceState.value.downstreamNodes.has(node.id)) return '#17B897'
   const t = node.data?.type
-  if (t === 'start' || t === 'end') return '#0B2447'
+  if (t === 'start' || t === 'end') return isDark.value ? '#8FA9C9' : '#0B2447'
   if (t === 'db') return '#3b8bf5'
   if (t === 'retrieval') return '#66d1ba'
   if (t === 'confirm' || t === 'card') return '#e6ae5c'
-  return '#bfd2e4'
+  return isDark.value ? '#4B627E' : '#bfd2e4'
 }
 
 const visibleEdgeCount = computed(() => decoratedEdges.value.filter(e => !e.hidden).length)
@@ -577,21 +595,23 @@ function decoratedData(data) {
 async function switchScene(id) {
   activeScene.value = id
   const allowed = sceneNodeIds[id]
-  flowNodes.value = flowNodes.value.map(node => ({
-    ...node,
-    hidden: allowed ? !allowed.includes(node.id) : false
-  }))
+  flowNodes.value = flowNodes.value.map(node => {
+    const hidden = allowed ? !allowed.includes(node.id) : false
+    return node.hidden === hidden ? node : { ...node, hidden }
+  })
   if (allowed && selectedId.value && !allowed.includes(selectedId.value)) {
     selectedId.value = ''
   }
   await nextTick()
+  flowInstance?.updateNodeInternals?.(allowed || sourceNodes.value.map(node => node.id))
   fitVisible()
 }
 
 function fitVisible() {
   const allowed = sceneNodeIds[activeScene.value]
+  const ids = allowed || sourceNodes.value.map(node => node.id)
   flowInstance?.fitView({
-    nodes: allowed || sourceNodes.value.map(node => node.id),
+    nodes: ids.map(id => ({ id })),
     padding: 0.16,
     duration: 280,
     maxZoom: 0.95
@@ -716,7 +736,7 @@ onBeforeUnmount(() => {
 .wf-toolbar {
   height: 56px;
   padding: 0 20px;
-  background: #ffffff;
+  background: var(--bg-card);
   border-bottom: 1px solid var(--border-light);
   display: flex;
   align-items: center;
@@ -763,14 +783,14 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-root);
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-size: 0.82rem;
   outline: none;
   transition: background var(--duration-fast), border-color var(--duration-fast), box-shadow var(--duration-fast);
 }
 
 .search-box__input:focus {
-  background: #ffffff;
+  background: var(--bg-card);
   border-color: var(--primary);
   box-shadow: 0 0 0 3px var(--primary-glow);
 }
@@ -792,7 +812,7 @@ onBeforeUnmount(() => {
 
 .search-box__clear:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .search-box__kbd {
@@ -801,7 +821,7 @@ onBeforeUnmount(() => {
   padding: 1px 5px;
   border: 1px solid var(--border);
   border-radius: 4px;
-  background: #ffffff;
+  background: var(--bg-card);
   color: var(--text-tertiary);
   font-family: 'Outfit', sans-serif;
   font-size: 0.68rem;
@@ -813,7 +833,7 @@ onBeforeUnmount(() => {
   padding: 0 11px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #ffffff;
+  background: var(--bg-card);
   color: var(--text-secondary);
   font-size: 0.8rem;
   font-weight: 500;
@@ -857,7 +877,7 @@ onBeforeUnmount(() => {
   padding: 9px 20px;
   background: rgba(217, 62, 62, 0.08);
   border-bottom: 1px solid rgba(217, 62, 62, 0.2);
-  color: #b82e2e;
+  color: var(--text-red);
   font-size: 0.84rem;
   display: flex;
   align-items: center;
@@ -899,7 +919,7 @@ onBeforeUnmount(() => {
   padding: 7px 14px;
   border: 1px solid var(--border-light);
   border-radius: var(--radius-full);
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--bg-card);
   box-shadow: var(--shadow-sm);
   font-size: 0.76rem;
   color: var(--text-secondary);
@@ -936,6 +956,11 @@ onBeforeUnmount(() => {
 
 .flow-canvas :deep(.vue-flow) {
   background: var(--bg-root);
+  --xy-background-color: var(--bg-root);
+}
+
+.flow-canvas :deep(.vue-flow__background) {
+  background-color: var(--bg-root);
 }
 
 .flow-canvas :deep(.vue-flow__controls) {
@@ -948,13 +973,18 @@ onBeforeUnmount(() => {
 .flow-canvas :deep(.vue-flow__controls-button) {
   width: 30px;
   height: 30px;
+  background: var(--bg-card);
   border-bottom-color: var(--border-light);
   fill: var(--text-secondary);
 }
 
 .flow-canvas :deep(.vue-flow__controls-button:hover) {
-  background: var(--bg-root);
-  fill: var(--brand-navy);
+  background: var(--bg-muted);
+  fill: var(--text-heading);
+}
+
+.flow-canvas :deep(.vue-flow__attribution) {
+  background: transparent;
 }
 
 .flow-canvas :deep(.vue-flow__minimap) {
@@ -962,7 +992,7 @@ onBeforeUnmount(() => {
   height: 124px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--bg-card);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
@@ -974,7 +1004,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  background: rgba(245, 248, 252, 0.82);
+  background: var(--bg-loading-mask);
   color: var(--text-secondary);
   font-size: 0.88rem;
   z-index: 10;
@@ -1003,7 +1033,7 @@ onBeforeUnmount(() => {
   max-width: calc(100vw - 24px);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-xl);
-  background: #ffffff;
+  background: var(--bg-card);
   box-shadow: var(--shadow-xl);
   display: flex;
   flex-direction: column;
@@ -1062,7 +1092,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 1.05rem;
   font-weight: 700;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .close-btn {
@@ -1081,7 +1111,7 @@ onBeforeUnmount(() => {
 
 .close-btn:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .inspector__body {
@@ -1122,7 +1152,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 0.82rem;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .spec-block__head > span,
@@ -1142,7 +1172,7 @@ onBeforeUnmount(() => {
   padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: 5px;
-  background: #ffffff;
+  background: var(--bg-card);
   color: var(--text-secondary);
   font-size: 0.72rem;
   font-weight: 500;
@@ -1182,8 +1212,8 @@ onBeforeUnmount(() => {
   padding: 5px 10px;
   border: 1px solid var(--border);
   border-radius: 7px;
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.78rem;
   font-weight: 500;
   transition: border-color var(--duration-fast), background var(--duration-fast);
@@ -1242,7 +1272,7 @@ onBeforeUnmount(() => {
 
 .kv-row dd {
   margin: 0;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.78rem;
   line-height: 1.5;
@@ -1258,7 +1288,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border-light);
   border-radius: var(--radius-sm);
   background: var(--bg-root);
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Microsoft YaHei', monospace;
   font-size: 0.76rem;
   line-height: 1.65;
@@ -1279,7 +1309,7 @@ onBeforeUnmount(() => {
   padding: 7px 10px;
   border: 1px solid var(--border-light);
   border-radius: var(--radius-sm);
-  background: #ffffff;
+  background: var(--bg-card);
 }
 
 .tool-item__fn {
@@ -1297,7 +1327,7 @@ onBeforeUnmount(() => {
 
 .tool-item code {
   font-size: 0.78rem;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1305,7 +1335,7 @@ onBeforeUnmount(() => {
 .tool-item__state {
   margin-left: auto;
   font-size: 0.72rem;
-  color: #0f8a70;
+  color: var(--text-mint);
   font-weight: 500;
 }
 
@@ -1321,7 +1351,7 @@ onBeforeUnmount(() => {
 }
 
 .mcp-row strong {
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-weight: 600;
 }
 

@@ -393,7 +393,7 @@ onMounted(loadProducts)
 .metric-dot--blue { background: var(--primary); }
 .metric-dot--mint { background: var(--accent); }
 .metric-dot--amber { background: var(--accent-amber); }
-.metric-dot--navy { background: var(--brand-navy); }
+.metric-dot--navy { background: var(--dot-navy); }
 
 .metric-card__label {
   font-size: 0.82rem;
@@ -413,7 +413,7 @@ onMounted(loadProducts)
   font-size: 1.65rem;
   font-weight: 700;
   line-height: 1.1;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
@@ -454,8 +454,8 @@ onMounted(loadProducts)
   padding: 0 30px 0 34px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #ffffff;
-  color: var(--brand-navy);
+  background: var(--bg-card);
+  color: var(--text-heading);
   font-size: 0.85rem;
   outline: none;
   transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
@@ -483,7 +483,7 @@ onMounted(loadProducts)
 
 .search-box__clear:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .mono-code {
@@ -492,7 +492,7 @@ onMounted(loadProducts)
   border: 1px solid var(--border-light);
   border-radius: 6px;
   background: var(--bg-root);
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.78rem;
 }
@@ -514,7 +514,7 @@ onMounted(loadProducts)
 
 .product-thumb {
   object-fit: cover;
-  background: #ffffff;
+  background: var(--bg-card);
 }
 
 .product-avatar {
@@ -536,7 +536,7 @@ onMounted(loadProducts)
 
 .product-name {
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .product-desc {
@@ -553,7 +553,7 @@ onMounted(loadProducts)
   padding: 3px 9px;
   border-radius: 6px;
   background: var(--accent-amber-soft);
-  color: #a36214;
+  color: var(--text-amber);
   font-family: 'Outfit', sans-serif;
   font-size: 0.82rem;
   font-weight: 600;
@@ -566,19 +566,19 @@ onMounted(loadProducts)
   gap: 6px;
   font-family: 'Outfit', sans-serif;
   font-weight: 600;
-  color: var(--brand-navy);
+  color: var(--text-heading);
   font-variant-numeric: tabular-nums;
 }
 
 .stock-num.low {
-  color: #b85d12;
+  color: var(--text-amber);
 }
 
 .low-tag {
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--accent-amber-soft);
-  color: #a36214;
+  color: var(--text-amber);
   font-family: 'DM Sans', sans-serif;
   font-size: 0.7rem;
   font-weight: 500;
@@ -604,7 +604,7 @@ onMounted(loadProducts)
 
 .pill-badge--mint {
   background: var(--accent-soft);
-  color: #0f8a70;
+  color: var(--text-mint);
 }
 
 .pill-badge--neutral {
@@ -636,7 +636,7 @@ onMounted(loadProducts)
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--border);
-  background: #ffffff;
+  background: var(--bg-card);
 }
 
 .cover-preview img {

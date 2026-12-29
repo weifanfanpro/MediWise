@@ -317,7 +317,7 @@ const collapseIcon = computed(() =>
 
 .nav-item:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .nav-item.active {
@@ -393,7 +393,7 @@ const collapseIcon = computed(() =>
 
 .collapse-btn:hover {
   background: var(--bg-muted);
-  color: var(--brand-navy);
+  color: var(--text-heading);
 }
 
 .collapse-btn:focus-visible,
