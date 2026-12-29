@@ -50,7 +50,8 @@ const labels = {
   end: '输出',
   router: '意图路由',
   agent: '智能体',
-  retrieval: '知识检索',
+  db: 'MySQL 查询',
+  retrieval: '向量检索',
   confirm: '用户交互',
   card: '业务卡片',
   llm: '大模型',
@@ -62,6 +63,7 @@ const icons = {
   start: '<path d="M8 5v14l11-7z"/>',
   router: '<path d="M4 6h10m0 0-3-3m3 3-3 3M20 18H10m0 0 3-3m-3 3 3 3"/>',
   agent: '<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 15.5h6"/>',
+  db: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11M15 13h2M15 16h2"/>',
   retrieval: '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v6.5c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V5.5M4.5 12v6.5c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V12"/>',
   confirm: '<path d="M20 11.5a8 8 0 01-8.5 8 9 9 0 01-3.8-.85L4 20l1.4-3.7A7.8 7.8 0 014 11.5a8 8 0 0116 0z"/><path d="M8.5 11h7M8.5 14.5h4.5"/>',
   card: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M7.5 13.5h5M7.5 16.5h8"/>',
@@ -75,6 +77,7 @@ const icons = {
 const roleGroup = computed(() => {
   const t = props.data.type
   if (t === 'start' || t === 'end') return 'io'
+  if (t === 'db') return 'mysql'
   if (t === 'retrieval') return 'retrieval'
   if (t === 'confirm' || t === 'card') return 'interact'
   if (t === 'tool' || t === 'action') return 'exec'
@@ -98,8 +101,10 @@ const rows = computed(() => {
   }
   if (c.collection) list.push({ label: '集合', value: c.collection })
   if (c.candidateCount != null) {
-    list.push({ label: '候选', value: `${c.candidateCount} 项 · ≥${c.broadMatchScore ?? '-'}` })
+    list.push({ label: '候选', value: c.broadMatchScore != null ? `${c.candidateCount} 项 · ≥${c.broadMatchScore}` : `最多 ${c.candidateCount} 项` })
   }
+  if (c.dataSource) list.push({ label: '数据源', value: c.dataSource })
+  if (c.table) list.push({ label: '表', value: c.table })
   if (c.tools) {
     const count = String(c.tools).split('/').map(v => v.trim()).filter(Boolean).length
     list.push({ label: '工具', value: `${count} 个已绑定` })
@@ -157,6 +162,7 @@ const rows = computed(() => {
 }
 .role-io .wf-node__bar { background: var(--brand-navy); }
 .role-ai .wf-node__bar { background: var(--primary); }
+.role-mysql .wf-node__bar { background: #2563eb; }
 .role-retrieval .wf-node__bar { background: var(--accent); }
 .role-interact .wf-node__bar { background: var(--accent-amber); }
 .role-exec .wf-node__bar { background: #0284c7; }
@@ -179,6 +185,7 @@ const rows = computed(() => {
   background: var(--primary-ghost);
 }
 .role-io .wf-node__icon { color: var(--brand-navy); background: rgba(11, 36, 71, 0.07); }
+.role-mysql .wf-node__icon { color: #1d4ed8; background: rgba(37, 99, 235, 0.1); }
 .role-retrieval .wf-node__icon { color: #0f8a70; background: var(--accent-soft); }
 .role-interact .wf-node__icon { color: #a36214; background: var(--accent-amber-soft); }
 .role-exec .wf-node__icon { color: #0369a1; background: rgba(2, 132, 199, 0.1); }

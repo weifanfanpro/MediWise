@@ -12,8 +12,8 @@ import com.mediwise.entity.AiChatSession;
 import com.mediwise.entity.MedicineLibrary;
 import com.mediwise.mapper.AiChatSessionMapper;
 import com.mediwise.mapper.MedicineLibraryMapper;
+import dev.langchain4j.data.segment.TextSegment;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.document.Document;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -173,14 +173,37 @@ public class WorkflowHandlerSupport {
         conversationMessageService.appendExchange(session, userText, assistantText, null, quickReply);
     }
 
-    /** 组装药品小卡片事件；库表 id / 文档 id 一并下发，供 App 卡片动作使用。 */
-    public JSONObject buildDrugCard(Document doc) {
-        Map<String, Object> meta = doc.getMetadata() != null ? doc.getMetadata() : Map.of();
+    /** 按 MySQL 最新药品记录组装药品小卡片事件（MySQL 优先链路）。 */
+    public JSONObject buildDrugCard(MedicineLibrary row) {
+        String trade = row.getTradeName() == null ? "" : row.getTradeName().trim();
+        String generic = row.getGenericName() == null ? "" : row.getGenericName().trim();
+        String body = libraryCardBody(row);
+        String summary = body.length() > 150 ? body.substring(0, 150) + "…" : body;
+        String detail = body.length() > 600 ? body.substring(0, 600) + "…" : body;
+        JSONObject card = JSONUtil.createObj()
+                .set("name", StringUtils.hasText(trade) ? trade : (StringUtils.hasText(generic) ? generic : "药品信息"))
+                .set("tradeName", trade)
+                .set("genericName", generic)
+                .set("section", "")
+                .set("summary", summary)
+                .set("detail", detail);
+        if (row.getId() != null) {
+            card.set("libraryId", String.valueOf(row.getId()));
+        }
+        if (StringUtils.hasText(row.getImageUrl())) {
+            card.set("imageUrl", row.getImageUrl());
+        }
+        return JSONUtil.createObj().set("card", card);
+    }
+
+    /** 按向量检索命中的 TextSegment 组装药品小卡片（非结构化兜底链路）。 */
+    public JSONObject buildDrugCard(TextSegment segment, Double score) {
+        Map<String, Object> meta = segment != null && segment.metadata() != null ? segment.metadata().toMap() : Map.of();
         String drug = str(meta.get("drug_name"));
         String trade = str(meta.get("trade_name"));
         String generic = str(meta.get("generic_name"));
         String section = str(meta.get("section"));
-        String text = doc.getText() != null ? doc.getText().trim() : "";
+        String text = segment != null && segment.text() != null ? segment.text().trim() : "";
         String summary = text.length() > 150 ? text.substring(0, 150) + "…" : text;
         String detail = text.length() > 600 ? text.substring(0, 600) + "…" : text;
         JSONObject card = JSONUtil.createObj()
@@ -190,11 +213,11 @@ public class WorkflowHandlerSupport {
                 .set("section", section)
                 .set("summary", summary)
                 .set("detail", detail);
-        if (doc.getScore() != null) {
-            card.set("score", Math.round(doc.getScore() * 1000) / 1000.0);
+        if (score != null) {
+            card.set("score", Math.round(score * 1000) / 1000.0);
         }
         if (StringUtils.hasText(str(meta.get("library_id")))) {
-            card.set("libraryId", meta.get("library_id"));
+            card.set("libraryId", str(meta.get("library_id")));
         }
         if (StringUtils.hasText(str(meta.get("doc_id")))) {
             card.set("docId", meta.get("doc_id"));
@@ -204,6 +227,29 @@ public class WorkflowHandlerSupport {
             card.set("imageUrl", imageUrl);
         }
         return JSONUtil.createObj().set("card", card);
+    }
+
+    private static String libraryCardBody(MedicineLibrary row) {
+        StringBuilder sb = new StringBuilder();
+        appendLine(sb, "适应症", row.getIndication());
+        appendLine(sb, "用法用量", row.getDosageSummary());
+        appendLine(sb, "单次用量", row.getDoseText());
+        if (row.getDailyFrequency() != null) {
+            appendLine(sb, "每日次数", row.getDailyFrequency() + " 次");
+        }
+        appendLine(sb, "注意事项", row.getWarnings());
+        appendLine(sb, "禁忌", row.getContraindications());
+        return sb.toString();
+    }
+
+    private static void appendLine(StringBuilder sb, String label, String value) {
+        if (!StringUtils.hasText(value)) {
+            return;
+        }
+        if (!sb.isEmpty()) {
+            sb.append('\n');
+        }
+        sb.append('【').append(label).append('】').append(value.trim());
     }
 
     /** 按 library_id（兜底按商品名）查药品库图片地址，供 App 卡片展示。 */

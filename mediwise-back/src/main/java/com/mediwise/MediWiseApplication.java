@@ -18,16 +18,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * @author mediwise
  * @date 2026/12/10
  */
-@SpringBootApplication(excludeName = {
-        // 缺 Embedding Key / 未开 RAG 时，禁止 Spring AI 自动装配拖垮启动
-        "org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration",
-        "org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration",
-        "org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration",
-        "org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration",
-        "org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration",
-        "org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration",
-        "org.springframework.ai.vectorstore.qdrant.autoconfigure.QdrantVectorStoreAutoConfiguration"
-})
+@SpringBootApplication
 @MapperScan("com.mediwise.mapper")
 @EnableScheduling
 @EnableConfigurationProperties({

@@ -77,8 +77,8 @@ public class MedicineLibrary {
     private String imageUrl;
 
     /**
-     * 是否已在知识库：{@code in_kb} / {@code not_in_kb}。
-     * 由知识库入库流程维护，不作上下架开关。
+     * 历史向量库同步标记：{@code in_kb} / {@code not_in_kb}。
+     * 药品咨询已改为纯直读本表，不再依赖该字段；保留仅为数据库结构兼容，不作上下架开关。
      */
     private String status;
 

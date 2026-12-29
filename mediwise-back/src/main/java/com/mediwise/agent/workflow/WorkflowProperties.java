@@ -77,7 +77,4 @@ public class WorkflowProperties {
 
     /** 候选不匹配时的选项文案（点击后引导重新输入） */
     private String drugNoMatchOption = "都不是，换个药品";
-
-    /** 已明确药名时，全库语义补充候选的最低相似度（防未收录药名被弱相关药品顶替） */
-    private double drugBroadMatchScore = 0.75;
 }

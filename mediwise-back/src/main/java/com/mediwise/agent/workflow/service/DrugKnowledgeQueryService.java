@@ -1,0 +1,239 @@
+package com.mediwise.agent.workflow.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.mediwise.entity.MedicineLibrary;
+import com.mediwise.mapper.MedicineLibraryMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+
+/**
+ * 药品说明结构化查询服务：直读 MySQL {@code medicine_library}，供 Handler 与 LangChain4j 工具共用。
+ * <p>状态过滤说明：{@code medicine_library.status}（{@code in_kb} / {@code not_in_kb}）仅表示该药品是否已同步到
+ * Qdrant 向量知识库，由知识库入库流程维护，<b>不是上下架或启用开关</b>（新增药品默认 {@code not_in_kb}）。
+ * 因此本服务的查询不按 {@code status} 过滤，避免未入向量库的正常药品查不到。</p>
+ * <p>安全约束：全部使用 MyBatis-Plus 参数化只读查询，不接收也不拼接任何外部传入的原生 SQL。</p>
+ *
+ * @author mediwise
+ * @date 2026/12/29
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class DrugKnowledgeQueryService {
+
+    private static final int MAX_LIMIT = 20;
+
+    private final MedicineNameIndexService medicineNameIndexService;
+    private final MedicineLibraryMapper medicineLibraryMapper;
+
+    /**
+     * 搜索药品候选：优先复用药品名索引（归一化 + n-gram + 拼音模糊召回），
+     * 未命中或数量不足时回退 MySQL 精确 / 包含查询（覆盖新入库尚未进索引的药品）。
+     * 每次查询均从 MySQL 读取完整行数据。
+     *
+     * @param keyword 药名关键词（商品名 / 通用名 / 含剂型词）
+     * @param limit   返回条数上限（1~20）
+     * @return 候选药品列表（按索引得分排序，精确匹配优先，按主键去重）
+     */
+    public List<MedicineLibrary> searchDrugCandidates(String keyword, int limit) {
+        if (!StringUtils.hasText(keyword)) {
+            return List.of();
+        }
+        String kw = keyword.trim();
+        int safeLimit = Math.min(MAX_LIMIT, Math.max(1, limit));
+
+        LinkedHashMap<Long, MedicineLibrary> byId = new LinkedHashMap<>();
+        try {
+            List<MedicineLibrary> indexed = medicineNameIndexService.search(kw, safeLimit);
+            if (indexed != null) {
+                for (MedicineLibrary row : indexed) {
+                    if (row != null && row.getId() != null) {
+                        byId.putIfAbsent(row.getId(), row);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("药品名索引召回异常，回退 MySQL 查询: {}", e.getMessage());
+        }
+
+        if (byId.size() < safeLimit) {
+            List<MedicineLibrary> fallback = searchByNameInDb(kw, safeLimit, byId.keySet());
+            for (MedicineLibrary row : fallback) {
+                if (row != null && row.getId() != null) {
+                    byId.putIfAbsent(row.getId(), row);
+                }
+            }
+        }
+
+        // stream.sorted 为稳定排序：同档内保留索引得分顺序，精确匹配档优先于包含匹配档
+        return byId.values().stream()
+                .sorted(Comparator.comparingInt(row -> matchRank(row, kw)))
+                .limit(safeLimit)
+                .toList();
+    }
+
+    /**
+     * 按主键直读 MySQL 最新药品详情。
+     *
+     * @param libraryId 药品库主键
+     * @return 药品记录；不存在或 id 为空时返回 null
+     */
+    public MedicineLibrary getDrugById(Long libraryId) {
+        if (libraryId == null) {
+            return null;
+        }
+        return medicineLibraryMapper.selectById(libraryId);
+    }
+
+    /**
+     * 按药名直读 MySQL 最新药品详情：先商品名/通用名精确匹配，未命中再包含匹配第一条。
+     *
+     * @param drugName 药品名称（商品名或通用名）
+     * @return 药品记录；未命中或名称为空时返回 null
+     */
+    public MedicineLibrary getDrugByName(String drugName) {
+        if (!StringUtils.hasText(drugName)) {
+            return null;
+        }
+        String name = drugName.trim();
+        List<MedicineLibrary> exact = medicineLibraryMapper.selectList(
+                new LambdaQueryWrapper<MedicineLibrary>()
+                        .and(w -> w.eq(MedicineLibrary::getTradeName, name)
+                                .or().eq(MedicineLibrary::getGenericName, name))
+                        .orderByAsc(MedicineLibrary::getId)
+                        .last("limit 1"));
+        if (exact != null && !exact.isEmpty()) {
+            return exact.get(0);
+        }
+        List<MedicineLibrary> like = medicineLibraryMapper.selectList(
+                new LambdaQueryWrapper<MedicineLibrary>()
+                        .and(w -> w.like(MedicineLibrary::getTradeName, name)
+                                .or().like(MedicineLibrary::getGenericName, name))
+                        .orderByAsc(MedicineLibrary::getId)
+                        .last("limit 1"));
+        return like == null || like.isEmpty() ? null : like.get(0);
+    }
+
+    /**
+     * 将药品字段格式化为结构化文本，供大模型上下文与工具返回值使用。
+     *
+     * @param lib 药品记录
+     * @return 【商品名称】【通用名称】【适应症】【用法用量】等标签文本
+     */
+    public String formatDrugDetail(MedicineLibrary lib) {
+        if (lib == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        appendLine(sb, "商品名称", lib.getTradeName());
+        appendLine(sb, "通用名称", lib.getGenericName());
+        appendLine(sb, "批准文号", lib.getApprovalNumber());
+        appendLine(sb, "生产单位", lib.getManufacturer());
+        appendLine(sb, "分类", lib.getCategory());
+        appendLine(sb, "适应症", lib.getIndication());
+        appendLine(sb, "用法用量", lib.getDosageSummary());
+        appendLine(sb, "单次用量", lib.getDoseText());
+        if (lib.getDailyFrequency() != null) {
+            appendLine(sb, "每日次数", lib.getDailyFrequency() + " 次");
+        }
+        appendLine(sb, "药品总量", lib.getTotalAmountText());
+        appendLine(sb, "用药方式", lib.getUsageMethod());
+        appendLine(sb, "餐时", mealTimingLabel(lib.getMealTiming()));
+        appendLine(sb, "建议使用时段", lib.getSuggestedSlots());
+        appendLine(sb, "注意事项", lib.getWarnings());
+        appendLine(sb, "禁忌", lib.getContraindications());
+        return sb.toString().trim();
+    }
+
+    /**
+     * 生成卡片摘要用的核心医学字段文本（不含商品名、批准文号等头部字段）。
+     *
+     * @param lib 药品记录
+     * @return 适应症、用法用量、注意事项、禁忌等拼接文本
+     */
+    public String formatCardSummary(MedicineLibrary lib) {
+        if (lib == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        appendLine(sb, "适应症", lib.getIndication());
+        appendLine(sb, "用法用量", lib.getDosageSummary());
+        appendLine(sb, "单次用量", lib.getDoseText());
+        if (lib.getDailyFrequency() != null) {
+            appendLine(sb, "每日次数", lib.getDailyFrequency() + " 次");
+        }
+        appendLine(sb, "餐时", mealTimingLabel(lib.getMealTiming()));
+        appendLine(sb, "注意事项", lib.getWarnings());
+        appendLine(sb, "禁忌", lib.getContraindications());
+        return sb.toString().trim();
+    }
+
+    private List<MedicineLibrary> searchByNameInDb(String kw, int limit, Collection<Long> excludeIds) {
+        try {
+            LambdaQueryWrapper<MedicineLibrary> wrapper = new LambdaQueryWrapper<>();
+            wrapper.and(w -> w.eq(MedicineLibrary::getTradeName, kw)
+                    .or().eq(MedicineLibrary::getGenericName, kw)
+                    .or().like(MedicineLibrary::getTradeName, kw)
+                    .or().like(MedicineLibrary::getGenericName, kw));
+            if (excludeIds != null && !excludeIds.isEmpty()) {
+                wrapper.notIn(MedicineLibrary::getId, excludeIds);
+            }
+            wrapper.orderByAsc(MedicineLibrary::getId)
+                    // limit 仅拼接经过上限收敛的 int 数值，关键词本身始终走 ? 参数绑定
+                    .last("limit " + Math.min(100, limit * 4));
+            List<MedicineLibrary> rows = medicineLibraryMapper.selectList(wrapper);
+            if (rows == null) {
+                return List.of();
+            }
+            return rows.stream()
+                    .sorted(Comparator.comparingInt(row -> matchRank(row, kw)))
+                    .limit(limit)
+                    .toList();
+        } catch (Exception e) {
+            log.warn("MySQL 药品名称回退查询失败: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private static int matchRank(MedicineLibrary row, String kw) {
+        String trade = row.getTradeName() == null ? "" : row.getTradeName().trim();
+        String generic = row.getGenericName() == null ? "" : row.getGenericName().trim();
+        if (trade.equalsIgnoreCase(kw) || generic.equalsIgnoreCase(kw)) {
+            return 0;
+        }
+        if (trade.startsWith(kw) || generic.startsWith(kw)) {
+            return 1;
+        }
+        return 2;
+    }
+
+    private static String mealTimingLabel(String mealTiming) {
+        if (mealTiming == null) {
+            return null;
+        }
+        return switch (mealTiming.trim()) {
+            case "before" -> "饭前";
+            case "after" -> "饭后";
+            case "empty" -> "空腹";
+            case "none" -> "无特殊餐时要求";
+            default -> mealTiming;
+        };
+    }
+
+    private static void appendLine(StringBuilder sb, String label, String value) {
+        if (!StringUtils.hasText(value)) {
+            return;
+        }
+        if (!sb.isEmpty()) {
+            sb.append('\n');
+        }
+        sb.append('【').append(label).append('】').append(value.trim());
+    }
+}

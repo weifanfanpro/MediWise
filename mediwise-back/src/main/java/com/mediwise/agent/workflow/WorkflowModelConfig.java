@@ -11,7 +11,7 @@ import java.time.Duration;
 /**
  * 工作流专用的 LangChain4j ChatModel：意图识别用轻量低温模型，提醒 Agent 用对话模型。
  * <p>DeepSeek 为 OpenAI 兼容协议；LangChain4j 会自行拼接 {@code /chat/completions}，
- * 故 baseUrl 需补全到 {@code /v1}。不与 Spring AI 的自动装配产生交叉。</p>
+ * 故 baseUrl 需补全到 {@code /v1}。所有模型客户端统一由本配置与 RAG 条件配置显式装配。</p>
  *
  * @author mediwise
  * @date 2026/12/17

@@ -2,22 +2,24 @@ package com.mediwise.agent.workflow.handler;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
-import com.mediwise.agent.service.AgentRagChatService;
 import com.mediwise.agent.workflow.ChatIntent;
 import com.mediwise.agent.workflow.ChatWorkflowDispatcher;
 import com.mediwise.agent.workflow.WorkflowStateStore;
-import com.mediwise.dto.request.AiChatSendRequest;
+import com.mediwise.agent.workflow.service.DrugKnowledgeQueryService;
+import com.mediwise.agent.workflow.state.WorkflowState.DrugState;
+import com.mediwise.entity.MedicineLibrary;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.document.Document;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 
 /**
- * 药品咨询板块：多候选检索 → 用户确认 → 卡片 + 结合最初问题作答。
+ * 药品咨询板块（纯 MySQL 结构化轨道）：候选检索与说明读取均只查 MySQL {@code medicine_library}。
+ * <p>不依赖也不回退 Qdrant 向量库：查到即基于最新字段生成卡片与回答上下文；查不到直接提示暂未收录。</p>
  *
  * @author mediwise
  * @date 2026/12/18
@@ -28,18 +30,18 @@ public class DrugConsultHandler implements WorkflowHandler {
 
     public static final String SCENE = "drug";
 
-    private final AgentRagChatService ragChatService;
+    private final DrugKnowledgeQueryService drugKnowledgeQueryService;
     private final WorkflowStateStore stateStore;
     private final WorkflowHandlerSupport support;
     private final com.mediwise.agent.workflow.WorkflowProperties workflowProperties;
     private final com.mediwise.agent.workflow.WorkflowTraceService traceService;
 
-    public DrugConsultHandler(AgentRagChatService ragChatService,
+    public DrugConsultHandler(DrugKnowledgeQueryService drugKnowledgeQueryService,
                               WorkflowStateStore stateStore,
                               WorkflowHandlerSupport support,
                               com.mediwise.agent.workflow.WorkflowProperties workflowProperties,
                               com.mediwise.agent.workflow.WorkflowTraceService traceService) {
-        this.ragChatService = ragChatService;
+        this.drugKnowledgeQueryService = drugKnowledgeQueryService;
         this.stateStore = stateStore;
         this.support = support;
         this.workflowProperties = workflowProperties;
@@ -61,17 +63,23 @@ public class DrugConsultHandler implements WorkflowHandler {
             }
         }
 
-        String drugName = context.drugNameHint() == null ? "" : context.drugNameHint();
-        List<Document> candidates = ragChatService.retrieveDrugCandidates(
-                context.request().getMessage(), drugName,
-                workflowProperties.getDrugCandidateCount(), workflowProperties.getDrugBroadMatchScore());
-        int candidateCount = candidates == null ? 0 : candidates.size();
+        String drugName = context.drugNameHint() == null ? "" : context.drugNameHint().trim();
+        if (!StringUtils.hasText(drugName) && context.request().getLibraryId() != null) {
+            // 从药品库卡片进入且未提取到药名时，按 libraryId 直读 MySQL 补全药名提示
+            MedicineLibrary byId = drugKnowledgeQueryService.getDrugById(context.request().getLibraryId());
+            if (byId != null) {
+                drugName = StringUtils.hasText(byId.getTradeName()) ? byId.getTradeName() : byId.getGenericName();
+                drugName = drugName == null ? "" : drugName;
+            }
+        }
+
+        List<String> candidateNames = collectCandidateNames(context.request().getMessage(), drugName);
         traceService.event(context.userId(), context.sessionId(), "DRUG_CONSULT",
-                "DRUG_CANDIDATES", String.valueOf(candidateCount), drugName);
-        if (candidates == null || candidates.isEmpty()) {
+                "DRUG_CANDIDATES", String.valueOf(candidateNames.size()), drugName);
+        if (candidateNames.isEmpty()) {
             String reply;
             if (!StringUtils.hasText(drugName)) {
-                // 用户尚未说出具体药品：不要误报未收录，先引导提供药名
+                // 用户尚未说出具体药品：先引导提供药名
                 reply = "请问你想咨询哪一种药品？可以输入药品的通用名或商品名，例如「999复方感冒灵颗粒」「布洛芬缓释胶囊」；也可以直接从药箱里选择药品。";
             } else {
                 reply = workflowProperties.getDrugNotFoundReply().replace("{drug}", drugName);
@@ -83,28 +91,22 @@ public class DrugConsultHandler implements WorkflowHandler {
         }
 
         List<WorkflowHandlerSupport.Option> options = new ArrayList<>();
-        for (Document doc : candidates) {
-            Map<String, Object> meta = doc.getMetadata() != null ? doc.getMetadata() : Map.of();
-            String name = StringUtils.hasText(WorkflowHandlerSupport.str(meta.get("drug_name")))
-                    ? WorkflowHandlerSupport.str(meta.get("drug_name"))
-                    : WorkflowHandlerSupport.str(meta.get("trade_name"));
-            if (StringUtils.hasText(name)) {
-                options.add(new WorkflowHandlerSupport.Option(name, name));
-            }
+        for (String name : candidateNames) {
+            options.add(new WorkflowHandlerSupport.Option(name, name));
         }
         String noMatchLabel = workflowProperties.getDrugNoMatchOption();
         options.add(new WorkflowHandlerSupport.Option(noMatchLabel, noMatchLabel));
 
-        stateStore.put(SCENE, context.sessionId(), new com.mediwise.agent.workflow.state.WorkflowState.DrugState(
+        stateStore.put(SCENE, context.sessionId(), new DrugState(
                         context.request().getMessage(),
                         options.subList(0, options.size() - 1).stream().map(WorkflowHandlerSupport.Option::value).toList())
                         .serialize(),
                 support.stateTtlMinutes());
 
-        String prompt = candidates.size() == 1
+        String prompt = candidateNames.size() == 1
                 ? "找到 1 个可能相关的药品，请确认是不是你要问的："
                 : workflowProperties.getDrugConfirmPrompt();
-        String quickQuestion = "点选后我会给出该药品的详细说明；如果都不是，请选择最后一项。";
+        String quickQuestion = workflowProperties.getDrugConfirmQuickQuestion();
         support.sendFixedReply(context.userId(), context.session(), context.request(), context.emitter(),
                 context.cancelled(), context.reqMsgId(), context.respMsgId(), prompt,
                 context.rateKey(), context.rateCountBefore(),
@@ -114,9 +116,34 @@ public class DrugConsultHandler implements WorkflowHandler {
         return new ChatWorkflowDispatcher.RouteResult(true, null, List.of(), null);
     }
 
+    /** 仅从 MySQL 读取候选药品名称（药品名索引模糊召回 + Mapper 精确/包含回退），不查向量库。 */
+    private List<String> collectCandidateNames(String message, String drugName) {
+        int limit = Math.max(1, workflowProperties.getDrugCandidateCount());
+        Set<String> names = new LinkedHashSet<>();
+        try {
+            String keyword = StringUtils.hasText(drugName) ? drugName : message;
+            List<MedicineLibrary> rows = drugKnowledgeQueryService.searchDrugCandidates(keyword, limit);
+            if (rows != null) {
+                for (MedicineLibrary row : rows) {
+                    String name = StringUtils.hasText(row.getTradeName())
+                            ? row.getTradeName().trim()
+                            : (row.getGenericName() == null ? "" : row.getGenericName().trim());
+                    if (StringUtils.hasText(name)) {
+                        names.add(name);
+                    }
+                    if (names.size() >= limit) {
+                        break;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("MySQL 药品候选召回失败: {}", e.getMessage());
+        }
+        return names.stream().limit(limit).toList();
+    }
+
     private ChatWorkflowDispatcher.RouteResult resolveConfirm(HandlerContext context, String pendingRaw) {
-        com.mediwise.agent.workflow.state.WorkflowState.DrugState pending =
-                com.mediwise.agent.workflow.state.WorkflowState.DrugState.from(pendingRaw);
+        DrugState pending = DrugState.from(pendingRaw);
         String originalQuery = pending.query;
         List<String> candidates = pending.candidates == null ? List.of() : pending.candidates;
         String text = context.message();
@@ -143,28 +170,34 @@ public class DrugConsultHandler implements WorkflowHandler {
                 "DRUG_CONFIRM", "CONFIRMED", confirmed + " | " + originalQuery);
         stateStore.delete(SCENE, context.sessionId());
 
-        List<Document> hits = ragChatService.retrieveDrug(confirmed);
-        if (hits == null || hits.isEmpty()) {
+        // 直读 MySQL 最新完整字段：修改药品库后下一次对话立即生效；未收录直接提示未收录
+        MedicineLibrary drug = drugKnowledgeQueryService.getDrugByName(confirmed);
+        if (drug == null) {
             String reply = workflowProperties.getDrugNotFoundReply().replace("{drug}", confirmed);
             support.sendFixedReply(context.userId(), context.session(), context.request(), context.emitter(),
                     context.cancelled(), context.reqMsgId(), context.respMsgId(), reply,
                     context.rateKey(), context.rateCountBefore(), null);
             return new ChatWorkflowDispatcher.RouteResult(true, null, List.of(), null);
         }
-        JSONObject cardEvent = support.buildDrugCard(hits.get(0));
+
+        JSONObject cardEvent = support.buildDrugCard(drug);
         try {
             context.emitter().sendEvent("drug_card", cardEvent.toString());
         } catch (Exception e) {
             log.warn("drug_card 下发失败，降级为纯文本: {}", e.getMessage());
         }
-        JSONObject sys = JSONUtil.createObj().set("role", "system").set("content",
-                "用户已确认要咨询的药品是「" + confirmed + "」，其最初的问题是：「" + originalQuery + "」。"
-                        + "药品资料卡片已在上方展示，正文不要重复药品名称、适应症、用法用量摘要、禁忌等卡片已展示的字段；"
-                        + "只针对用户最初问题中卡片未覆盖的部分做简洁补充（如漏服处理、特殊人群、相互作用、注意事项提醒等）。"
-                        + "如果最初问题本身只是询问卡片已展示的用法用量/禁忌，请只用一两句话做提醒和就医建议，不要再次罗列说明书内容。"
-                        + "若资料不足以回答，请如实说明。");
+        String detailText = drugKnowledgeQueryService.formatDrugDetail(drug);
+        String sysContent = "用户已确认要咨询的药品是「" + confirmed + "」，其最初的问题是：「" + originalQuery + "」。\n"
+                + "以下是平台药品库（MySQL）中该药品的最新结构化说明资料：\n" + detailText + "\n"
+                + "回答要求：\n"
+                + "1. 严格基于上述药品字段回答用户问题，不得编造资料中未出现的剂量、适应症、禁忌或相互作用；"
+                + "资料未覆盖的信息请如实说明，并建议咨询医生或药师。\n"
+                + "2. 涉及用药剂量、禁忌、特殊人群或联合用药时，明确提示遵医嘱或严格按说明书使用。\n"
+                + "3. 药品资料卡片已在上方展示，正文无需大段重复卡片摘要，重点解答用户最初的问题。";
+        JSONObject sys = JSONUtil.createObj().set("role", "system").set("content", sysContent);
+        // skipVectorRag=true：药品说明咨询只基于 MySQL 字段，主对话链路不再叠加 Qdrant RAG 上下文
         return new ChatWorkflowDispatcher.RouteResult(false, confirmed, List.of(sys), null,
-                cardEvent.getJSONObject("card"), null);
+                cardEvent.getJSONObject("card"), null, true);
     }
 
     private String matchCandidate(String text, List<String> candidates) {

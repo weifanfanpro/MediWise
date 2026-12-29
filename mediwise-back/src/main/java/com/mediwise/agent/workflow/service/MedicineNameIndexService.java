@@ -2,7 +2,6 @@ package com.mediwise.agent.workflow.service;
 
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.mediwise.common.constant.AppConstants;
 import com.mediwise.entity.MedicineLibrary;
 import com.mediwise.entity.MedicineNameIndex;
 import com.mediwise.mapper.MedicineLibraryMapper;
@@ -57,8 +56,8 @@ public class MedicineNameIndexService {
 
     public synchronized int rebuildAll() {
         indexMapper.delete(null);
-        List<MedicineLibrary> libraries = libraryMapper.selectList(new LambdaQueryWrapper<MedicineLibrary>()
-                .eq(MedicineLibrary::getStatus, AppConstants.LIB_STATUS_IN_KB));
+        // status 仅是向量知识库同步标记而非上下架开关：名称索引覆盖全部药品库记录，支撑 MySQL 优先检索
+        List<MedicineLibrary> libraries = libraryMapper.selectList(new LambdaQueryWrapper<MedicineLibrary>());
         int count = 0;
         for (MedicineLibrary lib : libraries) {
             Set<String> names = new LinkedHashSet<>();

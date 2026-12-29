@@ -9,12 +9,13 @@ import com.mediwise.agent.workflow.handler.HandlerContext;
 import com.mediwise.agent.workflow.handler.HealthQaHandler;
 import com.mediwise.agent.workflow.handler.ReminderSetupHandler;
 import com.mediwise.agent.workflow.handler.WorkflowHandler;
+import com.mediwise.agent.workflow.service.DrugKnowledgeQueryService;
 import com.mediwise.common.constant.AppConstants;
 import com.mediwise.dto.request.AiChatSendRequest;
 import com.mediwise.entity.AiChatSession;
+import com.mediwise.entity.MedicineLibrary;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.document.Document;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -44,7 +45,7 @@ public class ChatWorkflowDispatcher {
     private final ConversationMessageService conversationMessageService;
     private final WorkflowProperties workflowProperties;
     private final com.mediwise.agent.workflow.handler.WorkflowHandlerSupport support;
-    private final com.mediwise.agent.service.AgentRagChatService ragChatService;
+    private final DrugKnowledgeQueryService drugKnowledgeQueryService;
     @Qualifier("workflowRouterChatModel")
     private final OpenAiChatModel routerChatModel;
     private final Map<ChatIntent, WorkflowHandler> handlers = new EnumMap<>(ChatIntent.class);
@@ -55,7 +56,7 @@ public class ChatWorkflowDispatcher {
                                   ConversationMessageService conversationMessageService,
                                   WorkflowProperties workflowProperties,
                                   com.mediwise.agent.workflow.handler.WorkflowHandlerSupport support,
-                                  com.mediwise.agent.service.AgentRagChatService ragChatService,
+                                  DrugKnowledgeQueryService drugKnowledgeQueryService,
                                   @Qualifier("workflowRouterChatModel") OpenAiChatModel routerChatModel,
                                   List<WorkflowHandler> handlerList) {
         this.promptProperties = promptProperties;
@@ -64,25 +65,35 @@ public class ChatWorkflowDispatcher {
         this.conversationMessageService = conversationMessageService;
         this.workflowProperties = workflowProperties;
         this.support = support;
-        this.ragChatService = ragChatService;
+        this.drugKnowledgeQueryService = drugKnowledgeQueryService;
         this.routerChatModel = routerChatModel;
         for (WorkflowHandler handler : handlerList) {
             handlers.put(handler.intent(), handler);
         }
     }
 
-    /** 路由结果：handled=true 表示板块已完整回复；PASS 时由调用方继续流式问答。 */
+    /** 路由结果：handled=true 表示板块已完整回复；PASS 时由调用方继续流式问答。skipVectorRag=true 时主链路不再叠加向量 RAG。 */
     public record RouteResult(boolean handled,
                               String drugNameHint,
                               List<JSONObject> extraSystemMessages,
                               Runnable afterFinish,
                               JSONObject drugCard,
-                              JSONObject quickReply) {
+                              JSONObject quickReply,
+                              boolean skipVectorRag) {
+        public RouteResult(boolean handled,
+                           String drugNameHint,
+                           List<JSONObject> extraSystemMessages,
+                           Runnable afterFinish,
+                           JSONObject drugCard,
+                           JSONObject quickReply) {
+            this(handled, drugNameHint, extraSystemMessages, afterFinish, drugCard, quickReply, false);
+        }
+
         public RouteResult(boolean handled,
                            String drugNameHint,
                            List<JSONObject> extraSystemMessages,
                            Runnable afterFinish) {
-            this(handled, drugNameHint, extraSystemMessages, afterFinish, null, null);
+            this(handled, drugNameHint, extraSystemMessages, afterFinish, null, null, false);
         }
 
         public static RouteResult pass() {
@@ -311,21 +322,21 @@ public class ChatWorkflowDispatcher {
         sys.append("用户的问题同时涉及「健康知识」和「药品咨询」两部分。请拆成两部分清晰回答："
                 + "先回答健康知识部分（常见原因、日常护理、何时就医）；再回答药品部分。\n");
         if (StringUtils.hasText(drugName)) {
-            List<Document> candidates = ragChatService.retrieveDrugCandidates(
-                    request.getMessage(), drugName, workflowProperties.getDrugCandidateCount(),
-                    workflowProperties.getDrugBroadMatchScore());
-            if (candidates == null || candidates.isEmpty()) {
-                sys.append("药品「").append(drugName).append("」未收录在系统审核知识库中。"
+            List<String> names = new ArrayList<>();
+            // MySQL 结构化药品候选优先，向量检索仅作可选兜底
+            List<MedicineLibrary> mysqlCandidates = drugKnowledgeQueryService.searchDrugCandidates(
+                    drugName, workflowProperties.getDrugCandidateCount());
+            for (MedicineLibrary row : mysqlCandidates) {
+                String n = StringUtils.hasText(row.getTradeName()) ? row.getTradeName() : row.getGenericName();
+                if (StringUtils.hasText(n) && !names.contains(n.trim())) {
+                    names.add(n.trim());
+                }
+            }
+            if (names.isEmpty()) {
+                sys.append("药品「").append(drugName).append("」未收录在系统审核药品库中。"
                         + "药品部分必须明确告知：为了保证用药安全，只能回答已审核录入的药品，建议咨询医生或药师。\n");
             } else {
-                List<String> names = new ArrayList<>();
-                for (Document doc : candidates) {
-                    Object n = doc.getMetadata() == null ? null : doc.getMetadata().get("drug_name");
-                    if (n != null && !names.contains(String.valueOf(n))) {
-                        names.add(String.valueOf(n));
-                    }
-                }
-                sys.append("知识库中可能相关的药品有：").append(String.join("、", names))
+                sys.append("药品库中可能相关的药品有：").append(String.join("、", names))
                         .append("。请提醒用户先确认具体想了解哪一个药品；本次不要编造这些药品的说明书细节，"
                                 + "可基于检索到的资料谨慎说明并提示确认。\n");
             }

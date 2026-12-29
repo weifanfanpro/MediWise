@@ -237,7 +237,8 @@ public class AiChatServiceImpl implements AiChatService {
                 drugNameHint = route.drugNameHint();
             }
 
-            boolean wantRag = !Boolean.FALSE.equals(request.getUseKnowledgeBase());
+            // 药品咨询确认后与已自行拼装健康 RAG 的板块，不再叠加默认向量检索
+            boolean wantRag = !Boolean.FALSE.equals(request.getUseKnowledgeBase()) && !route.skipVectorRag();
             AgentRagChatService.AugmentResult rag = wantRag
                     ? agentRagChatService.tryAugment(request.getMessage(), drugNameHint)
                     : AgentRagChatService.AugmentResult.inactive();

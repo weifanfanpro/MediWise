@@ -105,6 +105,11 @@
           </template>
         </VueFlow>
 
+        <div class="track-legend" aria-label="双轨图例">
+          <span class="legend-item"><i class="legend-dot legend-dot--mysql"></i>MySQL 药品轨道（纯结构化）</span>
+          <span class="legend-item"><i class="legend-dot legend-dot--rag"></i>Qdrant 向量轨道（健康知识/非结构化文档，可选 RAG）</span>
+        </div>
+
         <div v-if="loading" class="loading-state">
           <span class="spinner" aria-hidden="true"></span>
           <span>正在加载工作流…</span>
@@ -264,8 +269,8 @@ let flowInstance = null
 let nodesInitialized = false
 
 const sceneNodeIds = {
-  drug: ['start', 'router', 'drug_handler', 'drug_index', 'drug_qdrant', 'drug_confirm', 'drug_card', 'drug_answer', 'end'],
-  health: ['start', 'router', 'health_handler', 'health_topic', 'health_clarify', 'health_answer', 'health_followup', 'end'],
+  drug: ['start', 'router', 'drug_handler', 'drug_mysql', 'drug_confirm', 'drug_card', 'drug_answer', 'end'],
+  health: ['start', 'router', 'health_handler', 'health_topic', 'health_clarify', 'health_rag', 'health_answer', 'health_followup', 'end'],
   reminder: ['start', 'router', 'reminder_handler', 'reminder_agent', 'reminder_times', 'reminder_confirm', 'reminder_exec', 'reminder_delete', 'end'],
   chitchat: ['start', 'router', 'chitchat', 'end']
 }
@@ -283,7 +288,8 @@ const typeLabels = {
   end: '输出',
   router: '意图路由',
   agent: '智能体',
-  retrieval: '知识检索',
+  db: 'MySQL 查询',
+  retrieval: '向量检索',
   confirm: '用户交互',
   card: '业务卡片',
   llm: '大模型',
@@ -297,20 +303,25 @@ const schemas = {
     { key: 'fallbackPrompt', label: '低置信度引导语' }
   ],
   drug_handler: [
+    { key: 'dataSource', label: '数据来源' },
     { key: 'candidateCount', label: '候选药品数', unit: '个' },
-    { key: 'broadMatchScore', label: '语义召回最低分' },
-    { key: 'noMatchOption', label: '无匹配选项文案' }
+    { key: 'vectorFallback', label: '向量库回退' },
+    { key: 'noMatchOption', label: '无匹配选项文案' },
+    { key: 'drugNotFoundReply', label: '未收录兜底回复' }
   ],
-  drug_qdrant: [
-    { key: 'topK', label: '召回数量 TopK' },
-    { key: 'similarityThreshold', label: '相似度阈值' }
+  drug_mysql: [
+    { key: 'table', label: '业务数据表' },
+    { key: 'indexTable', label: '名称索引表' },
+    { key: 'statusFilter', label: '状态过滤规则' },
+    { key: 'fallbackQuery', label: '索引未命中回退' },
+    { key: 'missStrategy', label: '查无此药策略' }
   ],
   drug_confirm: [
     { key: 'confirmPrompt', label: '候选确认提示语' },
     { key: 'quickQuestion', label: '补充说明' }
   ],
-  drug_answer: [{ key: 'drugNotFoundReply', label: '未收录兜底回复' }],
   health_handler: [
+    { key: 'ragSwitch', label: 'RAG 开关状态' },
     { key: 'topics', label: '健康主题选项', hint: '标签|值，逗号分隔' },
     { key: 'durationOptions', label: '持续时间选项' },
     { key: 'followupOptions', label: '追问选项' },
@@ -321,7 +332,14 @@ const schemas = {
     { key: 'question', label: '持续时间问题', hint: '支持 {topic} 变量' },
     { key: 'options', label: '快捷选项' }
   ],
-  health_answer: [{ key: 'topK', label: '知识召回数量' }],
+  health_rag: [
+    { key: 'enabled', label: 'RAG 已启用' },
+    { key: 'collection', label: '知识库集合' },
+    { key: 'topK', label: '召回数量 TopK' },
+    { key: 'similarityThreshold', label: '相似度阈值' },
+    { key: 'kbScope', label: '服务范围' },
+    { key: 'emptyFallback', label: '未命中回退' }
+  ],
   health_followup: [
     { key: 'question', label: '回答后追问' },
     { key: 'options', label: '快捷选项' }
@@ -339,7 +357,6 @@ const labelMap = {
   timeoutMs: '超时时间',
   table: '数据表',
   statusFilter: '状态过滤',
-  normalize: '归一化规则',
   collection: '知识库集合',
   embeddingModel: '向量模型',
   event: '事件类型',
@@ -347,12 +364,14 @@ const labelMap = {
   stream: '输出协议',
   agentModel: 'Agent 模型',
   options: '选项',
+  confirmPrompt: '确认提示语',
   api: '业务接口',
   autoAddMedicine: '自动加入药箱',
   messages: '消息表',
   interactions: '交互表',
   traces: '追踪表',
-  vectorStore: '知识库'
+  skipVectorRag: '跳过主链路向量 RAG',
+  fallbackRag: '向量增强策略'
 }
 
 const nodeMap = computed(() => {
@@ -472,6 +491,7 @@ function miniMapNodeColor(node) {
   if (traceState.value.downstreamNodes.has(node.id)) return '#17B897'
   const t = node.data?.type
   if (t === 'start' || t === 'end') return '#0B2447'
+  if (t === 'db') return '#3b8bf5'
   if (t === 'retrieval') return '#66d1ba'
   if (t === 'confirm' || t === 'card') return '#e6ae5c'
   return '#bfd2e4'
@@ -866,6 +886,52 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   height: 100%;
+}
+
+.track-legend {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 7px 14px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: var(--shadow-sm);
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.legend-dot--mysql {
+  background: #3b8bf5;
+}
+
+.legend-dot--rag {
+  background: var(--accent);
+}
+
+@media (max-width: 1180px) {
+  .track-legend {
+    display: none;
+  }
 }
 
 .flow-canvas :deep(.vue-flow) {

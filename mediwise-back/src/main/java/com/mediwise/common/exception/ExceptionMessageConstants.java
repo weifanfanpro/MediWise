@@ -243,8 +243,10 @@ public final class ExceptionMessageConstants {
     public static final String OLD_DOC_ID_INVALID = "无法解析旧文档 ID";
     /** 未找到对应文档 */
     public static final String DOC_NOT_FOUND = "未找到对应文档，可能已删除";
-    /** 知识库文档录入内容不能为空 */
-    public static final String KB_DOC_CONTENT_REQUIRED = "请至少填写商品名/通用名及一项药品资料或补充正文";
+    /** 知识库文档录入正文不能为空 */
+    public static final String KB_DOC_CONTENT_REQUIRED = "知识正文内容不能为空，请填写要入库的长文本正文";
+    /** 知识库写入失败提示（上游错误详情写日志） */
+    public static final String KNOWLEDGE_INGEST_FAILED = "知识写入向量库失败，请检查 Embedding 服务后重试";
     /** 知识库查询失败提示（响应详情写日志） */
     public static final String KNOWLEDGE_LIST_FAILED = "知识库查询失败，请稍后重试";
     /** Agent 未启用提示（开关配置项写日志） */

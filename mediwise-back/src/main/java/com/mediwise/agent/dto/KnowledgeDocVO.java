@@ -4,7 +4,7 @@ import lombok.Builder;
 import lombok.Data;
 
 /**
- * 管理端知识库文档列表项（按 doc_id 聚合切分段）。
+ * 管理端非结构化知识库文档列表项（按 doc_id 聚合分块）。
  *
  * @author mediwise
  * @date 2026/12/16
@@ -16,24 +16,15 @@ public class KnowledgeDocVO {
     /** 业务文档 ID */
     private String docId;
 
-    /** 展示名（商品名优先） */
-    private String displayName;
+    /** 文档标题 */
+    private String title;
 
-    /** 商品名称 */
-    private String tradeName;
-
-    /** 通用名称 */
-    private String genericName;
-
-    /** 批准文号 */
-    private String approvalNumber;
-
-    /** 关联药品库主键 */
-    private Long libraryId;
-
-    /** 切分段数量 */
-    private Integer chunkCount;
+    /** 知识分类/类型：health_guide / symptom_qa / drug_label_pdf 等 */
+    private String kbType;
 
     /** 来源 */
     private String source;
+
+    /** 分块数量 */
+    private Integer chunkCount;
 }

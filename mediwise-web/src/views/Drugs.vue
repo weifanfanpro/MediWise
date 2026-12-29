@@ -14,7 +14,18 @@
       </article>
     </section>
 
-    <!-- 批量导入 / Excel 导入结果横幅 -->
+    <!-- 药品咨询即时生效说明横幅 -->
+    <div class="result-banner kb-immediate-banner" role="note">
+      <span class="result-banner__icon" aria-hidden="true">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="10" cy="10" r="7.5" />
+          <path d="M10 9v4M10 6.5h.01" />
+        </svg>
+      </span>
+      <span class="result-banner__text">保存后 AI 药品咨询即时生效，无需同步向量库。向量知识库仅用于健康问答与非结构化文档检索。</span>
+    </div>
+
+    <!-- Excel 导入结果横幅 -->
     <transition name="fade-banner">
       <div v-if="batchHint" class="result-banner" role="status">
         <span class="result-banner__icon" aria-hidden="true">
@@ -28,22 +39,9 @@
       </div>
     </transition>
 
-    <!-- 勾选未进库药品时展示的批量操作条 -->
-    <transition name="fade-banner">
-      <div v-if="selectedIds.length" class="batch-bar">
-        <div class="batch-bar__left">
-          <span class="batch-bar__count">已选择 {{ selectedIds.length }} 条未进库药品</span>
-          <button type="button" class="batch-bar__clear" @click="selectedIds = []">取消选择</button>
-        </div>
-        <button type="button" class="btn btn-primary btn-sm" :disabled="batching" @click="batchIngest">
-          {{ batching ? '写入知识库中…' : `批量写入知识库（${selectedIds.length}）` }}
-        </button>
-      </div>
-    </transition>
-
     <DataTable
       title="药品信息库"
-      subtitle="维护标准药品说明书与批准文号；支持 Excel 批量导入及一键写入依尼知识库"
+      subtitle="维护标准药品说明书与批准文号；保存后 AI 药品咨询即时生效，支持 Excel 批量导入"
       :columns="columns"
       :data="paginatedDrugs"
       :show-pagination="true"
@@ -83,11 +81,6 @@
       <template #filters>
         <div class="filters-bar">
           <div class="filters-left">
-            <label v-if="selectableRows.length" class="select-all">
-              <input type="checkbox" :checked="allSelectableChecked" @change="toggleSelectAll" />
-              <span>全选未进库（{{ selectableRows.length }}）</span>
-            </label>
-
             <div class="search-box">
               <svg class="search-box__icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="9" cy="9" r="5.5" />
@@ -159,56 +152,7 @@
               </transition>
             </div>
           </div>
-
-          <!-- 知识库状态分段切换（带平滑滑块） -->
-          <div ref="segmentedRef" class="segmented" role="group" aria-label="按知识库状态筛选">
-            <div
-              v-show="segThumb.visible"
-              class="segmented__thumb"
-              :class="{ ready: segThumb.ready }"
-              :style="{
-                transform: `translateX(${segThumb.left}px)`,
-                width: `${segThumb.width}px`
-              }"
-              aria-hidden="true"
-            ></div>
-            <button
-              type="button"
-              class="segmented__btn"
-              :class="{ active: statusFilter === '' }"
-              @click="statusFilter = ''"
-            >
-              全部
-            </button>
-            <button
-              type="button"
-              class="segmented__btn"
-              :class="{ active: statusFilter === 'in_kb' }"
-              @click="statusFilter = 'in_kb'"
-            >
-              已进知识库
-            </button>
-            <button
-              type="button"
-              class="segmented__btn"
-              :class="{ active: statusFilter === 'not_in_kb' }"
-              @click="statusFilter = 'not_in_kb'"
-            >
-              未进知识库
-            </button>
-          </div>
         </div>
-      </template>
-
-      <template #cell-select="{ row }">
-        <input
-          type="checkbox"
-          class="row-check"
-          :checked="selectedIds.includes(row.id)"
-          :disabled="row.status === 'in_kb'"
-          :title="row.status === 'in_kb' ? '已在知识库' : '选择写入知识库'"
-          @change="toggleSelect(row)"
-        />
       </template>
 
       <template #cell-tradeName="{ row }">
@@ -234,13 +178,6 @@
         <span class="pill-badge" :class="value ? 'pill-badge--blue' : 'pill-badge--neutral'">
           <span class="pill-dot" aria-hidden="true"></span>
           {{ value ? '国药' : '非国药' }}
-        </span>
-      </template>
-
-      <template #cell-status="{ value }">
-        <span class="pill-badge" :class="value === 'in_kb' ? 'pill-badge--mint' : 'pill-badge--amber'">
-          <span class="pill-dot" aria-hidden="true"></span>
-          {{ value === 'in_kb' ? '已进知识库' : '未进知识库' }}
         </span>
       </template>
 
@@ -274,12 +211,8 @@
             </div>
 
             <div class="modal-body">
-              <div v-if="editingDrug" class="kb-tip">
-                <span class="pill-badge" :class="editingDrug.status === 'in_kb' ? 'pill-badge--mint' : 'pill-badge--amber'">
-                  <span class="pill-dot" aria-hidden="true"></span>
-                  {{ editingDrug.status === 'in_kb' ? '已进知识库' : '未进知识库' }}
-                </span>
-                <span>知识库状态由「依尼知识库」录入时自动同步，此处不可手动修改。</span>
+              <div class="kb-tip">
+                <span>保存后 AI 药品咨询即时读取最新字段，无需同步向量库。</span>
               </div>
 
               <!-- 分区 1：基础信息 -->
@@ -433,7 +366,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import DataTable from '../components/DataTable.vue'
 import SuggestedSlotsPicker from '../components/SuggestedSlotsPicker.vue'
 import { get, post, del, upload, download } from '@/utils/request'
@@ -461,17 +394,12 @@ const searchQuery = ref('')
 const categoryFilter = ref('')
 const categoryOpen = ref(false)
 const categoryDropdownRef = ref(null)
-const statusFilter = ref('')
 const currentPage = ref(1)
 const pageSize = 10
-const segmentedRef = ref(null)
-const segThumb = reactive({ left: 0, width: 0, visible: false, ready: false })
 const showModal = ref(false)
 const editingDrug = ref(null)
-const selectedIds = ref([])
 const fileInput = ref(null)
 const importing = ref(false)
-const batching = ref(false)
 const batchHint = ref('')
 
 const emptyForm = {
@@ -500,25 +428,21 @@ const uploadingImage = ref(false)
 
 const summary = computed(() => {
   const total = drugs.value.length
-  const inKb = drugs.value.filter(d => d.status === 'in_kb').length
-  const notInKb = total - inKb
   const national = drugs.value.filter(d => d.isNationalDrug).length
-  const kbRate = total ? `${Math.round((inKb / total) * 100)}%` : '0%'
+  const withImage = drugs.value.filter(d => d.imageUrl).length
   return [
-    { key: 'total', label: '药品总数', value: total, sub: '库内记录', tone: 'blue' },
-    { key: 'in_kb', label: '已进知识库', value: inKb, sub: `入库率 ${kbRate}`, tone: 'mint' },
-    { key: 'not_in_kb', label: '待进知识库', value: notInKb, sub: notInKb ? '可批量写入' : '已全部入库', tone: 'amber' },
-    { key: 'national', label: '国药准字', value: national, sub: '国家标准文号', tone: 'navy' }
+    { key: 'total', label: '药品总数', value: total, sub: '库内记录，咨询即时读取', tone: 'blue' },
+    { key: 'national', label: '国药准字', value: national, sub: '国家标准文号', tone: 'navy' },
+    { key: 'non_national', label: '非国药药品', value: total - national, sub: '库内非国药记录', tone: 'mint' },
+    { key: 'image', label: '已配图药品', value: withImage, sub: '支持 App 卡片展示', tone: 'amber' }
   ]
 })
 
 const columns = [
-  { key: 'select', label: '', width: '44px' },
   { key: 'tradeName', label: '药品名称', width: '240px' },
   { key: 'category', label: '分类', width: '120px' },
   { key: 'approvalNumber', label: '批准文号', width: '190px' },
   { key: 'isNationalDrug', label: '国药属性', width: '100px' },
-  { key: 'status', label: '知识库状态', width: '126px' },
   { key: 'actions', label: '操作', width: '96px' }
 ]
 
@@ -531,8 +455,6 @@ const filteredDrugs = computed(() =>
       if (!hit) return false
     }
     if (categoryFilter.value && d.category !== categoryFilter.value) return false
-    if (statusFilter.value === 'in_kb' && d.status !== 'in_kb') return false
-    if (statusFilter.value === 'not_in_kb' && d.status === 'in_kb') return false
     return true
   })
 )
@@ -542,40 +464,13 @@ const paginatedDrugs = computed(() => {
   return filteredDrugs.value.slice(start, start + pageSize)
 })
 
-const selectableRows = computed(() =>
-  filteredDrugs.value.filter(d => d.status !== 'in_kb')
-)
-
 function selectCategory(val) {
   categoryFilter.value = val
   categoryOpen.value = false
 }
 
-async function syncSegThumb() {
-  await nextTick()
-  const wrap = segmentedRef.value
-  if (!wrap) return
-  const activeBtn = wrap.querySelector('.segmented__btn.active')
-  if (!activeBtn) {
-    segThumb.visible = false
-    return
-  }
-  segThumb.left = activeBtn.offsetLeft
-  segThumb.width = activeBtn.offsetWidth
-  segThumb.visible = true
-  if (!segThumb.ready) {
-    requestAnimationFrame(() => {
-      segThumb.ready = true
-    })
-  }
-}
-
-watch([searchQuery, categoryFilter, statusFilter], () => {
+watch([searchQuery, categoryFilter], () => {
   currentPage.value = 1
-})
-
-watch(statusFilter, () => {
-  syncSegThumb()
 })
 
 function onDocClick(e) {
@@ -583,11 +478,6 @@ function onDocClick(e) {
     categoryOpen.value = false
   }
 }
-
-const allSelectableChecked = computed(() => {
-  const ids = selectableRows.value.map(d => d.id)
-  return ids.length > 0 && ids.every(id => selectedIds.value.includes(id))
-})
 
 function inferFromApproval(approvalNumber) {
   const text = approvalNumber || ''
@@ -601,27 +491,6 @@ function syncFromApproval() {
   const { national, category } = inferFromApproval(form.value.approvalNumber)
   form.value.isNationalDrug = national
   form.value.category = category
-}
-
-function toggleSelect(row) {
-  if (row.status === 'in_kb') return
-  const id = row.id
-  if (selectedIds.value.includes(id)) {
-    selectedIds.value = selectedIds.value.filter(x => x !== id)
-  } else {
-    selectedIds.value = [...selectedIds.value, id]
-  }
-}
-
-function toggleSelectAll(e) {
-  const checked = e.target.checked
-  const ids = selectableRows.value.map(d => d.id)
-  if (checked) {
-    selectedIds.value = [...new Set([...selectedIds.value, ...ids])]
-  } else {
-    const drop = new Set(ids)
-    selectedIds.value = selectedIds.value.filter(id => !drop.has(id))
-  }
 }
 
 function openAdd() {
@@ -645,8 +514,6 @@ function openEdit(row) {
 async function loadDrugs() {
   try {
     drugs.value = await get('/admin/medicine-library/list')
-    const alive = new Set(drugs.value.map(d => d.id))
-    selectedIds.value = selectedIds.value.filter(id => alive.has(id))
   } catch (e) {
     console.error('加载药品库失败:', e)
     toast(toErrorMessage(e, ERROR_MESSAGES.LOAD_FAILED), { tone: 'danger' })
@@ -668,7 +535,7 @@ async function saveDrug() {
     delete payload.status
     await post('/admin/medicine-library', payload)
     showModal.value = false
-    toast('保存成功', { tone: 'success' })
+    toast('保存成功，AI 药品咨询即时生效', { tone: 'success' })
     await loadDrugs()
   } catch (e) {
     await alertDialog(toErrorMessage(e, ERROR_MESSAGES.SAVE_FAILED), { title: '保存失败', tone: 'danger' })
@@ -748,37 +615,8 @@ async function onImportFile(e) {
   }
 }
 
-async function batchIngest() {
-  if (!selectedIds.value.length) return
-  const ok = await confirmDialog(
-    `将选中的 ${selectedIds.value.length} 条药品写入知识库？已在库的会自动跳过。`,
-    { title: '批量写入知识库', tone: 'warn', confirmText: '写入知识库' }
-  )
-  if (!ok) return
-  batching.value = true
-  batchHint.value = ''
-  try {
-    const res = await post(
-      '/admin/agent/knowledge/ingest/from-library',
-      { ids: selectedIds.value },
-      { timeout: 300000 }
-    )
-    const failMsg = (res.errors || []).slice(0, 5).join('；')
-    batchHint.value = `批量导入知识库：成功 ${res.success || 0}，跳过 ${res.skipped || 0}，失败 ${res.failed || 0}`
-      + (failMsg ? `。${failMsg}` : '')
-    selectedIds.value = []
-    toast('批量写入已完成', { tone: 'success' })
-    await loadDrugs()
-  } catch (e) {
-    await alertDialog(toErrorMessage(e, ERROR_MESSAGES.BATCH_IMPORT_FAILED), { title: '导入失败', tone: 'danger' })
-  } finally {
-    batching.value = false
-  }
-}
-
 onMounted(() => {
   loadDrugs()
-  syncSegThumb()
   document.addEventListener('click', onDocClick)
 })
 
@@ -856,9 +694,13 @@ onUnmounted(() => {
   color: var(--text-tertiary);
 }
 
-/* ─── 结果横幅 & 批量操作条 ─── */
-.result-banner,
-.batch-bar {
+.kb-immediate-banner {
+  border-color: rgba(20, 130, 245, 0.24);
+  background: #ebf4ff;
+}
+
+/* ─── 结果横幅 ─── */
+.result-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;

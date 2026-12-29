@@ -1,29 +1,31 @@
 package com.mediwise.agent.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.agent.config.AgentPromptProperties;
 import com.mediwise.agent.config.AgentProperties;
-import com.mediwise.entity.MedicineLibrary;
-import com.mediwise.mapper.MedicineLibraryMapper;
+import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.model.embedding.EmbeddingModel;
+import dev.langchain4j.store.embedding.EmbeddingMatch;
+import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
+import dev.langchain4j.store.embedding.EmbeddingStore;
+import dev.langchain4j.store.embedding.filter.Filter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.document.Document;
-import org.springframework.ai.vectorstore.SearchRequest;
-import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import static com.mediwise.common.constant.AppConstants.LIB_STATUS_IN_KB;
+import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 
 /**
- * 依尼对话 RAG 增强：检索知识库并拼装 system prompt，供 {@code AiChatService} 接入。
- * <p>RAG 未启用或检索失败时返回 {@link AugmentResult#inactive()}，调用方回退旧人设直聊。</p>
+ * 非结构化健康知识检索（可选 RAG）：基于 LangChain4j + Qdrant 面向健康科普、症状咨询、
+ * 用药指南、PDF/文本说明书等向量分块做语义检索与 prompt 拼装。
+ * <p>边界：结构化药品说明咨询只走 MySQL（{@code DrugKnowledgeQueryService}），不经过本服务；
+ * 本服务仅服务于健康问答与通用非结构化知识问答。</p>
+ * <p>{@code mediwise.agent.rag.enabled=false} 或检索异常时返回空列表 / skipped 结果，不阻断主对话。</p>
  *
  * @author mediwise
  * @date 2026/12/10
@@ -33,282 +35,160 @@ import static com.mediwise.common.constant.AppConstants.LIB_STATUS_IN_KB;
 @RequiredArgsConstructor
 public class AgentRagChatService {
 
+    /** 只检索非结构化知识文档分块（kb_type 白名单），避免向量库中混入的旧药品整药数据进入健康问答。 */
+    private static final Filter NON_STRUCTURED_KB_FILTER =
+            metadataKey("kb_type").isEqualTo("health_guide")
+                    .or(metadataKey("kb_type").isEqualTo("symptom_qa"))
+                    .or(metadataKey("kb_type").isEqualTo("drug_label_pdf"));
+
     private final AgentProperties agentProperties;
     private final AgentPromptProperties promptProperties;
-    private final ObjectProvider<VectorStore> vectorStoreProvider;
-    private final MedicineLibraryMapper medicineLibraryMapper;
-    private final com.mediwise.agent.workflow.service.MedicineNameIndexService medicineNameIndexService;
+    private final ObjectProvider<EmbeddingStore<TextSegment>> embeddingStoreProvider;
+    private final ObjectProvider<EmbeddingModel> embeddingModelProvider;
 
     /**
-     * 尝试为用户问题做知识库增强。
+     * 尝试为非结构化问答做知识库语义增强（含人设与兜底说明的完整 system prompt）。
      *
-     * @param userQuery     用户原话
-     * @param drugNameHint  可选药名（如咨询中的药品），用于过滤或强化检索 query
-     * @return 增强结果；未启用/不可用/异常时 skipped=true
+     * @param userQuery 用户原话
+     * @param contextHint 可选上下文提示词（拼入检索 query，不做 metadata 过滤）
+     * @return 增强结果；未启用 / 不可用 / 异常时 skipped=true
      */
-    public AugmentResult tryAugment(String userQuery, String drugNameHint) {
-        if (!agentProperties.isEnabled() || !agentProperties.getRag().isEnabled()) {
+    public AugmentResult tryAugment(String userQuery, String contextHint) {
+        if (!isAvailable() || !StringUtils.hasText(userQuery)) {
             return AugmentResult.inactive();
         }
-        VectorStore vectorStore = vectorStoreProvider.getIfAvailable();
-        if (vectorStore == null) {
-            log.debug("RAG VectorStore 未装配，跳过知识库增强");
-            return AugmentResult.inactive();
-        }
-        if (!StringUtils.hasText(userQuery)) {
-            return AugmentResult.inactive();
-        }
-
         try {
-            List<Document> hits = similaritySearch(vectorStore, userQuery, drugNameHint);
+            List<EmbeddingMatch<TextSegment>> hits = similaritySearch(userQuery, contextHint);
             String systemPrompt = buildSystemPrompt(hits);
             return new AugmentResult(false, systemPrompt, hits.size());
         } catch (Exception e) {
-            // 检索失败不阻断对话：回退旧 system prompt
-            log.warn("依尼知识库检索失败，回退直聊: {}", e.getMessage());
+            // 检索失败不阻断对话：回退默认 system prompt
+            log.warn("非结构化知识库检索失败，回退默认提示词: {}", e.getMessage());
             return AugmentResult.inactive();
         }
     }
 
     /**
-     * 检索知识库原文档（不做 prompt 拼装），供工作流判断药品是否在库、组装卡片。
+     * 检索非结构化知识片段（仅做语义检索，不拼 prompt）。
+     * 供健康问答板块自行判断命中后拼装提示词：未命中返回空列表以便平滑回退。
      *
-     * @param userQuery    用户原话
-     * @param drugNameHint 可选药名
-     * @return 命中文档，按相似度排序；未启用 / 异常时返回空列表
+     * @param userQuery 检索问题
+     * @return 命中的向量匹配项；RAG 未启用、无命中或异常时返回空列表
      */
-    public List<Document> retrieve(String userQuery, String drugNameHint) {
-        if (!agentProperties.isEnabled() || !agentProperties.getRag().isEnabled()) {
-            return List.of();
-        }
-        VectorStore vectorStore = vectorStoreProvider.getIfAvailable();
-        if (vectorStore == null || !StringUtils.hasText(userQuery)) {
+    public List<EmbeddingMatch<TextSegment>> retrieve(String userQuery) {
+        return retrieve(userQuery, null);
+    }
+
+    /**
+     * 检索非结构化知识片段（仅做语义检索，不拼 prompt）。
+     *
+     * @param userQuery   检索问题
+     * @param contextHint 可选上下文提示（拼入检索 query）
+     * @return 命中的向量匹配项；RAG 未启用、无命中或异常时返回空列表
+     */
+    public List<EmbeddingMatch<TextSegment>> retrieve(String userQuery, String contextHint) {
+        if (!isAvailable() || !StringUtils.hasText(userQuery)) {
             return List.of();
         }
         try {
-            return similaritySearch(vectorStore, userQuery, drugNameHint);
+            return similaritySearch(userQuery, contextHint);
         } catch (Exception e) {
-            log.warn("依尼知识库检索失败: {}", e.getMessage());
+            log.warn("非结构化知识库检索失败: {}", e.getMessage());
             return List.of();
         }
     }
 
     /**
-     * 按药名精确过滤检索（无命中不回退全库），供药品咨询判断「该药是否已录入知识库」。
+     * 将命中的向量片段格式化为提示词上下文块，展示文档标题、类型、来源、相似度与正文片段。
      *
-     * @param drugName 药品名称（通用名 / 商品名 / 别名）
-     * @return 命中文档；未命中返回空列表
+     * @param hits 检索命中的向量匹配项
+     * @return 【知识库检索结果】文本块；hits 为空时返回空字符串
      */
-    public List<Document> retrieveDrug(String drugName) {
-        if (!StringUtils.hasText(drugName)) {
-            return List.of();
+    public String formatHitsContext(List<EmbeddingMatch<TextSegment>> hits) {
+        if (hits == null || hits.isEmpty()) {
+            return "";
         }
-        VectorStore vectorStore = vectorStoreProvider.getIfAvailable();
-        if (vectorStore == null || !agentProperties.isEnabled() || !agentProperties.getRag().isEnabled()) {
-            return List.of();
+        StringBuilder sb = new StringBuilder("【知识库检索结果】\n");
+        int i = 1;
+        for (EmbeddingMatch<TextSegment> match : hits) {
+            TextSegment segment = match.embedded();
+            Map<String, Object> meta = metaMap(segment);
+            String title = firstText(meta, "title", "drug_name", "trade_name");
+            String kbType = firstText(meta, "kb_type");
+            String source = firstText(meta, "source");
+            sb.append('[').append(i++).append(']');
+            if (StringUtils.hasText(title)) {
+                sb.append(" 文档标题=").append(title);
+            }
+            if (StringUtils.hasText(kbType)) {
+                sb.append(" 类型=").append(kbType);
+            }
+            if (StringUtils.hasText(source)) {
+                sb.append(" 来源=").append(source);
+            }
+            if (match.score() != null) {
+                sb.append(String.format(" 相似度=%.3f", match.score()));
+            }
+            sb.append('\n');
+            sb.append(segment != null && segment.text() != null ? segment.text().trim() : "").append("\n\n");
         }
-        try {
-            String name = escapeFilter(drugName.trim());
-            return vectorStore.similaritySearch(SearchRequest.builder()
-                    .query(drugName.trim())
-                    .topK(1)
-                    .similarityThreshold(agentProperties.getRag().getSimilarityThreshold())
-                    .filterExpression("drug_name == '" + name + "' || trade_name == '" + name
-                            + "' || generic_name == '" + name + "'")
-                    .build());
-        } catch (Exception e) {
-            log.warn("依尼知识库药品检索失败: {}", e.getMessage());
-            return List.of();
-        }
+        return sb.toString().trim();
     }
 
-    /**
-     * 检索候选药品列表（供用户确认）：药名精确匹配优先，再补全库语义相似结果，按药品名去重。
-     *
-     * @param userQuery    用户原话
-     * @param drugName     意图识别出的药名（可空）
-     * @param limit        候选上限
-     * @param broadMinScore 全库语义补充候选的最低相似度（避免未收录药名被弱语义结果顶替）
-     * @return 去重后的候选文档（不同药品）
-     */
-    public List<Document> retrieveDrugCandidates(String userQuery, String drugName, int limit, double broadMinScore) {
-        VectorStore vectorStore = vectorStoreProvider.getIfAvailable();
-        if (vectorStore == null || !agentProperties.isEnabled() || !agentProperties.getRag().isEnabled()) {
-            return List.of();
-        }
-        int topK = Math.max(1, limit);
-        double threshold = agentProperties.getRag().getSimilarityThreshold();
-        String query = StringUtils.hasText(drugName)
-                ? drugName.trim() + " " + userQuery.trim()
-                : userQuery.trim();
-
-        Map<String, Document> byName = new LinkedHashMap<>();
-        try {
-            // 结构化药品索引优先：药品库中已入库药品的名称精确/包含匹配，减少向量相似度抖动
-            addStructuredCandidates(byName, drugName, topK);
-            if (StringUtils.hasText(drugName)) {
-                String name = escapeFilter(drugName.trim());
-                List<Document> filtered = vectorStore.similaritySearch(SearchRequest.builder()
-                        .query(query)
-                        .topK(topK)
-                        .similarityThreshold(threshold)
-                        .filterExpression("drug_name == '" + name + "' || trade_name == '" + name
-                                + "' || generic_name == '" + name + "'")
-                        .build());
-                addCandidates(byName, filtered);
-            }
-            if (byName.size() < topK) {
-                List<Document> broad = vectorStore.similaritySearch(SearchRequest.builder()
-                        .query(query)
-                        .topK(topK * 2)
-                        .similarityThreshold(threshold)
-                        .build());
-                if (StringUtils.hasText(drugName)) {
-                    // 已明确药名时，全库结果需过相似度线或名称有交集，否则视为未收录
-                    broad = broad.stream()
-                            .filter(d -> (d.getScore() != null && d.getScore() >= broadMinScore)
-                                    || nameOverlap(drugName, d.getMetadata()))
-                            .toList();
-                }
-                addCandidates(byName, broad);
-            }
-        } catch (Exception e) {
-            log.warn("依尼知识库药品候选检索失败: {}", e.getMessage());
-        }
-        return byName.values().stream().limit(topK).toList();
+    public boolean isRagEnabled() {
+        return isAvailable();
     }
 
-    private static boolean nameOverlap(String drugName, Map<String, Object> meta) {
-        if (meta == null) {
-            return false;
-        }
-        String q = drugName.trim().toLowerCase();
-        for (String key : List.of("drug_name", "trade_name", "generic_name")) {
-            Object v = meta.get(key);
-            if (v != null) {
-                String n = String.valueOf(v).trim().toLowerCase();
-                if (!n.isEmpty() && (n.contains(q) || q.contains(n))) {
-                    return true;
-                }
-            }
-        }
-        return false;
+    private boolean isAvailable() {
+        return agentProperties.isEnabled() && agentProperties.getRag().isEnabled();
     }
 
-    /** 从平台药品库查已入库药品名：先精确，再商品名/通用名包含匹配。 */
-    private void addStructuredCandidates(Map<String, Document> byName, String drugName, int limit) {
-        if (!StringUtils.hasText(drugName)) {
-            return;
-        }
-        String name = drugName.trim();
-        try {
-            // 结构化名称索引：归一化 + n-gram + 拼音模糊召回
-            List<MedicineLibrary> rows = medicineNameIndexService.search(name, limit);
-            if (rows.isEmpty()) {
-                // 索引未命中时回退商品名/通用名精确或包含查询
-                rows = medicineLibraryMapper.selectList(
-                        new LambdaQueryWrapper<MedicineLibrary>()
-                                .select(MedicineLibrary::getTradeName, MedicineLibrary::getGenericName,
-                                        MedicineLibrary::getStatus, MedicineLibrary::getId)
-                                .eq(MedicineLibrary::getStatus, LIB_STATUS_IN_KB)
-                                .and(w -> w.eq(MedicineLibrary::getTradeName, name)
-                                        .or().eq(MedicineLibrary::getGenericName, name)
-                                        .or().like(MedicineLibrary::getTradeName, name)
-                                        .or().like(MedicineLibrary::getGenericName, name))
-                                .last("limit " + Math.max(1, limit)));
-            }
-            for (MedicineLibrary row : rows) {
-                Map<String, Object> meta = new HashMap<>();
-                String trade = row.getTradeName() == null ? "" : row.getTradeName().trim();
-                String generic = row.getGenericName() == null ? "" : row.getGenericName().trim();
-                meta.put("drug_name", StringUtils.hasText(trade) ? trade : generic);
-                meta.put("trade_name", trade);
-                meta.put("generic_name", generic);
-                meta.put("library_id", String.valueOf(row.getId()));
-                addCandidates(byName, List.of(new Document("", meta)));
-            }
-        } catch (Exception e) {
-            log.warn("依尼药品结构化索引检索失败: {}", e.getMessage());
-        }
-    }
-
-    private static void addCandidates(Map<String, Document> byName, List<Document> docs) {
-        if (docs == null) {
-            return;
-        }
-        for (Document doc : docs) {
-            Map<String, Object> meta = doc.getMetadata() != null ? doc.getMetadata() : Map.of();
-            Object n = meta.get("drug_name");
-            if (n == null || !StringUtils.hasText(String.valueOf(n))) {
-                n = meta.get("trade_name");
-            }
-            String key = n != null ? String.valueOf(n).trim() : String.valueOf(doc.getId());
-            byName.putIfAbsent(key, doc);
-        }
-    }
-
-    private List<Document> similaritySearch(VectorStore vectorStore, String userQuery, String drugNameHint) {
+    private List<EmbeddingMatch<TextSegment>> similaritySearch(String userQuery, String contextHint) {
         AgentProperties.Rag rag = agentProperties.getRag();
-        // 有明确药名时拼进 query，提高命中；过滤表达式过严（名称不完全一致）时仍可靠语义检索
-        String query = StringUtils.hasText(drugNameHint)
-                ? drugNameHint.trim() + " " + userQuery.trim()
+        String query = StringUtils.hasText(contextHint)
+                ? contextHint.trim() + " " + userQuery.trim()
                 : userQuery.trim();
 
-        SearchRequest.Builder builder = SearchRequest.builder()
-                .query(query)
-                .topK(Math.max(1, rag.getTopK()))
-                .similarityThreshold(rag.getSimilarityThreshold());
-
-        if (StringUtils.hasText(drugNameHint)) {
-            String name = escapeFilter(drugNameHint.trim());
-            builder.filterExpression(
-                    "drug_name == '" + name + "' || trade_name == '" + name + "' || generic_name == '" + name + "'");
-            List<Document> filtered = vectorStore.similaritySearch(builder.build());
-            if (!filtered.isEmpty()) {
-                return filtered;
-            }
-            // 药名 metadata 对不上时退回无过滤检索，避免「有库却 retrieve 空」
-            log.debug("按药名过滤无命中，退回全库检索: drug={}", drugNameHint);
+        EmbeddingStore<TextSegment> store = embeddingStoreProvider.getIfAvailable();
+        EmbeddingModel model = embeddingModelProvider.getIfAvailable();
+        if (store == null || model == null) {
+            return List.of();
         }
-
-        return vectorStore.similaritySearch(SearchRequest.builder()
-                .query(query)
-                .topK(Math.max(1, rag.getTopK()))
-                .similarityThreshold(rag.getSimilarityThreshold())
-                .build());
+        Embedding queryEmbedding = model.embed(query).content();
+        // minScore 为 Qdrant 原生 cosine 相似度阈值（与 MediWiseQdrantEmbeddingStore 约定一致）
+        EmbeddingSearchRequest request = EmbeddingSearchRequest.builder()
+                .queryEmbedding(queryEmbedding)
+                .maxResults(Math.max(1, rag.getTopK()))
+                .minScore(rag.getSimilarityThreshold())
+                .filter(NON_STRUCTURED_KB_FILTER)
+                .build();
+        return store.search(request).matches();
     }
 
-    private String buildSystemPrompt(List<Document> hits) {
+    private String buildSystemPrompt(List<EmbeddingMatch<TextSegment>> hits) {
         StringBuilder sb = new StringBuilder();
         appendBlock(sb, promptProperties.getPersona());
-
         if (hits == null || hits.isEmpty()) {
             appendBlock(sb, promptProperties.getNoContext());
             return sb.toString().trim();
         }
-
         appendBlock(sb, promptProperties.getRagAnswer());
-        sb.append("【知识库检索结果】\n");
-        int i = 1;
-        for (Document doc : hits) {
-            Map<String, Object> meta = doc.getMetadata() != null ? doc.getMetadata() : Map.of();
-            String drug = meta.get("drug_name") != null ? String.valueOf(meta.get("drug_name")) : "";
-            String section = meta.get("section") != null ? String.valueOf(meta.get("section")) : "";
-            Double score = doc.getScore();
-            sb.append('[').append(i++).append(']');
-            if (StringUtils.hasText(drug)) {
-                sb.append(" 药名=").append(drug);
-            }
-            if (StringUtils.hasText(section)) {
-                sb.append(" 章节=").append(section);
-            }
-            if (score != null) {
-                sb.append(String.format(" 相似度=%.3f", score));
-            }
-            sb.append('\n');
-            sb.append(doc.getText() != null ? doc.getText().trim() : "").append("\n\n");
-        }
+        sb.append(formatHitsContext(hits)).append('\n');
         return sb.toString().trim();
+    }
+
+    private static String firstText(Map<String, Object> meta, String... keys) {
+        for (String key : keys) {
+            Object v = meta.get(key);
+            if (v != null && StringUtils.hasText(String.valueOf(v))) {
+                return String.valueOf(v);
+            }
+        }
+        return "";
+    }
+
+    private static Map<String, Object> metaMap(TextSegment segment) {
+        return segment != null && segment.metadata() != null ? segment.metadata().toMap() : Map.of();
     }
 
     private static void appendBlock(StringBuilder sb, String text) {
@@ -316,10 +196,6 @@ public class AgentRagChatService {
             return;
         }
         sb.append(text.trim()).append("\n\n");
-    }
-
-    private static String escapeFilter(String raw) {
-        return raw.replace("\\", "\\\\").replace("'", "\\'");
     }
 
     /**

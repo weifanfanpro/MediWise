@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS `medicine_library` (
   `category`          VARCHAR(50)  DEFAULT '' COMMENT '分类：批准文号字母类别（化学药品/中成药等）',
   `is_national_drug`  TINYINT(1)   DEFAULT 0 COMMENT '是否国药（国药准字）',
   `image_url`         VARCHAR(512) DEFAULT NULL COMMENT '药品图片 URL（MinIO）',
-  `status`            VARCHAR(10)  DEFAULT 'not_in_kb' COMMENT '是否已进知识库：in_kb / not_in_kb',
+  `status`            VARCHAR(10)  DEFAULT 'not_in_kb' COMMENT '历史向量库同步标记（已废弃，仅保留兼容）：in_kb / not_in_kb',
   `created_at`        DATETIME     DEFAULT NULL,
   `updated_at`        DATETIME     DEFAULT NULL,
   PRIMARY KEY (`id`),

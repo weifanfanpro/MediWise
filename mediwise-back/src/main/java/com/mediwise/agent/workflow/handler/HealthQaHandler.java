@@ -2,22 +2,29 @@ package com.mediwise.agent.workflow.handler;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.mediwise.agent.service.AgentRagChatService;
 import com.mediwise.agent.workflow.ChatIntent;
 import com.mediwise.agent.workflow.ChatWorkflowDispatcher;
 import com.mediwise.agent.workflow.WorkflowProperties;
 import com.mediwise.agent.workflow.WorkflowStateStore;
+import com.mediwise.agent.workflow.state.WorkflowState.HealthState;
+import dev.langchain4j.store.embedding.EmbeddingMatch;
+import dev.langchain4j.data.segment.TextSegment;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 健康知识问答板块：主题引导 → 持续时间澄清 → 结合知识库回答 → 追问选项。
+ * 健康知识问答板块：主题引导 → 持续时间澄清 → 结合非结构化知识库（RAG 可选）回答 → 追问选项。
+ * <p>当 {@code mediwise.agent.rag.enabled=true} 时主动检索 Qdrant 中的健康指南/科普片段增强回答；
+ * 未开启 RAG、无命中或检索异常时平滑回退默认健康问答提示词。</p>
  *
  * @author mediwise
  * @date 2026/12/18
  */
+@Slf4j
 @Component
 public class HealthQaHandler implements WorkflowHandler {
 
@@ -27,15 +34,18 @@ public class HealthQaHandler implements WorkflowHandler {
     private final WorkflowHandlerSupport support;
     private final WorkflowProperties workflowProperties;
     private final com.mediwise.agent.workflow.WorkflowTraceService traceService;
+    private final AgentRagChatService ragChatService;
 
     public HealthQaHandler(WorkflowStateStore stateStore,
                            WorkflowHandlerSupport support,
                            WorkflowProperties workflowProperties,
-                           com.mediwise.agent.workflow.WorkflowTraceService traceService) {
+                           com.mediwise.agent.workflow.WorkflowTraceService traceService,
+                           AgentRagChatService ragChatService) {
         this.stateStore = stateStore;
         this.support = support;
         this.workflowProperties = workflowProperties;
         this.traceService = traceService;
+        this.ragChatService = ragChatService;
     }
 
     @Override
@@ -54,15 +64,14 @@ public class HealthQaHandler implements WorkflowHandler {
             return askTopic(context, topics);
         }
 
-        com.mediwise.agent.workflow.state.WorkflowState.HealthState state =
-                com.mediwise.agent.workflow.state.WorkflowState.HealthState.from(raw);
+        HealthState state = HealthState.from(raw);
         String step = state.step;
         trace(context, "STEP", step);
         if ("TOPIC".equals(step)) {
             String matched = matchTopic(context.message(), topics);
             String topic = matched != null ? matched : context.message();
             stateStore.put(SCENE, context.sessionId(),
-                    new com.mediwise.agent.workflow.state.WorkflowState.HealthState("CLARIFY", topic, null).serialize(),
+                    new HealthState("CLARIFY", topic, null).serialize(),
                     support.stateTtlMinutes());
             trace(context, "CLARIFY_ASK", topic);
             String question = workflowProperties.getHealthDurationQuestion().replace("{topic}", topic);
@@ -82,10 +91,18 @@ public class HealthQaHandler implements WorkflowHandler {
             String duration = context.message();
             trace(context, "ANSWER", topic + " | " + duration);
             stateStore.delete(SCENE, context.sessionId());
-            String sysText = "用户通过引导选择的健康主题是「" + topic + "」，持续时间：「" + duration + "」。"
-                    + "请结合知识库作答，先说明常见原因和日常护理，语言通俗易懂；"
-                    + "如出现警示症状请明确建议及时就医，结尾给 1-2 条实用建议。";
-            return answeredPass(context, sysText);
+            String query = (topic + " " + duration).trim();
+            String ragContext = retrieveRagContext(context, query);
+            String sysText = "用户通过引导选择的健康主题是「" + topic + "」，持续时间：「" + duration + "」。";
+            if (StringUtils.hasText(ragContext)) {
+                sysText += "请优先结合下方知识库检索到的健康指南/科普片段作答，先说明常见原因和日常护理，语言通俗易懂；"
+                        + "检索片段未覆盖的部分可谨慎补充，但不要编造具体药品剂量或禁忌；"
+                        + "如出现警示症状请明确建议及时就医，结尾给 1-2 条实用建议。\n\n" + ragContext;
+            } else {
+                sysText += "请结合常规健康知识作答，先说明常见原因和日常护理，语言通俗易懂；"
+                        + "如出现警示症状请明确建议及时就医，结尾给 1-2 条实用建议。";
+            }
+            return answeredPass(context, sysText, topic, duration);
         }
 
         if ("FOLLOWUP".equals(step)) {
@@ -97,22 +114,50 @@ public class HealthQaHandler implements WorkflowHandler {
                         context.rateKey(), context.rateCountBefore(), null);
                 return new ChatWorkflowDispatcher.RouteResult(true, null, List.of(), null);
             }
-            stateStore.delete(SCENE, context.sessionId());
             if ("换个健康问题".equals(context.message())) {
+                stateStore.delete(SCENE, context.sessionId());
                 return askTopic(context, topics);
             }
-            // 再详细讲讲 / 自由追问：直接交给模型
-            return ChatWorkflowDispatcher.RouteResult.pass();
+            // 再详细讲讲 / 自由追问：同样检索非结构化知识库增强，检索不到则用默认提示词交给模型
+            stateStore.delete(SCENE, context.sessionId());
+            String topic = state.topic == null ? "" : state.topic;
+            String duration = state.duration == null ? "" : state.duration;
+            String query = "再详细讲讲".equals(context.message())
+                    ? (topic + " 健康护理 注意事项").trim()
+                    : (topic + " " + context.message()).trim();
+            String ragContext = retrieveRagContext(context, query);
+            String nextTopic = StringUtils.hasText(topic) ? topic : context.message();
+            String sysText = "用户正在围绕健康主题「" + nextTopic + "」继续追问：「" + context.message() + "」。\n";
+            if (StringUtils.hasText(ragContext)) {
+                sysText += "请优先参考下方检索到的健康资料，结合上下文简洁、清晰地补充解答，不要重复上一轮的套话，"
+                        + "不要编造未在资料中出现的剂量或禁忌；必要时提醒就医。\n\n" + ragContext;
+            } else {
+                sysText += "请结合上下文与常规健康知识简洁、清晰地补充解答，必要时提醒及时就医。";
+            }
+            return answeredPass(context, sysText, nextTopic, duration);
         }
 
         stateStore.delete(SCENE, context.sessionId());
         return ChatWorkflowDispatcher.RouteResult.pass();
     }
 
+    /** 检索非结构化知识片段并格式化；RAG 未开启、无命中或异常时返回空字符串。 */
+    private String retrieveRagContext(HandlerContext context, String query) {
+        try {
+            List<EmbeddingMatch<TextSegment>> hits = ragChatService.retrieve(query);
+            traceService.event(context.userId(), context.sessionId(), "HEALTH_QA",
+                    "RAG_RETRIEVE", String.valueOf(hits == null ? 0 : hits.size()), query);
+            return hits == null || hits.isEmpty() ? "" : ragChatService.formatHitsContext(hits);
+        } catch (Exception e) {
+            log.warn("健康问答 RAG 检索失败，回退默认提示词: {}", e.getMessage());
+            return "";
+        }
+    }
+
     private ChatWorkflowDispatcher.RouteResult askTopic(HandlerContext context,
                                                         List<WorkflowHandlerSupport.Option> topics) {
         stateStore.put(SCENE, context.sessionId(),
-                new com.mediwise.agent.workflow.state.WorkflowState.HealthState("TOPIC", null, null).serialize(),
+                new HealthState("TOPIC", null, null).serialize(),
                 support.stateTtlMinutes());
         String question = workflowProperties.getHealthTopicQuestion();
         support.sendFixedReply(context.userId(), context.session(), context.request(), context.emitter(),
@@ -125,19 +170,21 @@ public class HealthQaHandler implements WorkflowHandler {
         return new ChatWorkflowDispatcher.RouteResult(true, null, List.of(), null);
     }
 
-    private ChatWorkflowDispatcher.RouteResult answeredPass(HandlerContext context, String sysText) {
+    private ChatWorkflowDispatcher.RouteResult answeredPass(HandlerContext context, String sysText,
+                                                            String topic, String duration) {
         JSONObject sys = JSONUtil.createObj().set("role", "system").set("content", sysText);
         String followupQuestion = workflowProperties.getHealthFollowupQuestion();
         List<WorkflowHandlerSupport.Option> followupOptions = parseOptions(workflowProperties.getHealthFollowupOptions());
         Runnable afterFinish = () -> {
             stateStore.put(SCENE, context.sessionId(),
-                    new com.mediwise.agent.workflow.state.WorkflowState.HealthState("FOLLOWUP", null, null).serialize(),
+                    new HealthState("FOLLOWUP", topic, duration).serialize(),
                     support.stateTtlMinutes());
             support.sendQuickReply(context.emitter(), context.cancelled(), followupQuestion, followupOptions,
                     () -> stateStore.delete(SCENE, context.sessionId()));
         };
+        // skipVectorRag=true：本处理器已自行完成 RAG 检索与回退拼装，主链路无需重复检索
         return new ChatWorkflowDispatcher.RouteResult(false, null, List.of(sys), afterFinish,
-                null, support.quickReplyPayload(followupQuestion, followupOptions));
+                null, support.quickReplyPayload(followupQuestion, followupOptions), true);
     }
 
     private void trace(HandlerContext context, String step, String detail) {
@@ -150,7 +197,7 @@ public class HealthQaHandler implements WorkflowHandler {
     }
 
     private List<WorkflowHandlerSupport.Option> parseOptions(String raw) {
-        List<WorkflowHandlerSupport.Option> options = new ArrayList<>();
+        List<WorkflowHandlerSupport.Option> options = new java.util.ArrayList<>();
         for (String pair : raw.split(",")) {
             String[] kv = pair.split("\\|", 2);
             if (kv.length == 2 && StringUtils.hasText(kv[0].trim())) {
