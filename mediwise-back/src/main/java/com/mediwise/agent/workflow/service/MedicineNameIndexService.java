@@ -36,15 +36,21 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class MedicineNameIndexService {
 
+    /** 常见剂型后缀词，用于生成去除剂型后的药品名变体（数组顺序影响循环剥离时的后缀匹配顺序） */
     private static final String[] DOSAGE_WORDS = {
             "颗粒", "胶囊", "口服液", "注射液", "片剂", "糖浆", "软膏", "乳膏", "滴眼液",
             "喷雾剂", "凝胶", "冲剂", "合剂", "溶液", "缓释片", "分散片", "咀嚼片", "片", "丸", "散", "贴", "栓"
     };
 
+    /** 药品名索引表 Mapper，负责索引行的清空、查询和写入 */
     private final MedicineNameIndexMapper indexMapper;
+    /** 药品库 Mapper，负责读取全量药品及按命中主键回查完整记录 */
     private final MedicineLibraryMapper libraryMapper;
 
-    /** 启动时重建索引（先尝试创建表由 SQL 完成；表缺失时忽略）。 */
+    /**
+     * 应用启动完成后触发全量索引重建；表尚未创建或 SQL 脚本未执行等异常仅记录告警，不阻断应用启动。
+     * 索引表结构本身由 {@code phase0_workflow_upgrade.sql} 预先创建。
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void rebuildOnStartup() {
         try {
@@ -54,6 +60,13 @@ public class MedicineNameIndexService {
         }
     }
 
+    /**
+     * 在本服务实例内串行地全量重建药品名索引：先清空索引表，再为每个药品写入商品名、通用名及去剂型变体。
+     * <p>索引覆盖全部药品库记录，不按 {@code status} 过滤；本方法未声明事务，中途异常可能留下部分重建结果，
+     * 但下次检索发现表为空时可自动再次触发重建。</p>
+     *
+     * @return 实际写入的索引行数（含同一药品的多个名称变体）
+     */
     public synchronized int rebuildAll() {
         indexMapper.delete(null);
         // status 仅是向量知识库同步标记而非上下架开关：名称索引覆盖全部药品库记录，支撑 MySQL 优先检索
@@ -96,7 +109,13 @@ public class MedicineNameIndexService {
     }
 
     /**
-     * 模糊检索候选药品库记录（按得分降序）。
+     * 模糊检索候选药品库记录：全量加载名称索引并在内存打分，同一药品取各名称行最高分，
+     * 仅保留得分不低于 55 的候选，按分数降序截取后回查 MySQL 并保持该顺序返回。
+     * <p>归一化查询词不足 2 个字符时直接返回空列表；索引表为空时会尝试同步重建一次。</p>
+     *
+     * @param rawQuery 原始查询词（支持中文药名、拼音或拼音首字母）
+     * @param limit    期望返回的最大条数；小于 1 时按 1 处理
+     * @return 按相关度排序的药品库记录列表；查询词无效、无命中或索引读取/重建失败时返回空列表
      */
     public List<MedicineLibrary> search(String rawQuery, int limit) {
         if (!StringUtils.hasText(rawQuery)) {
@@ -107,6 +126,7 @@ public class MedicineNameIndexService {
             return List.of();
         }
         Set<String> qTokens = ngrams(q);
+        // 纯字母数字查询额外启用拼音和首字母前缀匹配
         boolean asciiQuery = q.matches("[a-z0-9]+");
         List<MedicineNameIndex> rows;
         try {
@@ -134,6 +154,7 @@ public class MedicineNameIndexService {
                 bestScore.merge(row.getLibraryId(), score, Math::max);
             }
         }
+        // 55 分为候选准入阈值，避免低相关名称进入药品确认卡片
         List<Long> ids = bestScore.entrySet().stream()
                 .filter(e -> e.getValue() >= 55)
                 .sorted(Map.Entry.<Long, Double>comparingByValue().reversed())
@@ -157,6 +178,15 @@ public class MedicineNameIndexService {
         return ordered;
     }
 
+    /**
+     * 计算单行名称索引与查询词的匹配得分，取精确、包含、拼音/首字母前缀、n-gram 覆盖率和编辑距离相似度中的最高分。
+     *
+     * @param q          归一化后的查询词
+     * @param qTokens    查询词的 2~4 字符 n-gram 集合
+     * @param asciiQuery 查询词是否仅由小写字母或数字组成
+     * @param row        待评分的名称索引行
+     * @return 匹配分数；归一化名为空时返回 0，其余规则满分依次为 100、86、82、78，模糊规则可达 90 或 80
+     */
     private double score(String q, Set<String> qTokens, boolean asciiQuery, MedicineNameIndex row) {
         String name = row.getNormalizedName() == null ? "" : row.getNormalizedName();
         if (name.isEmpty()) {
@@ -197,12 +227,26 @@ public class MedicineNameIndexService {
         return best;
     }
 
+    /**
+     * 基于 Levenshtein 编辑距离计算归一化相似度。
+     *
+     * @param a 字符串 a
+     * @param b 字符串 b
+     * @return 1 - 编辑距离 / 最大长度；两串均为空时返回 0
+     */
     private static double similarity(String a, String b) {
         int dist = levenshtein(a, b);
         int max = Math.max(a.length(), b.length());
         return max == 0 ? 0 : 1.0 - dist * 1.0 / max;
     }
 
+    /**
+     * 使用双滚动数组动态规划计算两字符串的 Levenshtein 编辑距离（插入、删除、替换代价均为 1）。
+     *
+     * @param a 字符串 a
+     * @param b 字符串 b
+     * @return 最短编辑距离
+     */
     private static int levenshtein(String a, String b) {
         int[] prev = new int[b.length() + 1];
         int[] cur = new int[b.length() + 1];
@@ -220,6 +264,12 @@ public class MedicineNameIndexService {
         return prev[b.length()];
     }
 
+    /**
+     * 归一化药品名：转小写，剔除常见中英文标点、空白，最终仅保留小写字母、数字和常用汉字。
+     *
+     * @param raw 原始名称
+     * @return 归一化字符串；输入为 null 时返回空串
+     */
     public static String normalize(String raw) {
         if (raw == null) {
             return "";
@@ -228,6 +278,12 @@ public class MedicineNameIndexService {
         return s.replaceAll("[^a-z0-9\\u4e00-\\u9fa5]", "");
     }
 
+    /**
+     * 循环剥离药品名末尾的剂型词（如颗粒、胶囊、缓释片等），直到末尾不再命中或剩余长度不大于剂型词长度。
+     *
+     * @param raw 原始药品名
+     * @return 去除剂型后缀后的名称；输入为 null 时返回空串
+     */
     public static String stripDosage(String raw) {
         String s = raw == null ? "" : raw.trim();
         boolean changed = true;
@@ -244,6 +300,12 @@ public class MedicineNameIndexService {
         return s;
     }
 
+    /**
+     * 生成字符串长度 2 到 4 的连续子串集合（去重并保持首次出现顺序）。
+     *
+     * @param s 输入字符串
+     * @return n-gram 集合；输入为 null 或长度小于 2 时为空集合
+     */
     private static Set<String> ngrams(String s) {
         Set<String> set = new LinkedHashSet<>();
         if (s == null) {
@@ -257,6 +319,12 @@ public class MedicineNameIndexService {
         return set;
     }
 
+    /**
+     * 将中文逐字转换为无声调全拼并拼接；多音字取 pinyin4j 返回的首个读音，字母和数字转小写保留，其余字符忽略。
+     *
+     * @param raw 原始文本
+     * @return 拼接后的无声调全拼
+     */
     private static String pinyin(String raw) {
         StringBuilder sb = new StringBuilder();
         for (char c : raw.toCharArray()) {
@@ -272,6 +340,12 @@ public class MedicineNameIndexService {
         return sb.toString();
     }
 
+    /**
+     * 提取拼音首字母串：汉字取首个拼音读音首字母，字母和数字转小写保留，其余字符忽略。
+     *
+     * @param raw 原始文本
+     * @return 拼音首字母及保留字母数字组成的字符串
+     */
     private static String initials(String raw) {
         StringBuilder sb = new StringBuilder();
         for (char c : raw.toCharArray()) {

@@ -16,6 +16,7 @@ import java.util.stream.Collectors;
  */
 public final class UserConverter {
 
+    /** 工具类禁止实例化。 */
     private UserConverter() {
     }
 

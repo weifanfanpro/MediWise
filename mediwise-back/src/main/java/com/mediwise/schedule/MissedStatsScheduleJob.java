@@ -31,14 +31,20 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class MissedStatsScheduleJob {
 
+    /** 用药提醒 Mapper，用于查询所有存在提醒的用户主键 */
     private final ReminderMapper reminderMapper;
+    /** 周漏服统计 Mapper，负责统计结果的查询与写入/更新 */
     private final WeeklyMissedStatMapper weeklyMissedStatMapper;
+    /** 看板统计服务，负责按服药窗口规则计算单用户的漏服与准时率数据 */
     private final DashboardService dashboardService;
+    /** 提醒规则配置（窗口分钟数与 cron 表达式），主要用于日志展示规则参数 */
     private final ReminderProperties reminderProperties;
 
     /**
      * 汇总所有有提醒用户的本周漏服统计并落库。
-     * cron 来自 Nacos mediwise.yaml，修改后需重启（或配合 SchedulingConfigurer 热更新）。
+     * <p>按 {@code ownerId_weekStart} 主键做幂等覆盖（存在即更新，不存在则插入）；
+     * 单个用户统计失败仅记录 warn 日志并继续处理后续用户，不影响整体批次。</p>
+     * <p>cron 来自 Nacos mediwise.yaml（默认每天 00:05），修改后需重启（或配合 SchedulingConfigurer 热更新）。</p>
      */
     @Scheduled(cron = "${mediwise.reminder.missed-stats-cron:0 5 0 * * ?}")
     public void aggregateWeeklyMissedStats() {
@@ -68,8 +74,15 @@ public class MissedStatsScheduleJob {
         log.info("周漏服统计任务结束：用户数={} 成功={}", ownerIds.size(), success);
     }
 
-    /** 按用户写入/覆盖本周统计行。 */
+    /**
+     * 按用户写入或覆盖本周统计行（主键为 {@code ownerId + "_" + weekStart}）。
+     *
+     * @param ownerId   药品所属用户（服药人）主键
+     * @param weekStart 本周周一日期，格式 {@code yyyy-MM-dd}
+     * @param weekEnd   本周周日日期，格式 {@code yyyy-MM-dd}
+     */
     private void persistWeeklyStat(String ownerId, String weekStart, String weekEnd) {
+        // targetUserId 传 null 表示查询本人数据；统计口径为本周一至今天，而非预填未来几天的整周数据
         MissedStatsResponse stats = dashboardService.getMissedStats(ownerId, null);
         String id = ownerId + "_" + weekStart;
 

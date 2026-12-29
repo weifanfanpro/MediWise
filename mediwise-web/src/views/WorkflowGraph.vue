@@ -105,9 +105,9 @@
           </template>
         </VueFlow>
 
-        <div class="track-legend" aria-label="双轨图例">
-          <span class="legend-item"><i class="legend-dot legend-dot--mysql"></i>MySQL 药品轨道（纯结构化）</span>
-          <span class="legend-item"><i class="legend-dot legend-dot--rag"></i>Qdrant 向量轨道（健康知识/非结构化文档，可选 RAG）</span>
+        <div class="track-legend" aria-label="节点图例">
+          <span class="legend-item"><i class="legend-dot legend-dot--mysql"></i>MySQL 数据查询</span>
+          <span class="legend-item"><i class="legend-dot legend-dot--rag"></i>向量知识检索（RAG）</span>
         </div>
 
         <div v-if="loading" class="loading-state">
@@ -308,16 +308,14 @@ const schemas = {
   drug_handler: [
     { key: 'dataSource', label: '数据来源' },
     { key: 'candidateCount', label: '候选药品数', unit: '个' },
-    { key: 'vectorFallback', label: '向量库回退' },
     { key: 'noMatchOption', label: '无匹配选项文案' },
     { key: 'drugNotFoundReply', label: '未收录兜底回复' }
   ],
   drug_mysql: [
     { key: 'table', label: '业务数据表' },
     { key: 'indexTable', label: '名称索引表' },
-    { key: 'statusFilter', label: '状态过滤规则' },
-    { key: 'fallbackQuery', label: '索引未命中回退' },
-    { key: 'missStrategy', label: '查无此药策略' }
+    { key: 'fallbackQuery', label: '补充查询方式' },
+    { key: 'missStrategy', label: '无匹配处理' }
   ],
   drug_confirm: [
     { key: 'confirmPrompt', label: '候选确认提示语' },
@@ -372,9 +370,7 @@ const labelMap = {
   autoAddMedicine: '自动加入药箱',
   messages: '消息表',
   interactions: '交互表',
-  traces: '追踪表',
-  skipVectorRag: '跳过主链路向量 RAG',
-  fallbackRag: '向量增强策略'
+  traces: '追踪表'
 }
 
 const nodeMap = computed(() => {

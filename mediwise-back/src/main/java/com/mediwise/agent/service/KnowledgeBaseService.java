@@ -46,17 +46,33 @@ import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 @RequiredArgsConstructor
 public class KnowledgeBaseService {
 
+    /** 默认知识分类：健康科普。 */
     private static final String DEFAULT_KB_TYPE = "health_guide";
-    /** 单次 Embedding API 批量上限：硅基流动对单批 input 条数有限制，分批请求更稳妥 */
+
+    /** 单次 Embedding API 批量上限：硅基流动对单批 input 条数有限制，分批请求更稳妥。 */
     private static final int EMBED_BATCH_SIZE = 16;
 
+    /** Agent 总开关、RAG 分块参数及 Qdrant 连接配置。 */
     private final AgentProperties agentProperties;
+
+    /** 依尼人设等提示词配置。 */
     private final AgentPromptProperties promptProperties;
+
+    /** Qdrant HTTP 连通性探测服务。 */
     private final QdrantProbeService qdrantProbeService;
+
     /** RAG 关闭时 EmbeddingStore / EmbeddingModel 不存在，用 ObjectProvider 避免强依赖。 */
     private final ObjectProvider<EmbeddingStore<TextSegment>> embeddingStoreProvider;
+
+    /** 向量模型提供者；RAG 未启用或未装配时可能无实例。 */
     private final ObjectProvider<EmbeddingModel> embeddingModelProvider;
 
+    /**
+     * 汇总 Agent、RAG、Embedding 配置状态及 Qdrant 实时探测结果（管理端状态卡片用）。
+     * 不要求 Agent 或 RAG 开启，Qdrant 不可达时也可正常返回配置态。
+     *
+     * @return 运行状态视图对象
+     */
     public KnowledgeStatusVO status() {
         AgentProperties.Embedding emb = agentProperties.getEmbedding();
         QdrantProbeService.ProbeResult probe = qdrantProbeService.probe();
@@ -81,7 +97,11 @@ public class KnowledgeBaseService {
      * 若传入已有 {@code docId}，先清理同 doc_id 旧分块实现覆盖更新。
      *
      * @param request 非结构化文档入库请求
-     * @return docId、chunkCount、title、kbType、collection 等入库摘要
+     * @return docId、chunkCount、title、kbType、source、collection 等入库摘要
+     * @throws BizException 以下场景抛出：Agent 未启用（AGENT_NOT_ENABLED）；标题为空（TITLE_REQUIRED）；
+     *                      正文为空或分块后无有效非空块（KB_DOC_CONTENT_REQUIRED）；RAG 未启用（RAG_CONFIG_INCOMPLETE）；
+     *                      向量存储或 EmbeddingModel 未装配（VECTOR_STORE_UNAVAILABLE）；
+     *                      覆盖前删除旧点、Embedding 向量化或向量写入失败（KNOWLEDGE_INGEST_FAILED）
      */
     public Map<String, Object> ingestText(KnowledgeIngestRequest request) {
         ensureAgentEnabled();
@@ -98,6 +118,7 @@ public class KnowledgeBaseService {
         String title = request.getTitle().trim();
         String kbType = StringUtils.hasText(request.getKbType()) ? request.getKbType().trim() : DEFAULT_KB_TYPE;
         String source = StringUtils.hasText(request.getSource()) ? request.getSource().trim() : "manual";
+        // 传入 docId 视为覆盖更新；否则生成 32 位无连字符 UUID 作为新文档 ID
         boolean overwrite = StringUtils.hasText(request.getDocId());
         String docId = overwrite ? request.getDocId().trim() : UUID.randomUUID().toString().replace("-", "");
         String collection = agentProperties.getRag().getCollectionName();
@@ -108,12 +129,14 @@ public class KnowledgeBaseService {
         baseMeta.put("kb_type", kbType);
         baseMeta.put("source", source);
 
+        // 单块下限 100 字符，重叠长度限制在 [0, 块长/2] 区间，防止死循环或过度重复
         int maxSegmentSize = Math.max(100, agentProperties.getRag().getChunkTokenSize());
         int overlapSize = Math.max(0, Math.min(agentProperties.getRag().getChunkOverlapTokens(), maxSegmentSize / 2));
         DocumentSplitter splitter = DocumentSplitters.recursive(maxSegmentSize, overlapSize);
         Document document = Document.from(request.getContent().trim(), Metadata.from(baseMeta));
         List<TextSegment> rawSegments = splitter.split(document);
 
+        // 剔除空白分块并按实际有效块顺序重排 chunk_index
         List<TextSegment> segments = new ArrayList<>(rawSegments.size());
         for (int i = 0; i < rawSegments.size(); i++) {
             String text = rawSegments.get(i).text() == null ? "" : rawSegments.get(i).text().trim();
@@ -128,6 +151,7 @@ public class KnowledgeBaseService {
         }
 
         try {
+            // 覆盖更新先按 doc_id 清理旧向量点，再按批次生成向量并写入 Qdrant
             if (overwrite) {
                 deletePointsByDocId(collection, docId);
             }
@@ -157,7 +181,10 @@ public class KnowledgeBaseService {
 
     /**
      * 从 Qdrant 拉取全部点并按 doc_id 聚合为文档列表（管理端展示用）。
-     * 兼容读取历史无 title/kb_type 字段的向量点（标题回退 drug_name / trade_name）。
+     * 兼容读取历史无 title/kb_type 字段的向量点（标题回退 drug_name / trade_name，无 doc_id 时按药名/文号/点 ID 合成 legacy ID）。
+     *
+     * @return 按 doc_id 聚合后的文档列表（可能为空列表）
+     * @throws BizException Agent 未启用（AGENT_NOT_ENABLED）、RAG 未开启（RAG_LIST_DISABLED）或 Qdrant 分页查询失败（KNOWLEDGE_LIST_FAILED）时抛出
      */
     public List<KnowledgeDocVO> listDocuments() {
         ensureAgentEnabled();
@@ -168,6 +195,7 @@ public class KnowledgeBaseService {
         Map<String, Agg> byDoc = new LinkedHashMap<>();
         Object offset = null;
         int guard = 0;
+        // 最多翻 200 页（约 2 万个点）防止异常游标导致死循环
         while (guard++ < 200) {
             JSONObject page = scrollPoints(collection, offset, 100, null);
             JSONArray points = page.getJSONArray("points");
@@ -185,6 +213,7 @@ public class KnowledgeBaseService {
                 }
                 String docId = payload.getStr("doc_id");
                 if (!StringUtils.hasText(docId)) {
+                    // 历史无 doc_id 的向量点按 legacy:药名|文号|pointId 归组，删除时按末尾 pointId 定位
                     docId = "legacy:" + nullToEmpty(payload.getStr("drug_name"))
                             + "|" + nullToEmpty(payload.getStr("approval_number"))
                             + "|" + point.get("id");
@@ -225,6 +254,12 @@ public class KnowledgeBaseService {
     /**
      * 按 doc_id 删除知识文档全部分块（仅删除 Qdrant 向量点，不回退任何药品库标记）。
      * <p>legacy 文档 ID 形如 {@code legacy:药名|文号|pointId}，按点 ID 删除。</p>
+     *
+     * @param docId 业务文档 ID 或 legacy 前缀的兼容 ID
+     * @return 包含 docId 与实际/预估删除点数量 deleted 的结果 Map
+     * @throws BizException Agent 未启用（AGENT_NOT_ENABLED）、RAG 未开启（RAG_DELETE_DISABLED）、
+     *                      docId 为空（DOC_ID_REQUIRED）、legacy ID 格式非法（OLD_DOC_ID_INVALID）、
+     *                      未找到匹配向量点（DOC_NOT_FOUND）或 Qdrant 删除请求失败（KNOWLEDGE_DELETE_FAILED）时抛出
      */
     public Map<String, Object> deleteDocument(String docId) {
         ensureAgentEnabled();
@@ -238,6 +273,7 @@ public class KnowledgeBaseService {
         int deleted;
 
         if (docId.startsWith("legacy:")) {
+            // legacy ID 取最后一个 '|' 之后的部分作为 Qdrant point ID（兼容药名中含 '|' 的情况）
             int sep = docId.lastIndexOf('|');
             if (sep < 0 || sep >= docId.length() - 1) {
                 throw new BizException(OLD_DOC_ID_INVALID);
@@ -258,11 +294,25 @@ public class KnowledgeBaseService {
         return result;
     }
 
-    /** 读取依尼人设 prompt（对话主链路见 {@link AgentRagChatService}）。 */
+    /**
+     * 读取依尼人设 prompt（对话主链路见 {@link AgentRagChatService}）。
+     *
+     * @return 配置的人设 system prompt 文本（未配置时可能为空字符串）
+     */
     public String personaPrompt() {
         return promptProperties.getPersona();
     }
 
+    /**
+     * 调用 Qdrant REST scroll 接口分页读取点（只取 payload、不取向量，单次超时 30 秒）。
+     *
+     * @param collection collection 名称
+     * @param offset     上一页返回的 next_page_offset；首页传 null
+     * @param limit      单页最大点数
+     * @param filter     Qdrant 过滤条件 JSON，不需要过滤时传 null
+     * @return 响应中的 result 对象（含 points 与 next_page_offset）
+     * @throws BizException HTTP 非 200 或响应缺少 result 字段时抛出（KNOWLEDGE_LIST_FAILED）
+     */
     private JSONObject scrollPoints(String collection, Object offset, int limit, JSONObject filter) {
         AgentProperties.Qdrant q = agentProperties.getQdrant();
         String base = String.format("%s://%s:%d",
@@ -297,6 +347,13 @@ public class KnowledgeBaseService {
         return result;
     }
 
+    /**
+     * 构造 Qdrant payload 关键词等值过滤条件（must match）。
+     *
+     * @param key   payload 字段名
+     * @param value 匹配的字符串值
+     * @return Qdrant filter JSON 对象
+     */
     private static JSONObject matchKeywordFilter(String key, String value) {
         JSONObject match = new JSONObject();
         match.set("value", value);
@@ -310,11 +367,19 @@ public class KnowledgeBaseService {
         return filter;
     }
 
-    /** @return 删除点数估计（Qdrant 异步删除时用过滤命中数）；无命中返回 0。 */
+    /**
+     * 先按 doc_id 分页统计命中的向量点数，再按同一过滤条件同步删除全部命中点。
+     *
+     * @param collection collection 名称
+     * @param docId      业务文档 ID
+     * @return 删除点数估计（分页统计的命中点数）；无命中返回 0 且不发起删除请求
+     * @throws BizException 分页查询失败（KNOWLEDGE_LIST_FAILED）或删除请求失败（KNOWLEDGE_DELETE_FAILED）时抛出
+     */
     private int deletePointsByDocId(String collection, String docId) {
         int hit = 0;
         Object offset = null;
         JSONObject filter = matchKeywordFilter("doc_id", docId);
+        // 最多统计 50 页（5000 点），超出部分不影响后续按 filter 整体删除
         for (int guard = 0; guard < 50; guard++) {
             JSONObject page = scrollPoints(collection, offset, 100, filter);
             JSONArray points = page.getJSONArray("points");
@@ -336,6 +401,14 @@ public class KnowledgeBaseService {
         return hit;
     }
 
+    /**
+     * 按 Qdrant 点 ID 列表同步删除向量点。
+     *
+     * @param collection collection 名称
+     * @param ids        点 ID 列表（Long 或 UUID 字符串）
+     * @return 请求删除的 ID 数量；ids 为空时返回 0
+     * @throws BizException Qdrant 删除请求失败时抛出（KNOWLEDGE_DELETE_FAILED）
+     */
     private int deletePointsByIds(String collection, List<Object> ids) {
         if (ids == null || ids.isEmpty()) {
             return 0;
@@ -346,6 +419,13 @@ public class KnowledgeBaseService {
         return ids.size();
     }
 
+    /**
+     * 调用 Qdrant REST delete 接口执行删除（带 wait=true 同步等待落盘结果，超时 60 秒）。
+     *
+     * @param collection collection 名称
+     * @param body       删除请求体 JSON（含 filter 或 points 字段）
+     * @throws BizException HTTP 非 200 时抛出（KNOWLEDGE_DELETE_FAILED）
+     */
     private void qdrantDelete(String collection, JSONObject body) {
         AgentProperties.Qdrant q = agentProperties.getQdrant();
         String base = String.format("%s://%s:%d",
@@ -363,7 +443,12 @@ public class KnowledgeBaseService {
         }
     }
 
-    /** Qdrant point id 可能是整数或 UUID 字符串。 */
+    /**
+     * 将字符串形式的点 ID 解析为 Qdrant 接受的类型（整数或 UUID 字符串）。
+     *
+     * @param raw 原始点 ID 字符串
+     * @return 可解析为整数时返回 Long，否则返回去首尾空白后的原字符串；raw 为 null 时返回 null
+     */
     private static Object parsePointId(String raw) {
         if (raw == null) {
             return null;
@@ -376,6 +461,11 @@ public class KnowledgeBaseService {
         }
     }
 
+    /**
+     * 校验 Agent 总开关是否开启。
+     *
+     * @throws BizException Agent 未启用时抛出（AGENT_NOT_ENABLED）
+     */
     private void ensureAgentEnabled() {
         if (!agentProperties.isEnabled()) {
             log.error("依尼 Agent 未启用（mediwise.agent.enabled=false）");
@@ -383,6 +473,12 @@ public class KnowledgeBaseService {
         }
     }
 
+    /**
+     * 获取已装配的向量存储实例，同时校验 RAG 开关已开启。
+     *
+     * @return 可用的 EmbeddingStore 实例
+     * @throws BizException RAG 未开启（RAG_CONFIG_INCOMPLETE）或向量存储 Bean 未装配（VECTOR_STORE_UNAVAILABLE）时抛出
+     */
     private EmbeddingStore<TextSegment> requireEmbeddingStore() {
         if (!agentProperties.getRag().isEnabled()) {
             log.error("RAG 未启用：请配置 embedding 后将 mediwise.agent.rag.enabled 设为 true");
@@ -396,6 +492,12 @@ public class KnowledgeBaseService {
         return store;
     }
 
+    /**
+     * 获取已装配的 EmbeddingModel 实例。
+     *
+     * @return 可用的 EmbeddingModel 实例
+     * @throws BizException EmbeddingModel Bean 未装配时抛出（VECTOR_STORE_UNAVAILABLE）
+     */
     private EmbeddingModel requireEmbeddingModel() {
         EmbeddingModel model = embeddingModelProvider.getIfAvailable();
         if (model == null) {
@@ -405,6 +507,12 @@ public class KnowledgeBaseService {
         return model;
     }
 
+    /**
+     * 返回参数列表中首个非空白字符串。
+     *
+     * @param values 候选字符串（可变参数）
+     * @return 首个非空白字符串；均不符合时返回 null
+     */
     private static String firstNonBlank(String... values) {
         for (String v : values) {
             if (StringUtils.hasText(v)) {
@@ -414,14 +522,33 @@ public class KnowledgeBaseService {
         return null;
     }
 
+    /**
+     * 将 null 转为空字符串，非 null 原样返回。
+     *
+     * @param s 原始字符串
+     * @return 非 null 字符串
+     */
     private static String nullToEmpty(String s) {
         return s == null ? "" : s;
     }
 
+    /**
+     * 按 doc_id 聚合文档列表时的内存累加器（仅服务于单次 listDocuments 调用）。
+     *
+     * @author mediwise
+     * @date 2026/12/29
+     */
     private static final class Agg {
+        /** 累计命中的分块（向量点）数量。 */
         int chunkCount;
+
+        /** 文档标题（首个非空值）。 */
         String title;
+
+        /** 知识分类（首个非空值）。 */
         String kbType;
+
+        /** 来源标识（首个非空值）。 */
         String source;
     }
 }

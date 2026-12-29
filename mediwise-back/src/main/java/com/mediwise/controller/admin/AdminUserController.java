@@ -11,6 +11,7 @@ import java.util.Map;
 
 /**
  * 管理端 App 用户 HTTP 入口。
+ * <p>统一前缀 {@code /api/admin/users}，用于查询和管理 App 端注册用户。</p>
  *
  * @author mediwise
  * @date 2026/12/10
@@ -20,6 +21,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AdminUserController {
 
+    /** 管理端 App 用户管理服务 */
     private final AdminUserService adminUserService;
 
     /**
@@ -33,11 +35,12 @@ public class AdminUserController {
     }
 
     /**
-     * 修改用户状态。
+     * 修改用户账号状态。
      *
-     * @param id   用户主键
-     * @param body 含 status 字段
+     * @param id   路径参数：用户主键
+     * @param body 请求体：含 {@code status} 字段，取值为 {@code active} 或 {@code disabled}
      * @return 空响应
+     * @throws com.mediwise.common.exception.BizException 用户不存在或状态值非法时抛出
      */
     @PostMapping("/{id}/status")
     public R<Void> updateStatus(@PathVariable String id,
@@ -47,9 +50,9 @@ public class AdminUserController {
     }
 
     /**
-     * 删除用户。
+     * 删除用户（按主键物理删除用户记录）。
      *
-     * @param id 用户主键
+     * @param id 路径参数：用户主键
      * @return 空响应
      */
     @DeleteMapping("/{id}")

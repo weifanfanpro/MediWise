@@ -17,36 +17,37 @@ import java.time.LocalDateTime;
 @TableName("ai_workflow_states")
 public class AiWorkflowState {
 
+    /** 主键 id，数据库自增。 */
     @TableId(type = IdType.AUTO)
     private Long id;
 
-    /** 会话 id */
+    /** AI 会话 id，与 scene 组成唯一键。 */
     private Long sessionId;
 
-    /** 板块场景：drug / health / reminder */
+    /** 板块场景标识：drug / health / reminder，也用于路由兜底的 router。 */
     private String scene;
 
-    /** 状态 JSON */
+    /** 工作流状态 JSON 文本。 */
     private String stateJson;
 
-    /** 状态版本 */
+    /** 状态版本号，新建为 1，每次覆盖写入递增 1。 */
     private Integer version;
 
-    /** 过期原因 */
+    /** 主动标记过期的原因；null 表示未记录手动过期原因。 */
     private String expireReason;
 
-    /** 更新方（处理器名 / 系统） */
+    /** 最近更新方标识（处理器名或系统标识），可为 null。 */
     private String updatedBy;
 
-    /** 强类型上下文 JSON */
+    /** 强类型上下文 JSON，DB 存储实现当前与 stateJson 同步写入。 */
     private String contextJson;
 
-    /** 创建时间 */
+    /** 创建时间。 */
     private LocalDateTime createdAt;
 
-    /** 更新时间 */
+    /** 最近更新时间。 */
     private LocalDateTime updatedAt;
 
-    /** 过期时间 */
+    /** 状态过期时间，读取时仅返回 expireAt 不早于当前时间的记录。 */
     private LocalDateTime expireAt;
 }

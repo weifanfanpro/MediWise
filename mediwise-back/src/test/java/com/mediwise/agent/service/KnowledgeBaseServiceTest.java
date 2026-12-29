@@ -29,20 +29,29 @@ import static org.mockito.Mockito.*;
  */
 class KnowledgeBaseServiceTest {
 
+    /** 智能体与 RAG 分块参数配置 */
     private AgentProperties agentProperties;
+    /** 向量库 Mock，捕获写入的分块及元数据 */
     private EmbeddingStore<TextSegment> store;
+    /** 向量嵌入模型 Mock，为每批分块返回固定维度向量 */
     private EmbeddingModel embeddingModel;
+    /** 被测知识库入库服务实例 */
     private KnowledgeBaseService service;
 
+    /**
+     * 初始化开启 RAG 的配置（分块大小 120、重叠 20 token）及向量模型、向量库 Mock 行为。
+     */
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
+        // 配置 RAG 开启及较小的分块阈值，便于触发长文本切分
         agentProperties = new AgentProperties();
         agentProperties.setEnabled(true);
         agentProperties.getRag().setEnabled(true);
         agentProperties.getRag().setChunkTokenSize(120);
         agentProperties.getRag().setChunkOverlapTokens(20);
 
+        // Mock 向量库与嵌入模型，按输入批次生成等量的 4 维向量
         store = mock(EmbeddingStore.class);
         embeddingModel = mock(EmbeddingModel.class);
         ObjectProvider<EmbeddingStore<TextSegment>> storeProvider = mock(ObjectProvider.class);
@@ -59,8 +68,12 @@ class KnowledgeBaseServiceTest {
                 mock(QdrantProbeService.class), storeProvider, modelProvider);
     }
 
+    /**
+     * 验证长文本入库时按配置切分为多个非空分块，写入数量与返回摘要一致，且每个分块携带完整业务元数据。
+     */
     @Test
     void ingestText_splits_long_content_with_metadata_and_no_status_sync() {
+        // 构造包含 6 个段落、总长度超过分块阈值的护理指南文本
         StringBuilder content = new StringBuilder();
         for (int i = 0; i < 6; i++) {
             content.append("第").append(i + 1).append("节：")
@@ -75,9 +88,11 @@ class KnowledgeBaseServiceTest {
 
         Map<String, Object> result = service.ingestText(req);
 
+        // 校验返回的分块数大于 1，且与实际写入向量库的分块列表长度一致
         int chunkCount = (Integer) result.get("chunkCount");
         assertTrue(chunkCount > 1, "长文本应切分为多个分块");
 
+        // 捕获写入向量库的分块，逐一校验标题、类型、来源、文档 ID 及连续块序号
         ArgumentCaptor<List<TextSegment>> segCaptor = ArgumentCaptor.forClass(List.class);
         verify(store).addAll(anyList(), segCaptor.capture());
         List<TextSegment> captured = segCaptor.getValue();
@@ -93,12 +108,19 @@ class KnowledgeBaseServiceTest {
         }
     }
 
+    /**
+     * 验证标题缺失或正文缺失时入库请求被拒绝并抛出业务异常 BizException。
+     *
+     * @throws BizException 被测方法在标题或正文为空时抛出，由断言捕获校验
+     */
     @Test
     void ingestText_rejects_missing_title_or_content() {
+        // 缺少标题时抛出 BizException
         KnowledgeIngestRequest noTitle = new KnowledgeIngestRequest();
         noTitle.setContent("正文内容");
         assertThrows(BizException.class, () -> service.ingestText(noTitle));
 
+        // 缺少正文时抛出 BizException
         KnowledgeIngestRequest noContent = new KnowledgeIngestRequest();
         noContent.setTitle("标题");
         assertThrows(BizException.class, () -> service.ingestText(noContent));

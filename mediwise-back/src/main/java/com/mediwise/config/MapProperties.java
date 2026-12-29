@@ -20,7 +20,7 @@ public class MapProperties {
 
     /**
      * Place 周边检索完整 URL 模板。
-     * 占位符：{query} {lat} {lng} {radius} {scope} {ak}
+     * 占位符：{@code {query}} {@code {lat}} {@code {lng}} {@code {radius}} {@code {scope}} {@code {ak}}
      */
     private String placeSearchUrl =
             "https://api.map.baidu.com/place/v2/search"

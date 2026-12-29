@@ -25,8 +25,8 @@ import static com.mediwise.common.constant.AppConstants.REDIS_PHARMACY_CACHE;
 import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
- * {@inheritDoc}
- * <p>实现：调用腾讯位置服务检索周边药店，结果按坐标缓存至 Redis。</p>
+ * 周边药店查询服务实现。
+ * <p>实现：调用百度地图 Place 周边检索接口查询药店，结果以经纬度与搜索半径为键缓存至 Redis。</p>
  *
  * @author mediwise
  * @date 2026/12/10
@@ -36,9 +36,20 @@ import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 @RequiredArgsConstructor
 public class PharmacyServiceImpl implements PharmacyService {
 
+    /** Redis 工具，用于缓存周边药店检索结果。 */
     private final RedisUtil redisUtil;
+    /** 地图服务配置（百度 AK、检索地址模板、默认半径、检索范围与缓存时长）。 */
     private final MapProperties mapProperties;
 
+    /**
+     * 查询指定坐标周边的药店列表。
+     *
+     * @param lat    纬度
+     * @param lng    经度
+     * @param radius 搜索半径（米），小于等于 0 时使用配置的默认半径
+     * @return 药店信息列表，每项包含 name、address、phone、lat、lng、distance（单位：米，可能为 null）
+     * @throws BizException 未配置地图 AK（{@code MAP_SERVICE_UNAVAILABLE}）、百度接口返回非 0 状态（{@code MAP_SERVICE_ERROR}）或网络/解析异常（{@code NEARBY_PHARMACY_FAILED}）时抛出
+     */
     @SuppressWarnings("unchecked")
     @Override
     public List<Map<String, Object>> nearby(double lat, double lng, int radius) {
@@ -51,6 +62,7 @@ public class PharmacyServiceImpl implements PharmacyService {
         String cacheKey = REDIS_PHARMACY_CACHE + lat + ":" + lng + ":" + searchRadius;
         String cached = redisUtil.get(cacheKey);
         if (cached != null) {
+            // 命中缓存直接反序列化返回，避免重复调用外部地图接口
             return JSONUtil.toList(cached, Map.class).stream()
                     .map(m -> (Map<String, Object>) m)
                     .toList();
@@ -71,6 +83,7 @@ public class PharmacyServiceImpl implements PharmacyService {
             String result = HttpUtil.get(url);
             JSONObject json = JSONUtil.parseObj(result);
 
+            // 百度 Place 接口约定 status=0 为成功，其余状态码表示配额、AK 或参数异常
             if (json.getInt("status") != 0) {
                 log.warn("百度地图返回异常 status={}, message={}",
                         json.getInt("status"), json.getStr("message"));

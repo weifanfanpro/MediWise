@@ -18,8 +18,8 @@ import static com.mediwise.common.constant.AppConstants.REDIS_POINTS_BALANCE;
 import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
- * {@inheritDoc}
- * <p>实现：钱包余额变更与流水记录在事务内完成，并同步 Redis 缓存。</p>
+ * 用户积分钱包与积分流水服务实现。
+ * <p>实现：钱包余额变更与流水记录在事务内完成，并同步 Redis 缓存；新用户首次访问自动创建初始余额为 1000 的钱包。</p>
  *
  * @author mediwise
  * @date 2026/12/10
@@ -28,10 +28,17 @@ import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 @RequiredArgsConstructor
 public class PointsServiceImpl implements PointsService {
 
+    /** 用户积分钱包表数据访问器。 */
     private final UserPointsWalletMapper walletMapper;
+    /** 用户积分流水表数据访问器。 */
     private final UserPointsLogMapper logMapper;
+    /** Redis 工具，积分变动后删除余额缓存。 */
     private final com.mediwise.common.util.RedisUtil redisUtil;
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：按 userId 查询钱包，不存在时惰性初始化并落库（初始积分 1000），不写流水也不清理缓存。</p>
+     */
     @Override
     public UserPointsWallet getWallet(String userId) {
         UserPointsWallet wallet = walletMapper.selectById(userId);
@@ -46,6 +53,10 @@ public class PointsServiceImpl implements PointsService {
         return wallet;
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：按创建时间倒序查询该用户全部积分流水。</p>
+     */
     @Override
     public List<UserPointsLog> getLogs(String userId) {
         return logMapper.selectList(
@@ -54,6 +65,11 @@ public class PointsServiceImpl implements PointsService {
                         .orderByDesc(UserPointsLog::getCreatedAt));
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：事务内增加钱包余额、写入类型为 {@code earn} 的积分流水，并删除 Redis 余额缓存（{@code points:balance:{userId}}）。
+     * 注意：当前为“读-改-写”更新，非原子 SQL 自增；数据库写失败时事务整体回滚。</p>
+     */
     @Override
     @Transactional
     public void addPoints(String userId, int points, String source, String refId) {
@@ -74,6 +90,12 @@ public class PointsServiceImpl implements PointsService {
         redisUtil.delete(REDIS_POINTS_BALANCE + userId);
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：事务内先校验余额充足，再扣减余额、写入类型为 {@code spend} 且 delta 为负值的流水，并删除 Redis 余额缓存。
+     * 注意：余额校验与更新为非原子读改写。</p>
+     * @throws BizException 积分余额不足（{@code POINTS_INSUFFICIENT}）时抛出并回滚事务
+     */
     @Override
     @Transactional
     public void deductPoints(String userId, int points, String source, String refId) {

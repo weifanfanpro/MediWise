@@ -11,6 +11,7 @@ import jakarta.servlet.http.HttpServletRequest;
  */
 public final class CurrentUser {
 
+    /** 工具类禁止实例化。 */
     private CurrentUser() {
     }
 

@@ -25,10 +25,12 @@ import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 @RequiredArgsConstructor
 public class AdminUserServiceImpl implements AdminUserService {
 
+    /** App 用户 Mapper。 */
     private final UserMapper userMapper;
 
     /**
      * {@inheritDoc}
+     * <p>实现：全表查询用户并通过 UserConverter 转换为管理端返回结构。</p>
      */
     @Override
     public List<AdminUserResponse> list() {
@@ -37,6 +39,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：仅允许 active / disabled 两种状态值，更新 status 与 updatedAt。</p>
      */
     @Override
     public void updateStatus(String id, Map<String, String> body) {
@@ -56,6 +59,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：按主键删除用户记录，id 不存在时静默忽略。</p>
      */
     @Override
     public void delete(String id) {

@@ -29,19 +29,30 @@ import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 @RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
 
+    /** 用户表数据访问器。 */
     private final UserMapper userMapper;
+    /** MinIO 对象存储工具，用于上传用户头像。 */
     private final MinioUtil minioUtil;
+    /** Redis 工具，资料变更后清理用户资料缓存。 */
     private final RedisUtil redisUtil;
 
     /**
      * {@inheritDoc}
      * <p>实现：通过 {@link UserConverter} 转出参，永不包含密码哈希。</p>
+     * @throws BizException 用户不存在（{@code USER_NOT_FOUND}）时抛出
      */
     @Override
     public UserProfileResponse getUserById(String userId) {
         return UserConverter.toProfile(requireUser(userId));
     }
 
+    /**
+     * 按主键加载用户实体，不存在时抛出业务异常。
+     *
+     * @param userId 用户主键
+     * @return 用户实体
+     * @throws BizException 用户不存在（{@code USER_NOT_FOUND}）时抛出
+     */
     private User requireUser(String userId) {
         User user = userMapper.selectById(userId);
         if (user == null) {
@@ -53,6 +64,7 @@ public class UserServiceImpl implements UserService {
     /**
      * {@inheritDoc}
      * <p>实现：只更新传入的字段，其余保持不变；更新后删除资料缓存。</p>
+     * @throws BizException 用户不存在（{@code USER_NOT_FOUND}）时抛出
      */
     @Override
     public void updateProfile(String userId, UpdateProfileRequest request) {
@@ -89,6 +101,8 @@ public class UserServiceImpl implements UserService {
     /**
      * {@inheritDoc}
      * <p>实现：先上传到 MinIO 拿到可访问 URL，再回写头像字段并清理缓存。</p>
+     * <p>注意：先上传文件再校验用户存在，用户不存在时 MinIO 中可能遗留已上传对象；上传/数据库失败时抛出异常且不更新资料。</p>
+     * @throws BizException 用户不存在（{@code USER_NOT_FOUND}）或头像文件/上传异常时抛出
      */
     @Override
     public String uploadAvatar(String userId, MultipartFile file) {

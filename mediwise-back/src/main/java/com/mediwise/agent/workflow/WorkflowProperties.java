@@ -62,11 +62,15 @@ public class WorkflowProperties {
     /** 健康回答后的追问选项（标签|值，逗号分隔） */
     private String healthFollowupOptions = "再详细讲讲|再详细讲讲, 换个健康问题|换个健康问题, 帮我设置用药提醒|帮我设置用药提醒, 结束咨询|结束咨询";
 
-    /** 提醒确认卡片选项 */
+    /** 提醒确认卡片选项：确认创建提醒 */
     private String reminderConfirmOption = "确认创建提醒";
+    /** 提醒确认卡片选项：放弃当前方案并重新填写 */
     private String reminderReeditOption = "重新填写";
+    /** 提醒确认卡片选项：取消本次提醒设置并清除会话状态 */
     private String reminderCancelOption = "取消设置";
+    /** 删除提醒确认卡片选项：确认删除提醒 */
     private String reminderDeleteConfirmOption = "确认删除提醒";
+    /** 删除提醒确认卡片选项：取消删除并清除会话状态 */
     private String reminderDeleteCancelOption = "取消删除";
 
     /** 路由器最低置信度，低于该值会二次分类 */

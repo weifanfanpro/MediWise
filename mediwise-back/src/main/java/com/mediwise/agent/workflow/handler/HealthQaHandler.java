@@ -28,14 +28,29 @@ import java.util.List;
 @Component
 public class HealthQaHandler implements WorkflowHandler {
 
+    /** 健康问答在状态存储中的场景标识 */
     public static final String SCENE = "health";
 
+    /** 工作流状态存储，保存会话级健康引导步骤 */
     private final WorkflowStateStore stateStore;
+    /** 板块公共输出、持久化和限流能力 */
     private final WorkflowHandlerSupport support;
+    /** 引导文案、选项配置及状态有效期配置 */
     private final WorkflowProperties workflowProperties;
+    /** 工作流链路追踪服务，记录步骤推进和 RAG 命中情况 */
     private final com.mediwise.agent.workflow.WorkflowTraceService traceService;
+    /** RAG 检索服务，用于从非结构化健康知识库召回参考片段 */
     private final AgentRagChatService ragChatService;
 
+    /**
+     * 构造健康问答处理器并注入状态、输出、配置、追踪和检索依赖。
+     *
+     * @param stateStore        工作流状态存储
+     * @param support           处理器公共能力
+     * @param workflowProperties 工作流配置
+     * @param traceService      工作流追踪服务
+     * @param ragChatService    RAG 检索服务
+     */
     public HealthQaHandler(WorkflowStateStore stateStore,
                            WorkflowHandlerSupport support,
                            WorkflowProperties workflowProperties,
@@ -48,11 +63,22 @@ public class HealthQaHandler implements WorkflowHandler {
         this.ragChatService = ragChatService;
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：固定声明健康知识问答意图。</p>
+     */
     @Override
     public ChatIntent intent() {
         return ChatIntent.HEALTH_QA;
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：按 {@code TOPIC}（选主题）、{@code CLARIFY}（问持续时间）、{@code FOLLOWUP}（追问或结束）状态机推进；
+     * 引导确认阶段通过 {@link WorkflowHandlerSupport#sendFixedReply} 直接下发 SSE、落库并限流；
+     * 生成健康建议阶段先自行检索 RAG 并拼装 system 指令，返回 {@code handled=false} 和 {@code skipVectorRag=true}，
+     * 由主模型链路输出回答，并在 {@code afterFinish} 中写入下一轮 FOLLOWUP 状态和追问选项。</p>
+     */
     @Override
     public ChatWorkflowDispatcher.RouteResult handle(HandlerContext context) {
         String raw = stateStore.get(SCENE, context.sessionId());
@@ -73,6 +99,7 @@ public class HealthQaHandler implements WorkflowHandler {
             stateStore.put(SCENE, context.sessionId(),
                     new HealthState("CLARIFY", topic, null).serialize(),
                     support.stateTtlMinutes());
+            // 保存主题后进入持续时间澄清；状态在 TTL 内有效，快捷回复发送失败则清理状态
             trace(context, "CLARIFY_ASK", topic);
             String question = workflowProperties.getHealthDurationQuestion().replace("{topic}", topic);
             List<WorkflowHandlerSupport.Option> options = parseOptions(workflowProperties.getHealthDurationOptions());
@@ -90,6 +117,7 @@ public class HealthQaHandler implements WorkflowHandler {
             String topic = state.topic == null ? "" : state.topic;
             String duration = context.message();
             trace(context, "ANSWER", topic + " | " + duration);
+            // 澄清完成先清除当前步状态，待主模型回答完成后由 afterFinish 写入 FOLLOWUP
             stateStore.delete(SCENE, context.sessionId());
             String query = (topic + " " + duration).trim();
             String ragContext = retrieveRagContext(context, query);
@@ -141,7 +169,13 @@ public class HealthQaHandler implements WorkflowHandler {
         return ChatWorkflowDispatcher.RouteResult.pass();
     }
 
-    /** 检索非结构化知识片段并格式化；RAG 未开启、无命中或异常时返回空字符串。 */
+    /**
+     * 检索非结构化健康知识片段并格式化为上下文文本；RAG 未开启、无命中或检索异常时返回空字符串并降级到默认提示词。
+     *
+     * @param context 请求上下文，用于记录检索追踪事件
+     * @param query   检索查询词（主题、持续时间或追问内容的组合）
+     * @return 格式化后的参考资料文本，或空串
+     */
     private String retrieveRagContext(HandlerContext context, String query) {
         try {
             List<EmbeddingMatch<TextSegment>> hits = ragChatService.retrieve(query);
@@ -154,6 +188,13 @@ public class HealthQaHandler implements WorkflowHandler {
         }
     }
 
+    /**
+     * 写入 TOPIC 初始状态并直接发送主题引导回复及快捷选项。
+     *
+     * @param context 请求上下文
+     * @param topics  可选健康主题列表
+     * @return {@code handled=true} 的路由结果，表示本轮已由板块完整回复
+     */
     private ChatWorkflowDispatcher.RouteResult askTopic(HandlerContext context,
                                                         List<WorkflowHandlerSupport.Option> topics) {
         stateStore.put(SCENE, context.sessionId(),
@@ -170,6 +211,15 @@ public class HealthQaHandler implements WorkflowHandler {
         return new ChatWorkflowDispatcher.RouteResult(true, null, List.of(), null);
     }
 
+    /**
+     * 构造带健康指导 system 指令的主链路放行结果，并在模型流式回答结束后写入 FOLLOWUP 状态与追问卡片。
+     *
+     * @param context  请求上下文
+     * @param sysText  已融合 RAG 资料或默认规则的 system 提示词
+     * @param topic    当前健康主题
+     * @param duration 用户补充的持续时间
+     * @return {@code handled=false}、{@code skipVectorRag=true} 且携带 afterFinish 回调的路由结果
+     */
     private ChatWorkflowDispatcher.RouteResult answeredPass(HandlerContext context, String sysText,
                                                             String topic, String duration) {
         JSONObject sys = JSONUtil.createObj().set("role", "system").set("content", sysText);
@@ -187,15 +237,33 @@ public class HealthQaHandler implements WorkflowHandler {
                 null, support.quickReplyPayload(followupQuestion, followupOptions), true);
     }
 
+    /**
+     * 记录健康引导状态机的步骤追踪事件。
+     *
+     * @param context 请求上下文
+     * @param step    当前步骤或追踪节点
+     * @param detail  步骤详情（如主题、持续时间）
+     */
     private void trace(HandlerContext context, String step, String detail) {
         traceService.event(context.userId(), context.sessionId(), "HEALTH_QA",
                 "GUIDE_STEP", step, detail);
     }
 
+    /**
+     * 从工作流配置解析健康主题快捷选项。
+     *
+     * @return 主题选项列表；配置为空串时返回空列表
+     */
     private List<WorkflowHandlerSupport.Option> parseTopics() {
         return parseOptions(workflowProperties.getGuideTopics());
     }
 
+    /**
+     * 解析逗号分隔的 {@code label|value} 配置串为快捷选项列表，忽略缺少分隔符或 label 为空的片段。
+     *
+     * @param raw 原始配置字符串
+     * @return 解析出的选项列表
+     */
     private List<WorkflowHandlerSupport.Option> parseOptions(String raw) {
         List<WorkflowHandlerSupport.Option> options = new java.util.ArrayList<>();
         for (String pair : raw.split(",")) {
@@ -207,6 +275,13 @@ public class HealthQaHandler implements WorkflowHandler {
         return options;
     }
 
+    /**
+     * 将用户输入匹配到预置主题：先精确匹配 label 或 value，再尝试输入非空且被 label 包含的模糊匹配。
+     *
+     * @param message 用户输入文本
+     * @param topics  预置主题选项
+     * @return 命中的主题 label；未命中或输入为 null 时返回 null
+     */
     private String matchTopic(String message, List<WorkflowHandlerSupport.Option> topics) {
         if (message == null) {
             return null;

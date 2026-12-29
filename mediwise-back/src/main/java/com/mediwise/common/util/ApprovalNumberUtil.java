@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
  */
 public final class ApprovalNumberUtil {
 
+    /** 匹配「国药准字」及其后紧跟的类别字母（忽略大小写与中间空白）的正则 */
     private static final Pattern GUOYAO = Pattern.compile("国药准字\\s*([A-Za-z])", Pattern.CASE_INSENSITIVE);
 
     /** 国药准字字母 → 分类名称 */
@@ -28,6 +29,7 @@ public final class ApprovalNumberUtil {
             "F", "药用辅料"
     );
 
+    /** 工具类禁止实例化。 */
     private ApprovalNumberUtil() {
     }
 

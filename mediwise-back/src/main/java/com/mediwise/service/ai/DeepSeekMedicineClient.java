@@ -37,17 +37,25 @@ import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 @RequiredArgsConstructor
 public class DeepSeekMedicineClient {
 
+    /** DeepSeek 模型、接口地址、超时与搜索参数配置。 */
     private final AiProperties aiProperties;
+    /** 外部化提示词配置（结构解析、联网复查建议等 prompt 模板）。 */
     private final AgentPromptProperties promptProperties;
 
     /** OCR 结果里的布局定位标记，整理前去掉，只留可读文字。 */
     private static final Pattern OCR_BOX_MARK = Pattern.compile(
             "<[^\\n>]{0,40}box[^\\n>]{0,40}>\\[\\[[^\\]]+\\]\\]<[^\\n>]{0,40}/box[^\\n>]{0,40}>",
             Pattern.CASE_INSENSITIVE);
+    /** OCR 结果里的引用标签（如 ref 起止标记），整理前剔除。 */
     private static final Pattern OCR_REF_MARK = Pattern.compile(
             "<[^\\n>]{0,40}/?ref[^\\n>]{0,40}>",
             Pattern.CASE_INSENSITIVE);
 
+    /**
+     * 校验 DeepSeek API Key 是否已配置。
+     *
+     * @throws BizException API Key 为空或空白时抛出 {@code AI_SERVICE_UNAVAILABLE}
+     */
     public void ensureConfigured() {
         if (aiProperties.getDeepseekApiKey() == null || aiProperties.getDeepseekApiKey().isBlank()) {
             log.error("AI 未配置 API Key，请检查 Nacos mediwise-agent.yaml → mediwise.ai.deepseek-api-key");
@@ -57,6 +65,13 @@ public class DeepSeekMedicineClient {
 
     /**
      * DeepSeek OCR：multipart purpose + file → 合并 pages[].text。
+     * 请求超时取 max(30s, 配置值)；响应允许包含前置换行保活字符，解析前统一 trim；
+     * 单页输出因 length 截断时记 warn 日志但仍拼接已识别内容。
+     *
+     * @param fileBytes 图片文件字节数组
+     * @param fileName  文件名（随 multipart 传递）
+     * @return 去除布局/引用标记后合并的多页文本，所有页为空时返回 {@code ""}
+     * @throws BizException 网络异常（{@code OCR_NETWORK_ERROR}）、响应为空（{@code OCR_RESPONSE_EMPTY}）、返回 error 字段（{@code IMAGE_RECOGNIZE_FAILED}）时抛出
      */
     public String ocr(byte[] fileBytes, String fileName) {
         String purpose = blankToDefault(aiProperties.getOcrPurpose(), "text_recognition");
@@ -116,6 +131,11 @@ public class DeepSeekMedicineClient {
 
     /**
      * OpenAI 兼容 Chat Completions：仅文本，把 OCR 结果整理为固定字段 JSON。
+     * 提示词取自 Nacos 配置的 structure 模板，temperature 使用结构化配置值，非流式调用。
+     *
+     * @param ocrText OCR 合并后的药品文字
+     * @return 解析并映射后的药品档案实体（未落库）
+     * @throws BizException 提示词缺失或 AI 未配置（{@code AI_SERVICE_UNAVAILABLE}）、接口返回 error 或网络/JSON 异常（{@code AI_ORGANIZE_FAILED}）、choices 为空（{@code AI_ORGANIZE_EMPTY}）、内容为空（{@code AI_ORGANIZE_NO_MEDICINE}）或商品名未识别（{@code MEDICINE_NAME_UNRECOGNIZED}）时抛出
      */
     public Medicine structureParse(String ocrText) {
         try {
@@ -174,6 +194,12 @@ public class DeepSeekMedicineClient {
 
     /**
      * DeepSeek 网页搜索 POST /v1/tools/search
+     * 请求数量限制在 1～50，need_content=false（不抓正文），ori_question 截断至 128 字符；超时取 max(15s, 配置值)。
+     *
+     * @param query      搜索关键词
+     * @param oriQuestion 原始问题或药品名（传入 ori_question，null 时转为空串）
+     * @return 搜索结果列表，接口无 results 字段时返回空列表
+     * @throws BizException 网络异常、返回 error 字段或 HTTP 非预期内容（{@code WEB_SEARCH_FAILED}）时抛出
      */
     public List<WebSearchHitVO> search(String query, String oriQuestion) {
         JSONObject body = JSONUtil.createObj();
@@ -228,13 +254,24 @@ public class DeepSeekMedicineClient {
         return hits;
     }
 
-    /** 用搜索摘要调用 Chat Completions 整理建议字段。 */
+    /**
+     * 用搜索摘要调用 Chat Completions 整理建议字段。
+     * 取前 5 条搜索结果的摘要（summary 为空时回落 snippet）与商品名/通用名拼入 web-verify 提示词；
+     * 本方法为联网复查的增强步骤，任何失败（error 字段、空 choices、空内容或解析异常）均降级返回 null，
+     * 由上层决定是否仅展示原始搜索结果；批准文号类别与是否基药由本地工具推断。
+     *
+     * @param tradeName   当前药档商品名，可为 null
+     * @param genericName 当前药档通用名，可为 null
+     * @param hits        网页搜索结果列表（非 null）
+     * @return 整理出的药品修改建议，失败时返回 null
+     */
     public MedicineSuggestionVO suggestFromHits(String tradeName, String genericName,
                                                 List<WebSearchHitVO> hits) {
         StringBuilder sb = new StringBuilder();
         sb.append("商品名：").append(tradeName == null ? "" : tradeName)
                 .append("\n通用名：").append(genericName == null ? "" : genericName)
                 .append("\n\n搜索摘要：\n");
+        // 仅取前 5 条摘要，控制 token 消耗并降低噪声
         int limit = Math.min(hits.size(), 5);
         for (int i = 0; i < limit; i++) {
             WebSearchHitVO hit = hits.get(i);
@@ -315,6 +352,13 @@ public class DeepSeekMedicineClient {
         }
     }
 
+    /**
+     * 将模型输出的 JSON 对象映射为药品实体，并补全批准文号推断字段与保质期推算。
+     *
+     * @param medicineJson 模型返回的药品 JSON 对象
+     * @return 药品档案实体（未落库）
+     * @throws BizException 商品名与 name 均为空白时抛出 {@code MEDICINE_NAME_UNRECOGNIZED}
+     */
     private Medicine mapMedicine(JSONObject medicineJson) {
         Medicine medicine = new Medicine();
         // 兼容旧提示词仍返回 name 的场景，避免 Nacos 配置尚未刷新时识别失败。
@@ -330,6 +374,7 @@ public class DeepSeekMedicineClient {
         medicine.setTotalAmountText(blankToNull(medicineJson.getStr("totalAmountText")));
         medicine.setUsageMethod(blankToNull(medicineJson.getStr("usageMethod")));
         Integer freq = medicineJson.getInt("dailyFrequency");
+        // 每日频次仅在正整数时采纳，0 或负数视为未识别
         medicine.setDailyFrequency(freq != null && freq > 0 ? freq : null);
         medicine.setMealTiming(blankToNull(medicineJson.getStr("mealTiming")));
         medicine.setSuggestedSlots(blankToNull(medicineJson.getStr("suggestedSlots")));
@@ -342,6 +387,7 @@ public class DeepSeekMedicineClient {
         medicine.setProductionBatch(blankToNull(medicineJson.getStr("productionBatch")));
         medicine.setProductionDate(parseDate(medicineJson.getStr("productionDate")));
         medicine.setExpiryDate(parseDate(medicineJson.getStr("expiryDate")));
+        // 未直接给出有效期时，尝试按生产日期 + 明确保质期推算
         if (medicine.getExpiryDate() == null && medicine.getProductionDate() != null) {
             medicine.setExpiryDate(calculateExpiry(
                     medicine.getProductionDate(), medicineJson.getStr("shelfLifeText")));
@@ -349,7 +395,13 @@ public class DeepSeekMedicineClient {
         return medicine;
     }
 
-    /** 兜底剔除单次用量中混入的频次和疗程信息。 */
+    /**
+     * 兜底剔除单次用量中混入的频次和疗程信息。
+     * 按逗号/分号切分片段，过滤“每日X次”“X日为一疗程”“X天疗程”类描述后用中文分号重新拼接。
+     *
+     * @param value 原始单次用量文本
+     * @return 清理后的用量文本，无有效片段时返回 null
+     */
     private String cleanDoseText(String value) {
         String text = blankToNull(value);
         if (text == null) {
@@ -369,6 +421,12 @@ public class DeepSeekMedicineClient {
         return String.join("；", parts);
     }
 
+    /**
+     * 按 ISO 格式（yyyy-MM-dd）解析日期字符串，格式不符时容错返回 null。
+     *
+     * @param value 日期字符串
+     * @return 解析后的日期，空值或格式错误时为 null
+     */
     private LocalDate parseDate(String value) {
         if (!StringUtils.hasText(value)) {
             return null;
@@ -380,7 +438,13 @@ public class DeepSeekMedicineClient {
         }
     }
 
-    /** 仅根据明确的年/月/日保质期计算，不猜测缺失的单位或日期。 */
+    /**
+     * 仅根据明确的年/月/日保质期计算，不猜测缺失的单位或日期。
+     *
+     * @param productionDate 生产日期
+     * @param shelfLifeText  保质期文本（如“24个月”“2年”）
+     * @return 推算出的有效期截止日期，文本无明确年/月/日/天单位时返回 null
+     */
     private LocalDate calculateExpiry(LocalDate productionDate, String shelfLifeText) {
         if (!StringUtils.hasText(shelfLifeText)) {
             return null;
@@ -397,6 +461,13 @@ public class DeepSeekMedicineClient {
         };
     }
 
+    /**
+     * 读取文本字段：若值为 JSON 数组则以中文分号拼接元素，否则转为字符串；空串或字面量 "null" 归一为 null。
+     *
+     * @param json 模型返回的 JSON 对象
+     * @param key  字段名
+     * @return 拼接/清洗后的文本，空值返回 null
+     */
     private String readTextOrJoinArray(JSONObject json, String key) {
         Object raw = json.get(key);
         if (raw == null) {
@@ -419,6 +490,12 @@ public class DeepSeekMedicineClient {
         return text.isEmpty() || "null".equalsIgnoreCase(text) ? null : text;
     }
 
+    /**
+     * 清洗单页 OCR 文本：剔除布局定位标记与 ref 标签并去首尾空白。
+     *
+     * @param raw 原始 OCR 页文本
+     * @return 清洗后的文本，入参为空时返回 {@code ""}
+     */
     private static String cleanOcrText(String raw) {
         if (raw == null || raw.isBlank()) {
             return "";
@@ -428,6 +505,12 @@ public class DeepSeekMedicineClient {
         return text.trim();
     }
 
+    /**
+     * 去除模型输出外层的 Markdown 代码块围栏（支持 ```json 或 ```）。
+     *
+     * @param content 模型原始输出文本
+     * @return 去围栏并 trim 后的内容
+     */
     private static String stripMarkdownFence(String content) {
         String cleaned = content.trim();
         if (cleaned.startsWith("```json")) {
@@ -441,6 +524,12 @@ public class DeepSeekMedicineClient {
         return cleaned.trim();
     }
 
+    /**
+     * 字符串去首尾空白，null 或空白串归一化为 null。
+     *
+     * @param value 原始字符串
+     * @return 非空白字符串或 null
+     */
     private static String blankToNull(String value) {
         if (value == null) {
             return null;
@@ -449,11 +538,25 @@ public class DeepSeekMedicineClient {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /**
+     * 字符串去首尾空白后若为空，返回指定默认值。
+     *
+     * @param value    原始字符串
+     * @param fallback 默认值
+     * @return 有效值或 fallback
+     */
     private static String blankToDefault(String value, String fallback) {
         String normalized = blankToNull(value);
         return normalized == null ? fallback : normalized;
     }
 
+    /**
+     * 将字符串去首尾空白并截断到指定最大长度；null 转为空串。
+     *
+     * @param value    原始字符串
+     * @param maxChars 最大字符数
+     * @return 截断后的非 null 字符串
+     */
     private static String truncate(String value, int maxChars) {
         if (value == null) {
             return "";
@@ -465,7 +568,14 @@ public class DeepSeekMedicineClient {
         return trimmed.substring(0, maxChars);
     }
 
-    /** 提示词统一来自 mediwise-agent-prompts.yaml，缺失时直接失败以免静默用空 prompt。 */
+    /**
+     * 提示词统一来自 mediwise-agent-prompts.yaml，缺失时直接失败以免静默用空 prompt。
+     *
+     * @param value 提示词原文
+     * @param key   提示词配置键名（用于日志定位）
+     * @return 去首尾空白后的提示词
+     * @throws BizException 提示词为空白时抛出 {@code AI_SERVICE_UNAVAILABLE}
+     */
     private static String requirePrompt(String value, String key) {
         if (!StringUtils.hasText(value)) {
             log.error("未配置提示词 mediwise.agent.prompts.{}，请检查 Nacos mediwise-agent-prompts.yaml", key);

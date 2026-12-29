@@ -29,5 +29,6 @@ public class WorkflowConfigRecord {
     /** 最近操作管理员。 */
     private String updatedBy;
 
+    /** 最近更新时间。 */
     private LocalDateTime updatedAt;
 }

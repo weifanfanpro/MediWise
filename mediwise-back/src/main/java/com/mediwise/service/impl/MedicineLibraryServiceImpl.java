@@ -38,8 +38,17 @@ import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 @RequiredArgsConstructor
 public class MedicineLibraryServiceImpl implements MedicineLibraryService {
 
+    /** 公共药品资料库 Mapper */
     private final MedicineLibraryMapper medicineLibraryMapper;
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：按更新时间倒序分页查询全部资料库条目，不区分是否已入驻知识库（{@code in_kb} / {@code not_in_kb}）。</p>
+     *
+     * @param page 页码（从 1 起）
+     * @param size 每页条数
+     * @return 分页结果
+     */
     @Override
     public Page<MedicineLibrary> list(int page, int size) {
         return medicineLibraryMapper.selectPage(
@@ -48,11 +57,21 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
                         .orderByDesc(MedicineLibrary::getUpdatedAt));
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：keyword 去首尾空格后非空时，对商品名称、通用名称、适应症、批准文号、用法用量摘要 5 个字段做 OR 模糊匹配（LIKE）；为空时查询全部，结果均按更新时间倒序。</p>
+     *
+     * @param keyword 关键词，可空
+     * @param page    页码
+     * @param size    每页条数
+     * @return 分页结果
+     */
     @Override
     public Page<MedicineLibrary> search(String keyword, int page, int size) {
         LambdaQueryWrapper<MedicineLibrary> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(keyword)) {
             String kw = keyword.trim();
+            // 多字段 OR 条件包裹在 and(...) 内，保证组合条件括号边界正确
             wrapper.and(w -> w.like(MedicineLibrary::getTradeName, kw)
                     .or()
                     .like(MedicineLibrary::getGenericName, kw)
@@ -67,6 +86,14 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
         return medicineLibraryMapper.selectPage(new Page<>(page, size), wrapper);
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：按主键直接查询数据库，未查到记录时抛出业务异常。</p>
+     *
+     * @param id 药品库主键
+     * @return 药品实体
+     * @throws BizException 药品库条目不存在时抛出（LIBRARY_ITEM_NOT_FOUND）
+     */
     @Override
     public MedicineLibrary getById(Long id) {
         MedicineLibrary library = medicineLibraryMapper.selectById(id);
@@ -78,6 +105,9 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：不带过滤条件查询整张资料库表，包含所有知识库入驻状态的条目。</p>
+     *
+     * @return 全部药品资料库条目列表
      */
     @Override
     public List<MedicineLibrary> listAll() {
@@ -86,6 +116,11 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：先校验商品名称与批准文号非空，并由批准文号统一推断是否国药与分类；id 非空时更新已有记录且强制保留库内原有的知识库入驻状态（status），
+     * id 为 null 时新增记录并默认状态为 {@code not_in_kb}（若调用方已显式传入 status 则保留传入值）。</p>
+     *
+     * @param body 药品实体（tradeName、approvalNumber 必填；分类/是否国药由文号推断）
+     * @throws BizException 商品名称为空、批准文号为空或待更新 id 在库中不存在时抛出
      */
     @Override
     public void save(MedicineLibrary body) {
@@ -95,6 +130,7 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
         if (!StringUtils.hasText(body.getApprovalNumber())) {
             throw new BizException(APPROVAL_NUMBER_REQUIRED);
         }
+        // 保存前统一规范化分类、是否国药及空值字段，不信任外部传入的推断字段
         normalizeBeforeSave(body);
         LocalDateTime now = LocalDateTime.now();
         if (body.getId() != null) {
@@ -118,6 +154,11 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：将状态更新为 {@code in_kb} 或 {@code not_in_kb} 并刷新更新时间；仅修改资料库状态字段，不执行向量库实际写入。</p>
+     *
+     * @param id   药品主键
+     * @param inKb true=已在知识库
+     * @throws BizException 药品条目不存在时抛出（MEDICINE_NOT_FOUND）
      */
     @Override
     public void markKnowledgeBase(Long id, boolean inKb) {
@@ -132,6 +173,9 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：按主键物理删除资料库记录；删除不存在的 id 不抛异常，且不联动清理外部知识库中的数据。</p>
+     *
+     * @param id 药品主键
      */
     @Override
     public void delete(Long id) {
@@ -140,6 +184,13 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：校验文件非空且后缀为 .xlsx 或 .xls；使用 Hutool 读取首行之后的全部数据行，逐行映射并调用 {@link #save} 落库；
+     * 单行校验或保存失败仅记入 {@code errors} 并继续处理后续行（本方法未声明事务，已成功导入的行不回滚），
+     * 文件读取/解析失败或无数据行时抛出业务异常，finally 中关闭输入流。</p>
+     *
+     * @param file xlsx/xls
+     * @return 包含 {@code success}（成功条数）、{@code failed}（失败条数）、{@code errors}（带 Excel 行号的错误原因列表）的 Map
+     * @throws BizException 文件为空、格式非 xlsx/xls、无数据行或文件整体解析失败时抛出
      */
     @Override
     public Map<String, Object> importExcel(MultipartFile file) {
@@ -161,6 +212,7 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
             if (rows == null || rows.isEmpty()) {
                 throw new BizException(EXCEL_NO_ROWS);
             }
+            // 第 1 行为表头，数据行从 Excel 第 2 行开始编号
             int rowNum = 1;
             for (Map<String, Object> row : rows) {
                 rowNum++;
@@ -177,12 +229,14 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
                     save(body);
                     success++;
                 } catch (Exception e) {
+                    // 单行处理失败收集原因后继续导入剩余行，不中断整批任务
                     errors.add("第 " + rowNum + " 行：" + e.getMessage());
                 }
             }
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {
+            // 文件级读取或解析异常记录 warn 日志并统一转换为业务异常
             log.warn("药品库 Excel 导入失败: {}", e.getMessage());
             throw new BizException(EXCEL_PARSE_FAILED);
         } finally {
@@ -196,7 +250,13 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
         return result;
     }
 
-    /** 中文表头映射到实体字段。 */
+    /**
+     * 将 Excel 行（中文表头或兼容英文键）映射为药品资料库实体。
+     * <p>多个候选表头按优先级匹配；数值与布尔字段做容错转换，非法频次忽略解析失败并保持 null。</p>
+     *
+     * @param row Excel 单行数据（键为表头名称，值为单元格内容）
+     * @return 映射后的药品实体，未映射到的字段保持默认 null
+     */
     private static MedicineLibrary mapExcelRow(Map<String, Object> row) {
         MedicineLibrary body = new MedicineLibrary();
         body.setTradeName(cell(row, "商品名称", "药品商品名称", "tradeName", "药品名称", "名称"));
@@ -214,19 +274,22 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
         body.setContraindications(cell(row, "禁忌", "contraindications"));
         body.setCategory(cell(row, "分类", "category"));
 
+        // 每日次数剔除非数字字符后转整数，解析失败则忽略并保持 null
         String freq = cell(row, "每日次数", "dailyFrequency");
         if (StringUtils.hasText(freq)) {
             try {
                 body.setDailyFrequency(Integer.parseInt(freq.replaceAll("[^0-9]", "")));
             } catch (NumberFormatException ignored) {
-                // ignore
+                // 频次无法解析为数字时忽略，保持字段为 null
             }
         }
+        // “是否国药”支持 是/true/1/Y 等写法，空值则不设置
         String national = cell(row, "是否国药", "isNationalDrug");
         if (StringUtils.hasText(national)) {
             body.setIsNationalDrug("是".equals(national) || "true".equalsIgnoreCase(national)
                     || "1".equals(national) || "Y".equalsIgnoreCase(national));
         }
+        // “能否量化”支持 能/是/true/1 等写法，空值则不设置
         String quant = cell(row, "能否量化", "isQuantifiable");
         if (StringUtils.hasText(quant)) {
             body.setIsQuantifiable("能".equals(quant) || "是".equals(quant)
@@ -235,6 +298,13 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
         return body;
     }
 
+    /**
+     * 按候选表头顺序读取单元格字符串值，返回首个非空白且不为字面量 "null" 的修剪后内容。
+     *
+     * @param row  Excel 行数据
+     * @param keys 候选表头键名，按优先级依次尝试
+     * @return 匹配到的字符串值，所有候选键均未命中时返回 null
+     */
     private static String cell(Map<String, Object> row, String... keys) {
         for (String key : keys) {
             if (row.containsKey(key) && row.get(key) != null) {
@@ -249,6 +319,9 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
 
     /**
      * 保存前：分类 / 是否国药一律由批准文号推断，不允许前端手填覆盖。
+     * <p>同时将是否量化默认置为 false（若未传），通用名称为 null 时归一为空串；推断分类为空时回退为“其他”。</p>
+     *
+     * @param body 待保存的药品实体（直接原地修改字段）
      */
     private static void normalizeBeforeSave(MedicineLibrary body) {
         String approval = body.getApprovalNumber();

@@ -24,13 +24,21 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AdminDashboardServiceImpl implements AdminDashboardService {
 
+    /** App 用户 Mapper，用于统计用户总数。 */
     private final UserMapper userMapper;
+
+    /** 商城订单 Mapper，用于统计订单总数。 */
     private final MallOrderMapper orderMapper;
+
+    /** 商城商品 Mapper，用于统计商品总数。 */
     private final MallProductMapper productMapper;
+
+    /** 用户反馈 Mapper，用于统计反馈总数与查询反馈列表。 */
     private final UserFeedbackMapper feedbackMapper;
 
     /**
      * {@inheritDoc}
+     * <p>实现：分别全表统计并返回 totalUsers、totalOrders、totalProducts、totalFeedbacks 四个计数键。</p>
      */
     @Override
     public Map<String, Object> summary() {
@@ -44,6 +52,7 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：查询全部用户反馈，按 created_at 倒序排列。</p>
      */
     @Override
     public List<UserFeedback> feedbacks() {

@@ -51,6 +51,9 @@ public class GlobalExceptionHandler {
 
     /**
      * 请求方法不支持 / 路径未注册：详细原因仅记服务端日志，对客户端返回通用提示。
+     *
+     * @param e 方法不支持异常或未匹配到静态资源/接口的异常
+     * @return 失败响应，业务码为 {@link ResultCode#PARAM_ERROR}，提示文案为 {@link ExceptionMessageConstants#API_NOT_READY}
      */
     @ExceptionHandler({
             HttpRequestMethodNotSupportedException.class,

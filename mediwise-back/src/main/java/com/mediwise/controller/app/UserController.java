@@ -14,6 +14,7 @@ import java.util.Map;
 
 /**
  * App 用户资料接口，前缀 {@code /api/app/user}。
+ * <p>需登录态，仅能修改或上传当前登录用户本人的资料与头像。</p>
  *
  * @author mediwise
  * @date 2026/12/10
@@ -23,13 +24,14 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class UserController {
 
+    /** 用户资料维护服务 */
     private final UserService userService;
 
     /**
-     * 更新昵称、头像、性别、手机、邮箱等资料。
+     * 更新昵称、头像、性别、手机、邮箱等资料（仅修改当前登录用户）。
      *
-     * @param request         当前请求
-     * @param profileRequest  资料参数
+     * @param request        当前请求
+     * @param profileRequest 请求体：资料参数（非空字段按 Service 规则更新）
      * @return 空响应
      */
     @PutMapping("/profile")
@@ -40,11 +42,12 @@ public class UserController {
     }
 
     /**
-     * 上传头像图片。
+     * 上传头像图片（存入 MinIO 头像桶并返回 URL；需随资料更新接口保存后才写入用户头像字段）。
      *
      * @param request 当前请求
-     * @param file    头像文件
-     * @return 头像 URL
+     * @param file    表单文件参数 {@code file}：头像图片文件
+     * @return {@code data} 含 {@code url}（头像访问地址）
+     * @throws com.mediwise.common.exception.BizException 图片为空、类型非法或超出大小限制时抛出
      */
     @PostMapping("/avatar")
     public R<Map<String, String>> uploadAvatar(HttpServletRequest request, @RequestParam("file") MultipartFile file) {

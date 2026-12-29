@@ -19,6 +19,7 @@ import java.net.InetAddress;
 @Component
 public class StartupBanner {
 
+    /** ASCII 艺术字横幅（MediWise 字样） */
     private static final String BANNER = """
                  $$\\      $$\\                 $$\\ $$\\ $$\\      $$\\ $$\\                     \s
                  $$$\\    $$$ |                $$ |\\__|$$ | $\\  $$ |\\__|                    \s
@@ -30,14 +31,25 @@ public class StartupBanner {
                  \\__|     \\__| \\_______| \\_______|\\__|\\__/     \\__|\\__|\\_______/  \\_______|
                 """;
 
+    /** 启动成功问候语文本 */
     private static final String GREETING = "(♥◠‿◠)ﾉﾞ  智药助理后端启动成功   ლ(´ڡ`ლ)ﾞ";
 
+    /** Spring 环境抽象，用于读取端口、激活的 profile、应用名等配置 */
     private final Environment environment;
 
+    /**
+     * 通过构造器注入 Spring Environment。
+     *
+     * @param environment Spring 运行环境对象
+     */
     public StartupBanner(Environment environment) {
         this.environment = environment;
     }
 
+    /**
+     * 在 Spring Boot 完全就绪（含内嵌容器端口与配置中心加载完成）后输出一次横幅与访问地址。
+     * <p>通过 {@link System#out} 一次性整块打印，避免日志框架按行加时间戳把 ASCII 图打散。</p>
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void printBanner() {
         String port = environment.getProperty("server.port", "8080");

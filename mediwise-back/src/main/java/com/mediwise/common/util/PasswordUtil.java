@@ -45,6 +45,7 @@ public final class PasswordUtil {
     /** 校验失败时的统一提示，避免把「账号不存在」和「密码错误」区分开 */
     private static final String INVALID_STORED_FORMAT = "密码哈希格式非法";
 
+    /** 生成随机盐的安全随机数源，避免盐可预测导致彩虹表攻击 */
     private static final SecureRandom RANDOM = new SecureRandom();
 
     /** 工具类禁止实例化。 */

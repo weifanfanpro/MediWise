@@ -30,6 +30,11 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         WorkflowProperties.class
 })
 public class MediWiseApplication {
+    /**
+     * 后端服务启动入口，加载 Spring 容器与外部化配置并启动内嵌 Web 服务器。
+     *
+     * @param args 命令行启动参数（如 {@code --spring.profiles.active=prod}）
+     */
     public static void main(String[] args) {
         SpringApplication.run(MediWiseApplication.class, args);
     }

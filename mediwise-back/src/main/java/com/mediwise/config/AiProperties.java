@@ -79,18 +79,41 @@ public class AiProperties {
     /** 对话 temperature。 */
     private double chatTemperature = 0.7;
 
+    /**
+     * 拼接完整的 Chat Completions 请求地址。
+     *
+     * @return 完整 URL，如 {@code https://api.deepseek.com/chat/completions}；{@code chatCompletionsPath} 为空时回退默认路径
+     */
     public String chatCompletionsUrl() {
         return joinUrl(deepseekBaseUrl, chatCompletionsPath, "/chat/completions");
     }
 
+    /**
+     * 拼接完整的 OCR 接口请求地址。
+     *
+     * @return 完整 URL，{@code ocrPath} 为空时回退 {@code /v1/tools/ocr}
+     */
     public String ocrUrl() {
         return joinUrl(deepseekBaseUrl, ocrPath, "/v1/tools/ocr");
     }
 
+    /**
+     * 拼接完整的网页搜索接口请求地址。
+     *
+     * @return 完整 URL，{@code searchPath} 为空时回退 {@code /v1/tools/search}
+     */
     public String searchUrl() {
         return joinUrl(deepseekBaseUrl, searchPath, "/v1/tools/search");
     }
 
+    /**
+     * 规范化拼接 API 根地址与接口路径：去除 base 末尾多余斜杠，为相对路径补齐开头斜杠。
+     *
+     * @param base        API 根地址，可为 null（视为空串）
+     * @param path        接口路径，为 null 或纯空白时使用默认路径
+     * @param defaultPath 兜底接口路径，要求自带开头斜杠
+     * @return 拼接后的完整 URL
+     */
     private static String joinUrl(String base, String path, String defaultPath) {
         String b = base == null ? "" : base.trim();
         if (b.endsWith("/")) {

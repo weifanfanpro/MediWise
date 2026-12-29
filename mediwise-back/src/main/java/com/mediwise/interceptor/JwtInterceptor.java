@@ -48,10 +48,27 @@ public class JwtInterceptor implements HandlerInterceptor {
     /** 鉴权通过后写入请求域的属性名，Controller 通过它拿到当前用户主键 */
     public static final String ATTR_USER_ID = "userId";
 
+    /** JWT 签发与解析工具 */
     private final JwtUtil jwtUtil;
+    /** Redis 操作封装，用于校验 token 是否仍为该用户当前会话 */
     private final RedisUtil redisUtil;
+    /** JSON 序列化器，用于将失败响应写入响应体 */
     private final ObjectMapper objectMapper;
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>实现：依次放行 OPTIONS 预检、校验 Bearer 请求头格式、JWT 验签与有效期、
+     * 与 Redis 中保存的当前会话 token 做字符串比对（实现单点登录/挤下线）。
+     * 通过后把用户主键写入请求属性 {@link #ATTR_USER_ID} 供 {@code Controller} 使用；
+     * 失败时直接写出 {@code R.fail} 响应并返回 false 中断后续处理。</p>
+     *
+     * @param request  当前 HTTP 请求
+     * @param response 当前 HTTP 响应
+     * @param handler  目标处理器对象
+     * @return true 放行请求；false 鉴权失败已写出响应，不再继续执行
+     * @throws Exception 写出错误响应时发生 IO 异常或签名声明的其他异常
+     */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws Exception {

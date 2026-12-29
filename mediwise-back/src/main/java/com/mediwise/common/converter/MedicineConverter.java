@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
  */
 public final class MedicineConverter {
 
+    /** 工具类禁止实例化。 */
     private MedicineConverter() {
     }
 

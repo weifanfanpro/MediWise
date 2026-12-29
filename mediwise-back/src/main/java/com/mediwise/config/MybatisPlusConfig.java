@@ -15,6 +15,12 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class MybatisPlusConfig {
 
+    /**
+     * 配置 MyBatis-Plus 核心拦截器，加入 MySQL 方言的分页拦截器。
+     * <p>启用后 {@code Page} 查询自动拼接 {@code LIMIT} 并执行总数 COUNT 查询，无需手写分页 SQL。</p>
+     *
+     * @return MyBatis-Plus 拦截器 Bean
+     */
     @Bean
     public MybatisPlusInterceptor mybatisPlusInterceptor() {
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();

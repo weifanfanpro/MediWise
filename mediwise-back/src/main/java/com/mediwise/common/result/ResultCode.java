@@ -38,6 +38,12 @@ public enum ResultCode {
     /** 默认提示文案 */
     private final String message;
 
+    /**
+     * 构造业务结果码枚举项。
+     *
+     * @param code    业务码（写入响应体 {@code code} 字段）
+     * @param message 默认提示文案
+     */
     ResultCode(int code, String message) {
         this.code = code;
         this.message = message;

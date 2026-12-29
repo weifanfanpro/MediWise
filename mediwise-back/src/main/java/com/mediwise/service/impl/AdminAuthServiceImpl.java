@@ -34,13 +34,18 @@ import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 @RequiredArgsConstructor
 public class AdminAuthServiceImpl implements AdminAuthService {
 
+    /** 管理员账号 Mapper。 */
     private final AdminAccountMapper accountMapper;
+
+    /** 管理员会话 Mapper，用于持久化会话记录。 */
     private final AdminSessionMapper sessionMapper;
+
+    /** Redis 工具类，维护会话 token 到用户名的映射及过期时间。 */
     private final RedisUtil redisUtil;
 
     /**
      * {@inheritDoc}
-     * <p>实现：密码 SHA-256 与库中 password_hash 比对；会话 TTL 8 小时。</p>
+     * <p>实现：密码 SHA-256 与库中 password_hash 比对；会话同时写入 admin_session 表与 Redis，TTL 均为 8 小时，并更新最后登录时间。</p>
      */
     @Override
     public Map<String, Object> login(AdminLoginRequest request) {
@@ -58,6 +63,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
             throw new BizException(USERNAME_PASSWORD_ERROR);
         }
 
+        // 生成无连字符的 UUID 作为会话 token，同时落库并写入 Redis
         String token = UUID.randomUUID().toString().replace("-", "");
         AdminSession session = new AdminSession();
         session.setUsername(account.getUsername());
@@ -81,6 +87,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：仅依据 Redis 会话键判断 token 有效性；若对应管理员账号已不存在，角色回退为默认运营角色（ROLE_OPERATOR）。</p>
      */
     @Override
     public Map<String, Object> verify(String authorization) {
@@ -100,6 +107,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：初始账号为 admin / admin123，角色 super_admin，状态 enabled，仅在 admin_account 表为空时允许执行。</p>
      */
     @Override
     public void bootstrap() {
@@ -119,7 +127,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
 
     /**
      * {@inheritDoc}
-     * <p>仅超级管理员可创建；角色白名单不含 super_admin，避免越权提权。</p>
+     * <p>实现：仅超级管理员可创建；角色白名单不含 super_admin 且用户名禁止为 admin（不区分大小写），避免越权提权。</p>
      */
     @Override
     public void create(String authorization, Map<String, String> body) {
@@ -167,7 +175,12 @@ public class AdminAuthServiceImpl implements AdminAuthService {
         accountMapper.insert(admin);
     }
 
-    /** 可分配给新建账号的角色（不含超级管理员）。 */
+    /**
+     * 判断角色是否为可分配给新建账号的角色（不含超级管理员）。
+     *
+     * @param role 待校验的角色标识
+     * @return 属于 operator、cs、tech、finance 之一时返回 true，否则返回 false
+     */
     private static boolean isAssignableAdminRole(String role) {
         return ROLE_OPERATOR.equals(role)
                 || ROLE_CS.equals(role)
@@ -185,6 +198,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：仅超级管理员可操作，状态仅允许 enabled / disabled；禁用后不主动清理该账号已签发的 Redis 会话。</p>
      */
     @Override
     public void updateStatus(String authorization, String username, Map<String, String> body) {
@@ -207,6 +221,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
 
     /**
      * {@inheritDoc}
+     * <p>实现：仅超级管理员可操作，按用户名删除账号；目标不存在时静默忽略，且不清理其已签发的 Redis 会话。</p>
      */
     @Override
     public void delete(String authorization, String username) {
@@ -216,10 +231,23 @@ public class AdminAuthServiceImpl implements AdminAuthService {
                         .eq(AdminAccount::getUsername, username));
     }
 
+    /**
+     * 从 Authorization 头中提取 token，去掉可选的 {@code Bearer } 前缀。
+     *
+     * @param authorization 请求头 Authorization 原串，不可为 null
+     * @return 去除前缀后的 token 字符串
+     */
     private static String extractToken(String authorization) {
         return authorization.startsWith("Bearer ") ? authorization.substring(7) : authorization;
     }
 
+    /**
+     * 根据 Authorization 头解析当前登录操作者的用户名。
+     *
+     * @param authorization 请求头 Authorization 原串（可带 Bearer 前缀）
+     * @return 当前登录的管理员用户名
+     * @throws BizException Redis 中无对应会话（未登录或会话已过期）时抛出
+     */
     private String resolveOperatorUsername(String authorization) {
         String token = extractToken(authorization);
         String operator = redisUtil.get(REDIS_ADMIN_SESSION + token);
@@ -234,6 +262,7 @@ public class AdminAuthServiceImpl implements AdminAuthService {
      *
      * @param authorization 请求头中的鉴权信息
      * @param deniedMessage 权限不足时的异常提示常量（取自 ExceptionMessageConstants）
+     * @throws BizException 未登录、会话过期或操作者角色不是 super_admin 时抛出
      */
     private void requireSuperAdmin(String authorization, String deniedMessage) {
         String operator = resolveOperatorUsername(authorization);

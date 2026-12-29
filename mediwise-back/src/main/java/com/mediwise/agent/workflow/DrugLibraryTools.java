@@ -15,6 +15,7 @@ import java.util.List;
  * 药品库只读查询工具（LangChain4j {@link Tool}），供大模型按药名查询结构化药品资料。
  * <p>所有查询委托 {@link DrugKnowledgeQueryService} 走 MyBatis-Plus 参数化查询，
  * 模型只能选择预定义方法与参数，严禁让其生成或执行原生 SQL。</p>
+ * <p>查询异常在工具内部捕获并降级为提示文本返回，避免异常直接中断模型推理。</p>
  *
  * @author mediwise
  * @date 2026/12/29
@@ -24,6 +25,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DrugLibraryTools {
 
+    /** 药品知识结构化查询服务，封装 MySQL 参数化检索与详情格式化。 */
     private final DrugKnowledgeQueryService drugKnowledgeQueryService;
 
     /**
@@ -93,10 +95,23 @@ public class DrugLibraryTools {
         }
     }
 
+    /**
+     * 将药品文本字段转为去首尾空白的非 null 字符串。
+     *
+     * @param s 原始字段值，可为 null
+     * @return 去除首尾空白后的文本；s 为 null 或纯空白时返回空字符串
+     */
     private static String nullToEmpty(String s) {
         return StringUtils.hasText(s) ? s.trim() : "";
     }
 
+    /**
+     * 截断摘要字段，避免候选列表把过长适应症全文塞入模型上下文。
+     *
+     * @param s   原始文本，可为 null
+     * @param max 最大保留字符数
+     * @return 空白规整后的文本；超过 max 字符时截取前 max 个字符并追加省略号“…”
+     */
     private static String truncate(String s, int max) {
         String v = nullToEmpty(s);
         return v.length() > max ? v.substring(0, max) + "…" : v;

@@ -28,9 +28,12 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DrugKnowledgeQueryService {
 
+    /** 单次候选查询允许返回的最大条数，防止外部传入过大 limit */
     private static final int MAX_LIMIT = 20;
 
+    /** 药品名模糊索引服务，提供归一化、n-gram 和拼音召回 */
     private final MedicineNameIndexService medicineNameIndexService;
+    /** 药品库 Mapper，执行参数化的 MySQL 只读查询 */
     private final MedicineLibraryMapper medicineLibraryMapper;
 
     /**
@@ -175,6 +178,15 @@ public class DrugKnowledgeQueryService {
         return sb.toString().trim();
     }
 
+    /**
+     * 在 MySQL 中按商品名或通用名的精确/包含关系回退查询，排除已召回主键并按匹配档位排序。
+     * SQL 异常时降级返回空列表，不影响已召回的索引结果。
+     *
+     * @param kw         已去除首尾空白的关键词
+     * @param limit      最大返回条数
+     * @param excludeIds 需要排除的药品库主键集合；null 或空集合表示不排除
+     * @return 非 null 的回退候选列表
+     */
     private List<MedicineLibrary> searchByNameInDb(String kw, int limit, Collection<Long> excludeIds) {
         try {
             LambdaQueryWrapper<MedicineLibrary> wrapper = new LambdaQueryWrapper<>();
@@ -202,6 +214,13 @@ public class DrugKnowledgeQueryService {
         }
     }
 
+    /**
+     * 计算名称匹配档位，数值越小优先级越高：忽略大小写精确匹配为 0，前缀匹配为 1，其余包含匹配为 2。
+     *
+     * @param row 药品库记录
+     * @param kw  检索关键词
+     * @return 匹配档位（0、1 或 2）
+     */
     private static int matchRank(MedicineLibrary row, String kw) {
         String trade = row.getTradeName() == null ? "" : row.getTradeName().trim();
         String generic = row.getGenericName() == null ? "" : row.getGenericName().trim();
@@ -214,6 +233,12 @@ public class DrugKnowledgeQueryService {
         return 2;
     }
 
+    /**
+     * 将餐时字典值转换为中文标签；未知值原样返回，null 原样返回以便后续跳过空行。
+     *
+     * @param mealTiming 餐时编码：{@code before} 饭前、{@code after} 饭后、{@code empty} 空腹、{@code none} 无特殊要求
+     * @return 中文餐时说明或原始值；输入为 null 时返回 null
+     */
     private static String mealTimingLabel(String mealTiming) {
         if (mealTiming == null) {
             return null;
@@ -227,6 +252,13 @@ public class DrugKnowledgeQueryService {
         };
     }
 
+    /**
+     * 向结构化文本追加一行【标签】值；值无有效文本时跳过，行间使用换行符分隔。
+     *
+     * @param sb    目标文本构建器
+     * @param label 字段标签
+     * @param value 字段值；null 或空白时忽略
+     */
     private static void appendLine(StringBuilder sb, String label, String value) {
         if (!StringUtils.hasText(value)) {
             return;

@@ -20,9 +20,13 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ChitchatHandler implements WorkflowHandler {
 
+    /** 运行时对话提示词配置，提供闲聊板块的 system 指令 */
     private final AgentPromptProperties promptProperties;
 
-    /** {@inheritDoc} */
+    /**
+     * {@inheritDoc}
+     * <p>实现：固定声明闲聊与通用问答意图。</p>
+     */
     @Override
     public ChatIntent intent() {
         return ChatIntent.CHITCHAT;
@@ -30,7 +34,7 @@ public class ChitchatHandler implements WorkflowHandler {
 
     /**
      * {@inheritDoc}
-     * <p>实现：追加闲聊系统指令，不设置板块状态，由主对话流程继续调用模型。</p>
+     * <p>实现：追加闲聊系统指令，不读写板块状态也不直接调用模型，由主对话流程继续生成回答。</p>
      */
     @Override
     public ChatWorkflowDispatcher.RouteResult handle(HandlerContext context) {

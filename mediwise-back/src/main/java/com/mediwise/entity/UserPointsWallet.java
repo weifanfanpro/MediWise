@@ -9,7 +9,7 @@ import java.time.LocalDateTime;
 
 /**
  * 用户积分钱包，对应表 {@code user_points_wallet}。
- * <p>注册时随用户一起创建，主键与用户主键一致，便于按 userId 直接定位。</p>
+ * <p>注册时随用户一起创建；若历史用户无钱包，查询钱包时会按 1000 初始积分懒建。</p>
  *
  * @author mediwise
  * @date 2026/12/10
@@ -18,16 +18,16 @@ import java.time.LocalDateTime;
 @TableName("user_points_wallet")
 public class UserPointsWallet {
 
-    /** 钱包主键，等于对应用户的主键（userId） */
+    /** 钱包主键即用户 id（IdType.INPUT，等于 users.id），与用户一对一 */
     @TableId(type = IdType.INPUT)
     private String userId;
 
-    /** 积分余额，新用户初始值见 {@code AppConstants.NEW_USER_POINTS} */
+    /** 当前可用积分余额（单位：积分）；注册/懒建初始 1000，数据库默认 0，扣减前校验余额充足 */
     private Integer pointsBalance;
 
-    /** 创建时间 */
+    /** 钱包创建时间（MySQL DATETIME，格式 yyyy-MM-dd HH:mm:ss） */
     private LocalDateTime createdAt;
 
-    /** 更新时间 */
+    /** 余额最近变动时间（MySQL DATETIME，格式 yyyy-MM-dd HH:mm:ss），加减积分时刷新 */
     private LocalDateTime updatedAt;
 }

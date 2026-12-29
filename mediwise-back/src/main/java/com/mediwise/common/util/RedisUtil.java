@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class RedisUtil {
 
+    /** 字符串序列化的 Redis 操作模板，由 {@link com.mediwise.config.RedisConfig} 配置 key/value 均为字符串 */
     private final StringRedisTemplate redisTemplate;
 
     /**

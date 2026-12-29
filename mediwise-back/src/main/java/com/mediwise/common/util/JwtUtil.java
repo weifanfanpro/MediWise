@@ -29,6 +29,7 @@ public class JwtUtil {
     /** HS256 要求密钥至少 256 位（32 字节），低于此值 jjwt 会直接抛异常 */
     private static final int MIN_SECRET_BYTES = 32;
 
+    /** JWT HS256 对称签名密钥（配置项 {@code mediwise.jwt.secret}，启动时强制校验不少于 32 字节） */
     @Value("${mediwise.jwt.secret}")
     private String secret;
 

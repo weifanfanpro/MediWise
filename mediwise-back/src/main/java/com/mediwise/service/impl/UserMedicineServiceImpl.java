@@ -28,8 +28,8 @@ import java.util.List;
 import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 
 /**
- * {@inheritDoc}
- * <p>实现：药箱条目与关联药档的增删改查，删除时级联提醒与日志。</p>
+ * 用户药箱条目与关联药档管理服务实现。
+ * <p>实现：药箱条目与关联药档的增删改查，删除时级联清理提醒与日志。</p>
  *
  * @author mediwise
  * @date 2026/12/10
@@ -38,13 +38,25 @@ import static com.mediwise.common.exception.ExceptionMessageConstants.*;
 @RequiredArgsConstructor
 public class UserMedicineServiceImpl implements UserMedicineService {
 
+    /** 用户药箱条目表数据访问器。 */
     private final UserMedicineMapper userMedicineMapper;
+    /** 提醒计划表数据访问器，删除药箱条目时级联清理。 */
     private final ReminderMapper reminderMapper;
+    /** 服药打卡日志表数据访问器，删除提醒前级联清理。 */
     private final ReminderLogMapper reminderLogMapper;
+    /** 家庭关系服务，负责归属解析与家人绑定关系校验。 */
     private final FamilyService familyService;
+    /** 药品档案服务，维护 medicines 表扫药/手动录入档案。 */
     private final MedicineService medicineService;
+    /** 平台药品库数据访问器。 */
     private final MedicineLibraryMapper medicineLibraryMapper;
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：加载平台药品库记录并映射为 AddMedicineRequest（商品名为空时取通用名，规则摘要回落用量摘要），
+     * 再委托 {@link #add(String, AddMedicineRequest)} 执行去重与药箱写入，全程在同一事务内。</p>
+     * @throws BizException 药品库记录不存在（{@code LIBRARY_MEDICINE_NOT_FOUND}）或商品名与通用名均为空（{@code MEDICINE_NAME_EMPTY}）时抛出
+     */
     @Override
     @Transactional
     public UserMedicine addFromLibrary(String userId, Long libraryId) {
@@ -72,6 +84,13 @@ public class UserMedicineServiceImpl implements UserMedicineService {
         return add(userId, req);
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：先通过家庭服务解析归属用户 ownerUserId（targetUserId 非本人时校验已绑定家人）；按 owner+medicineId 或 owner+name 去重，
+     * 命中去重直接返回已有条目；未传 medicineId 时先创建 medicines 药档再写入药箱条目（记录 owner 与实际操作人 actor），
+     * 规则文本为空时依次回落用量摘要和默认提示文案。</p>
+     * @throws BizException 目标用户无家庭代管权限时由家庭服务抛出
+     */
     @Override
     @Transactional
     public UserMedicine add(String userId, AddMedicineRequest request) {
@@ -127,6 +146,9 @@ public class UserMedicineServiceImpl implements UserMedicineService {
 
     /**
      * 将手动录入请求映射为 medicines 表实体（空串视为未填）。
+     *
+     * @param request 添加药品请求
+     * @return 待插入的药品档案实体
      */
     private Medicine buildMedicineArchive(AddMedicineRequest request) {
         Medicine medicine = new Medicine();
@@ -145,14 +167,31 @@ public class UserMedicineServiceImpl implements UserMedicineService {
         return medicine;
     }
 
+    /**
+     * 字符串去空白并将空白串归一化为 null。
+     *
+     * @param value 原始字符串，可为 null
+     * @return 去首尾空白后的非空字符串，空白时返回 null
+     */
     private static String blankToNull(String value) {
         return StringUtils.hasText(value) ? value.trim() : null;
     }
 
+    /**
+     * 字符串去空白并将 null/空白串归一化为空串。
+     *
+     * @param value 原始字符串，可为 null
+     * @return 去首尾空白后的字符串，空白时返回 {@code ""}
+     */
     private static String blankToEmpty(String value) {
         return StringUtils.hasText(value) ? value.trim() : "";
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：解析归属用户后按创建时间倒序返回其药箱列表。</p>
+     * @throws BizException 代查目标用户非本人且未绑定家人时由家庭服务抛出
+     */
     @Override
     public List<UserMedicine> list(String userId, String targetUserId) {
         String ownerUserId = familyService.resolveOwnerUserId(userId, targetUserId);
@@ -162,6 +201,11 @@ public class UserMedicineServiceImpl implements UserMedicineService {
                         .orderByDesc(UserMedicine::getCreatedAt));
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：纯主键查询，不做归属校验。</p>
+     * @throws BizException 药箱条目不存在（{@code MEDICINE_NOT_FOUND}）时抛出
+     */
     @Override
     public UserMedicine getById(Long id) {
         UserMedicine medicine = userMedicineMapper.selectById(id);
@@ -171,6 +215,11 @@ public class UserMedicineServiceImpl implements UserMedicineService {
         return medicine;
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：非本人且 owner 非空时校验是否为已绑定家人（只读场景家人可查看）。</p>
+     * @throws BizException 药箱条目不存在或无家庭查看权限时抛出
+     */
     @Override
     public UserMedicine getById(String userId, Long id) {
         UserMedicine medicine = getById(id);
@@ -182,6 +231,11 @@ public class UserMedicineServiceImpl implements UserMedicineService {
         return medicine;
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：复用带归属校验的查询；关联 medicines 药档若已被删除（抛 BizException）则忽略并仅返回药箱基础信息。</p>
+     * @throws BizException 药箱条目不存在或无查看权限时抛出
+     */
     @Override
     public UserMedicineDetailVO getDetail(String userId, Long id) {
         UserMedicine um = getById(userId, id);
@@ -196,6 +250,12 @@ public class UserMedicineServiceImpl implements UserMedicineService {
         return toDetailVO(um, archive);
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：仅允许 owner 本人修改（家人不可代改）；不可量化时清空余量文本。同步逻辑：无 medicineId 时新建 medicines 药档并回填关联，
+     * 有 medicineId 时更新对应药档字段；最后更新药箱条目并返回聚合详情。</p>
+     * @throws BizException 药箱条目不存在或无修改权限（{@code PERMISSION_MODIFY_MEDICINE}）时抛出
+     */
     @Override
     @Transactional
     public UserMedicineDetailVO update(String userId, Long id, UpdateUserMedicineRequest request) {
@@ -254,7 +314,13 @@ public class UserMedicineServiceImpl implements UserMedicineService {
         return toDetailVO(um, archive);
     }
 
-    /** 聚合药箱条目与药档。药档字段优先，空则回落药箱字段。 */
+    /**
+     * 聚合药箱条目与药档。药档字段优先，空则回落药箱字段。
+     *
+     * @param um      药箱条目实体
+     * @param archive 关联药品档案实体，可为 null
+     * @return 药箱详情出参
+     */
     private UserMedicineDetailVO toDetailVO(UserMedicine um, Medicine archive) {
         return UserMedicineDetailVO.builder()
                 .id(um.getId())
@@ -281,6 +347,13 @@ public class UserMedicineServiceImpl implements UserMedicineService {
                 .build();
     }
 
+    /**
+     * 优先返回第一个非空白字符串（去首尾空白），均为空白时返回 null。
+     *
+     * @param primary  优先取值
+     * @param fallback 兜底取值
+     * @return 首个非空白字符串或 null
+     */
     private static String firstNonBlank(String primary, String fallback) {
         if (StringUtils.hasText(primary)) {
             return primary.trim();
@@ -291,6 +364,12 @@ public class UserMedicineServiceImpl implements UserMedicineService {
         return null;
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：仅允许 owner 本人删除；事务内先查出关联的全部提醒并逐个删除打卡日志，再删除提醒，最后删除药箱条目本身。
+     * 注意：不删除共享的 medicines 药档记录。</p>
+     * @throws BizException 药箱条目不存在或无删除权限（{@code PERMISSION_DELETE_MEDICINE}）时抛出
+     */
     @Override
     @Transactional
     public void delete(String userId, Long id) {
@@ -299,6 +378,7 @@ public class UserMedicineServiceImpl implements UserMedicineService {
             throw new BizException(PERMISSION_DELETE_MEDICINE);
         }
 
+        // 先级联删除打卡日志，再删提醒，最后删药箱条目，保证无外键悬空
         List<Reminder> reminders = reminderMapper.selectList(
                 new LambdaQueryWrapper<Reminder>()
                         .eq(Reminder::getUserMedicineId, id));

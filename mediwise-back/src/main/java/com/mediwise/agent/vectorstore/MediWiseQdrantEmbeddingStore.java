@@ -37,10 +37,22 @@ import java.util.Map;
  */
 public class MediWiseQdrantEmbeddingStore extends QdrantEmbeddingStore {
 
+    /** Qdrant gRPC 客户端，用于直接执行检索请求。 */
     private final QdrantClient client;
+
+    /** Qdrant collection 名称。 */
     private final String collectionName;
+
+    /** 正文在 Qdrant payload 中对应的键名（固定为 doc_content）。 */
     private final String payloadTextKey;
 
+    /**
+     * 构造兼容历史 payload 的 Qdrant 向量存储。
+     *
+     * @param client         Qdrant gRPC 客户端
+     * @param collectionName Qdrant collection 名称
+     * @param payloadTextKey 正文所在的 payload 键名
+     */
     public MediWiseQdrantEmbeddingStore(QdrantClient client, String collectionName, String payloadTextKey) {
         super(client, collectionName, payloadTextKey);
         this.client = client;
@@ -48,6 +60,14 @@ public class MediWiseQdrantEmbeddingStore extends QdrantEmbeddingStore {
         this.payloadTextKey = payloadTextKey;
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：直接调用 Qdrant gRPC searchAsync，不返回向量本身；score 使用服务端原生 cosine 相似度，
+     * 不再做 {@code (cos+1)/2} 归一化，minScore 直接作为服务端 score_threshold。返回 payload 时布尔值转字符串、
+     * 空值与非白名单类型跳过，正文为空白的片段直接丢弃。</p>
+     *
+     * @throws RuntimeException 检索被中断或 Qdrant gRPC 调用异常时抛出（中断时会恢复当前线程中断标记）
+     */
     @Override
     public EmbeddingSearchResult<TextSegment> search(EmbeddingSearchRequest request) {
         SearchPoints.Builder builder = SearchPoints.newBuilder()
@@ -65,6 +85,7 @@ public class MediWiseQdrantEmbeddingStore extends QdrantEmbeddingStore {
         try {
             results = client.searchAsync(builder.build()).get();
         } catch (InterruptedException e) {
+            // 恢复中断状态，避免吞掉上层取消/关闭信号
             Thread.currentThread().interrupt();
             throw new RuntimeException(e);
         } catch (Exception e) {
@@ -81,6 +102,7 @@ public class MediWiseQdrantEmbeddingStore extends QdrantEmbeddingStore {
                 continue;
             }
             Metadata metadata = toSafeMetadata(payload, payloadTextKey);
+            // Qdrant 点 ID 兼容 UUID 字符串与整数两种形式
             String id = point.getId().hasUuid()
                     ? point.getId().getUuid()
                     : String.valueOf(point.getId().getNum());
@@ -90,7 +112,14 @@ public class MediWiseQdrantEmbeddingStore extends QdrantEmbeddingStore {
         return new EmbeddingSearchResult<>(matches);
     }
 
-    /** 将 Qdrant payload 转换为符合 LangChain4j Metadata 类型约束的 Metadata（布尔转字符串，忽略空值）。 */
+    /**
+     * 将 Qdrant payload 转换为符合 LangChain4j Metadata 类型约束的 Metadata。
+     * 布尔值与嵌套 struct/list 转为字符串，忽略空值、空白键及正文键，避免 LC4J Metadata 构造报错。
+     *
+     * @param payload Qdrant 点原始 payload
+     * @param textKey 正文所在的 payload 键名（该键内容已放入 TextSegment 正文，不再重复放入 metadata）
+     * @return 符合类型约束的 Metadata 实例
+     */
     static Metadata toSafeMetadata(Map<String, Value> payload, String textKey) {
         Map<String, Object> safe = new HashMap<>();
         for (Map.Entry<String, Value> entry : payload.entrySet()) {
@@ -115,15 +144,24 @@ public class MediWiseQdrantEmbeddingStore extends QdrantEmbeddingStore {
         return new Metadata(safe);
     }
 
-    /** 将 LangChain4j Filter 转换为 Qdrant Filter（支持等值/不等值与 AND/OR 嵌套）。 */
+    /**
+     * 将 LangChain4j Filter 递归转换为 Qdrant Filter：Or 映射为 should、And 映射为 must，
+     * 其余叶子条件放入 must。
+     *
+     * @param filter LangChain4j 元数据过滤条件
+     * @return Qdrant gRPC 过滤条件
+     * @throws IllegalArgumentException 叶子节点为不支持的过滤类型时抛出
+     */
     static io.qdrant.client.grpc.Points.Filter toQdrantFilter(Filter filter) {
         if (filter instanceof Or or) {
+            // OR 逻辑映射为 Qdrant should 子句
             return io.qdrant.client.grpc.Points.Filter.newBuilder()
                     .addShould(ConditionFactory.filter(toQdrantFilter(or.left())))
                     .addShould(ConditionFactory.filter(toQdrantFilter(or.right())))
                     .build();
         }
         if (filter instanceof And and) {
+            // AND 逻辑映射为 Qdrant must 子句
             return io.qdrant.client.grpc.Points.Filter.newBuilder()
                     .addMust(ConditionFactory.filter(toQdrantFilter(and.left())))
                     .addMust(ConditionFactory.filter(toQdrantFilter(and.right())))
@@ -134,6 +172,14 @@ public class MediWiseQdrantEmbeddingStore extends QdrantEmbeddingStore {
                 .build();
     }
 
+    /**
+     * 将叶子过滤条件转换为 Qdrant Condition。
+     * 当前实现中 IsEqualTo 与 IsNotEqualTo 均映射为 matchKeyword 条件，比较值统一转为字符串。
+     *
+     * @param filter 叶子过滤条件
+     * @return Qdrant 过滤 Condition
+     * @throws IllegalArgumentException 非 IsEqualTo / IsNotEqualTo 类型时抛出
+     */
     private static Condition toLeafCondition(Filter filter) {
         if (filter instanceof IsEqualTo eq) {
             return ConditionFactory.matchKeyword(eq.key(), String.valueOf(eq.comparisonValue()));

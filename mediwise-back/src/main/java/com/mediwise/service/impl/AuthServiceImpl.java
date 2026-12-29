@@ -51,11 +51,16 @@ public class AuthServiceImpl implements AuthService {
     /** 账号状态：禁用，禁止登录但保留数据 */
     private static final String STATUS_DISABLED = "disabled";
 
+    /** 用户表 Mapper：按 account 查询/插入用户并更新登录时间 */
     private final UserMapper userMapper;
+    /** 积分钱包 Mapper：注册建号时同步写入初始积分钱包 */
     private final UserPointsWalletMapper pointsWalletMapper;
+    /** JWT 工具：负责 token 的签名生成与有效期声明 */
     private final JwtUtil jwtUtil;
+    /** Redis 工具：写入当前唯一有效的登录 token，支撑单点登录互踢 */
     private final RedisUtil redisUtil;
 
+    /** token 有效期，单位秒；同时用于 JWT 过期声明、Redis TTL 与响应 expiresIn */
     @Value("${mediwise.jwt.expiration}")
     private long expiration;
 
@@ -130,6 +135,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public String refreshToken(String accountId) {
         String token = jwtUtil.generateToken(accountId);
+        // 覆盖 Redis 单会话记录并续满有效期，旧 token 即使 JWT 签名未过期也无法再通过拦截器比对
         redisUtil.set(REDIS_TOKEN_PREFIX + accountId, token, expiration, TimeUnit.SECONDS);
         return token;
     }
@@ -177,6 +183,7 @@ public class AuthServiceImpl implements AuthService {
         user.setPasswordHash(passwordHash);
         user.setNickName(nickName != null && !nickName.isBlank() ? nickName : defaultNickName);
         user.setAvatarUrl(avatarUrl != null ? avatarUrl : "");
+        // 默认性别 0（未设置），初始状态 active 可直接登录
         user.setGender(0);
         user.setStatus(STATUS_ACTIVE);
         user.setCreatedAt(now);

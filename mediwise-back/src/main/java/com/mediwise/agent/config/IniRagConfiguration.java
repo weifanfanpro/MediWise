@@ -31,6 +31,12 @@ public class IniRagConfiguration {
     /** 与历史向量数据一致的正文 payload 键名，保持不变以兼容存量向量数据。 */
     private static final String PAYLOAD_TEXT_KEY = "doc_content";
 
+    /**
+     * 创建 Qdrant gRPC 客户端 Bean，容器关闭时自动调用 {@link QdrantClient#close()} 释放连接。
+     *
+     * @param agentProperties Agent 连接配置（读取 host、grpcPort、useTls、apiKey）
+     * @return Qdrant gRPC 客户端实例
+     */
     @Bean(destroyMethod = "close")
     public QdrantClient iniQdrantClient(AgentProperties agentProperties) {
         AgentProperties.Qdrant q = agentProperties.getQdrant();
@@ -43,6 +49,14 @@ public class IniRagConfiguration {
         return new QdrantClient(grpc.build());
     }
 
+    /**
+     * 创建 OpenAI 兼容协议的 EmbeddingModel，并包装为固定维度模型供 Qdrant 建库使用。
+     * <p>注意：硅基流动 BAAI/bge-m3 不支持请求体 dimensions 参数，此处刻意不设置该参数。</p>
+     *
+     * @param agentProperties Agent 配置（读取 embedding 的 apiKey、baseUrl、model、dimensions）
+     * @return 固定维度的 EmbeddingModel 实例
+     * @throws IllegalStateException RAG 已启用但未配置 embedding.api-key 或 embedding.base-url 时抛出，阻止带病启动
+     */
     @Bean
     public EmbeddingModel iniEmbeddingModel(AgentProperties agentProperties) {
         AgentProperties.Embedding emb = agentProperties.getEmbedding();
@@ -65,6 +79,15 @@ public class IniRagConfiguration {
         return new FixedDimensionEmbeddingModel(raw, emb.getDimensions());
     }
 
+    /**
+     * 创建面向健康知识的向量存储 Bean，按需先检查并初始化 Qdrant collection。
+     * <p>destroyMethod 置空：底层 QdrantClient 由 {@link #iniQdrantClient} 统一管理生命周期，避免重复关闭。</p>
+     *
+     * @param iniQdrantClient     Qdrant gRPC 客户端
+     * @param iniEmbeddingModel   固定维度 EmbeddingModel（提供 collection 向量维度）
+     * @param agentProperties     Agent 配置（读取 collectionName 与 initializeSchema）
+     * @return 兼容历史 payload 的向量存储实例
+     */
     @Bean(destroyMethod = "")
     public EmbeddingStore<TextSegment> iniMedicineEmbeddingStore(QdrantClient iniQdrantClient,
                                                                  EmbeddingModel iniEmbeddingModel,
@@ -77,6 +100,14 @@ public class IniRagConfiguration {
         return new MediWiseQdrantEmbeddingStore(iniQdrantClient, collection, PAYLOAD_TEXT_KEY);
     }
 
+    /**
+     * 检查指定 collection 是否存在，不存在则按 cosine 距离与指定维度创建。
+     * <p>初始化失败仅记录 warn 日志、不向上抛出，避免 Qdrant 暂时离线导致整个应用启动失败。</p>
+     *
+     * @param client      Qdrant gRPC 客户端
+     * @param collection  collection 名称
+     * @param dimension   向量维度
+     */
     private void ensureCollection(QdrantClient client, String collection, int dimension) {
         try {
             Boolean exists = client.collectionExistsAsync(collection).get();
@@ -92,7 +123,13 @@ public class IniRagConfiguration {
         }
     }
 
-    /** LangChain4j 会在 baseUrl 后拼接 /embeddings，OpenAI 兼容服务需补齐 /v1。 */
+    /**
+     * 规范化 OpenAI 兼容服务根地址：去除末尾斜杠并补齐 {@code /v1} 后缀
+     * （LangChain4j 会在 baseUrl 后直接拼接 /embeddings）。
+     *
+     * @param raw 配置的原始 baseUrl
+     * @return 去除尾部斜杠且以 /v1 结尾的根地址
+     */
     private static String normalizeBaseUrl(String raw) {
         String base = raw.trim();
         while (base.endsWith("/")) {

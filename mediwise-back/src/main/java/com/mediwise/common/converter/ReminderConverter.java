@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
  */
 public final class ReminderConverter {
 
+    /** 工具类禁止实例化。 */
     private ReminderConverter() {
     }
 

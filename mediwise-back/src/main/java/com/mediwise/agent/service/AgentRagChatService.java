@@ -41,9 +41,16 @@ public class AgentRagChatService {
                     .or(metadataKey("kb_type").isEqualTo("symptom_qa"))
                     .or(metadataKey("kb_type").isEqualTo("drug_label_pdf"));
 
+    /** Agent 总开关与 RAG 阈值/topK 配置。 */
     private final AgentProperties agentProperties;
+
+    /** 人设与 RAG 回答约束等提示词模板。 */
     private final AgentPromptProperties promptProperties;
+
+    /** 向量存储提供者；RAG 未启用或向量库未装配时可能无实例。 */
     private final ObjectProvider<EmbeddingStore<TextSegment>> embeddingStoreProvider;
+
+    /** Embedding 模型提供者；RAG 未启用或未配置时可能无实例。 */
     private final ObjectProvider<EmbeddingModel> embeddingModelProvider;
 
     /**
@@ -113,6 +120,7 @@ public class AgentRagChatService {
         for (EmbeddingMatch<TextSegment> match : hits) {
             TextSegment segment = match.embedded();
             Map<String, Object> meta = metaMap(segment);
+            // 标题优先取 title，兼容历史药品向量中的 drug_name / trade_name 字段
             String title = firstText(meta, "title", "drug_name", "trade_name");
             String kbType = firstText(meta, "kb_type");
             String source = firstText(meta, "source");
@@ -135,14 +143,32 @@ public class AgentRagChatService {
         return sb.toString().trim();
     }
 
+    /**
+     * 判断 RAG 是否可用（用于外部调用前快速判断）。
+     *
+     * @return true 表示 Agent 总开关与 RAG 开关均已开启
+     */
     public boolean isRagEnabled() {
         return isAvailable();
     }
 
+    /**
+     * 判断 Agent 总开关与 RAG 开关是否同时开启。
+     *
+     * @return 同时开启返回 true
+     */
     private boolean isAvailable() {
         return agentProperties.isEnabled() && agentProperties.getRag().isEnabled();
     }
 
+    /**
+     * 执行非结构化知识库向量检索（不做异常兜底，由上层调用方捕获并降级）。
+     * 若 contextHint 非空则拼在检索 query 前部；若向量存储或模型 Bean 未装配则返回空列表。
+     *
+     * @param userQuery   用户检索问题
+     * @param contextHint 可选上下文提示（拼入检索 query）
+     * @return 命中的向量匹配列表，无命中或依赖未装配时返回空列表
+     */
     private List<EmbeddingMatch<TextSegment>> similaritySearch(String userQuery, String contextHint) {
         AgentProperties.Rag rag = agentProperties.getRag();
         String query = StringUtils.hasText(contextHint)
@@ -151,6 +177,7 @@ public class AgentRagChatService {
 
         EmbeddingStore<TextSegment> store = embeddingStoreProvider.getIfAvailable();
         EmbeddingModel model = embeddingModelProvider.getIfAvailable();
+        // 向量库或模型未装配（如 RAG 开启但 Bean 初始化失败）时按未命中降级
         if (store == null || model == null) {
             return List.of();
         }
@@ -165,6 +192,12 @@ public class AgentRagChatService {
         return store.search(request).matches();
     }
 
+    /**
+     * 拼装完整 system prompt：人设 +（RAG 回答约束与检索片段上下文，或无命中兜底说明）。
+     *
+     * @param hits 检索命中的向量匹配项，可为空或空列表
+     * @return 拼接并去除首尾空白后的 system 文本
+     */
     private String buildSystemPrompt(List<EmbeddingMatch<TextSegment>> hits) {
         StringBuilder sb = new StringBuilder();
         appendBlock(sb, promptProperties.getPersona());
@@ -177,6 +210,13 @@ public class AgentRagChatService {
         return sb.toString().trim();
     }
 
+    /**
+     * 按给定键顺序取元数据中的首个非空白值。
+     *
+     * @param meta 元数据键值对
+     * @param keys 候选键名，按优先级排列
+     * @return 首个非空白值的字符串形式；均未命中返回空字符串
+     */
     private static String firstText(Map<String, Object> meta, String... keys) {
         for (String key : keys) {
             Object v = meta.get(key);
@@ -187,10 +227,22 @@ public class AgentRagChatService {
         return "";
     }
 
+    /**
+     * 安全提取 TextSegment 的元数据 Map。
+     *
+     * @param segment 文本片段，可为 null
+     * @return 元数据 Map；segment 或 metadata 为 null 时返回空 Map
+     */
     private static Map<String, Object> metaMap(TextSegment segment) {
         return segment != null && segment.metadata() != null ? segment.metadata().toMap() : Map.of();
     }
 
+    /**
+     * 向 StringBuilder 追加非空白文本块并补两个换行（段落分隔），空白文本直接忽略。
+     *
+     * @param sb   目标 StringBuilder
+     * @param text 待追加的文本块，可为 null 或空白
+     */
     private static void appendBlock(StringBuilder sb, String text) {
         if (!StringUtils.hasText(text)) {
             return;
@@ -204,13 +256,25 @@ public class AgentRagChatService {
      * @param skipped      true 表示未使用知识库（调用方应回退旧 prompt）
      * @param systemPrompt 拼装后的 system 内容；skipped 时为 null
      * @param hitCount     检索命中条数
+     * @author mediwise
+     * @date 2026/12/29
      */
     public record AugmentResult(boolean skipped, String systemPrompt, int hitCount) {
 
+        /**
+         * 构造未启用知识库增强的降级结果。
+         *
+         * @return skipped=true、systemPrompt=null、hitCount=0 的结果
+         */
         public static AugmentResult inactive() {
             return new AugmentResult(true, null, 0);
         }
 
+        /**
+         * 判断本次增强是否实际产出了可用的 system prompt。
+         *
+         * @return 未跳过且 systemPrompt 非空白时返回 true
+         */
         public boolean used() {
             return !skipped && StringUtils.hasText(systemPrompt);
         }

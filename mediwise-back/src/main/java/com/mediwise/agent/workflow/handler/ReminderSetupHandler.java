@@ -40,29 +40,61 @@ import java.util.stream.Collectors;
 @Component
 public class ReminderSetupHandler implements WorkflowHandler {
 
+    /** 用药提醒在状态存储中的场景标识 */
     public static final String SCENE = "reminder";
 
+    /** 匹配工具返回的创建计划二次确认协议头及 JSON 对象 */
     private static final Pattern PLAN_PATTERN =
             Pattern.compile("\\[\\[REMINDER_PLAN_CONFIRM\\]\\]\\s*(\\{[\\s\\S]*\\})");
+    /** 匹配工具返回的删除提醒二次确认协议头及 JSON 对象 */
     private static final Pattern DELETE_PATTERN =
             Pattern.compile("\\[\\[REMINDER_DELETE_CONFIRM\\]\\]\\s*(\\{[\\s\\S]*\\})");
+    /** 匹配工具返回的提醒时间选择卡片协议头及 JSON 对象 */
     private static final Pattern TIME_PATTERN =
             Pattern.compile("\\[\\[REMINDER_TIME_PICK\\]\\]\\s*(\\{[\\s\\S]*\\})");
 
+    /** 工作流状态存储，保存待确认的创建/修改计划或待确认删除的提醒 ID */
     private final WorkflowStateStore stateStore;
+    /** 板块公共固定回复、快捷选项、落库与限流能力 */
     private final WorkflowHandlerSupport support;
+    /** 提醒确认/取消按钮文案及状态有效期配置 */
     private final com.mediwise.agent.workflow.WorkflowProperties workflowProperties;
+    /** 工作流追踪服务，记录计划提议、确认及删除执行结果 */
     private final com.mediwise.agent.workflow.WorkflowTraceService traceService;
+    /** 运行时提示词配置，优先提供提醒 Agent 系统指令 */
     private final AgentPromptProperties promptProperties;
+    /** 用户药箱 Mapper，供提醒工具查询药箱药品 */
     private final UserMedicineMapper userMedicineMapper;
+    /** 提醒 Mapper，供提醒工具查询提醒和校验归属 */
     private final ReminderMapper reminderMapper;
+    /** 提醒领域服务，执行确认后的创建计划与删除操作 */
     private final ReminderService reminderService;
+    /** 会话消息服务，提供最近历史消息供提醒 Agent 恢复上下文 */
     private final com.mediwise.agent.workflow.ConversationMessageService conversationMessageService;
+    /** 用户药箱服务，供工具从药品库自动加药及修改药箱数据 */
     private final com.mediwise.service.UserMedicineService userMedicineService;
+    /** 药品名索引服务，用于补充卡片入口对应的药名提示 */
     private final com.mediwise.agent.workflow.service.MedicineNameIndexService medicineNameIndexService;
+    /** 工作流专用大模型客户端（Bean 名 {@code workflowAgentChatModel}），供提醒工具 Agent 推理 */
     @Qualifier("workflowAgentChatModel")
     private final OpenAiChatModel agentChatModel;
 
+    /**
+     * 构造用药提醒处理器并注入状态、输出、配置、追踪、药箱、提醒及模型依赖。
+     *
+     * @param stateStore                 工作流状态存储
+     * @param support                    处理器公共能力
+     * @param workflowProperties         工作流配置
+     * @param traceService               工作流追踪服务
+     * @param promptProperties           Agent 提示词配置
+     * @param userMedicineMapper         用户药箱 Mapper
+     * @param reminderMapper             提醒 Mapper
+     * @param reminderService            提醒领域服务
+     * @param conversationMessageService 会话消息服务
+     * @param userMedicineService        用户药箱服务
+     * @param medicineNameIndexService   药品名索引服务
+     * @param agentChatModel             工作流专用聊天模型
+     */
     public ReminderSetupHandler(WorkflowStateStore stateStore,
                                 WorkflowHandlerSupport support,
                                 com.mediwise.agent.workflow.WorkflowProperties workflowProperties,
@@ -89,11 +121,21 @@ public class ReminderSetupHandler implements WorkflowHandler {
         this.agentChatModel = agentChatModel;
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：固定声明用药提醒意图。</p>
+     */
     @Override
     public ChatIntent intent() {
         return ChatIntent.REMINDER_SETUP;
     }
 
+    /**
+     * {@inheritDoc}
+     * <p>实现：先尝试处理待确认创建或删除状态；未消费当前消息时运行 LangChain4j 工具 Agent，
+     * 解析其回复中的时间选择、删除确认、计划确认协议标记并转为快捷回复卡片，其余文本直接固定回复。
+     * 所有分支均返回 {@code handled=true}，不由主模型链路再次生成回答。</p>
+     */
     @Override
     public ChatWorkflowDispatcher.RouteResult handle(HandlerContext context) {
         String pending = stateStore.get(SCENE, context.sessionId());
@@ -104,6 +146,7 @@ public class ReminderSetupHandler implements WorkflowHandler {
             }
         }
 
+        // Agent 可能返回协议标记，按时间选择、删除确认、创建确认的优先级解析为前端交互卡片
         String reply = runAgent(context);
         Matcher timeMatcher = TIME_PATTERN.matcher(reply == null ? "" : reply);
         if (timeMatcher.find()) {
@@ -123,6 +166,13 @@ public class ReminderSetupHandler implements WorkflowHandler {
         return new ChatWorkflowDispatcher.RouteResult(true, null, List.of(), null);
     }
 
+    /**
+     * 处理创建/修改计划确认协议：若携带 error 则直接提示错误；否则将待执行请求写入状态并发送确认、重填、取消选项。
+     *
+     * @param context  请求上下文
+     * @param planJson 协议标记后的 JSON 字符串（含 summary 与 request，或 error）
+     * @return 始终返回 {@code handled=true} 的路由结果
+     */
     private ChatWorkflowDispatcher.RouteResult askConfirm(HandlerContext context, String planJson) {
         JSONObject plan = JSONUtil.parseObj(planJson);
         String error = plan.getStr("error");
@@ -155,7 +205,13 @@ public class ReminderSetupHandler implements WorkflowHandler {
         return new ChatWorkflowDispatcher.RouteResult(true, null, List.of(), null);
     }
 
-    /** 时间选择卡片：用可点选选项代替让用户打字输入时间。 */
+    /**
+     * 发送时间选择卡片：用可点选选项代替让用户打字输入时间，不在此处写入确认状态。
+     *
+     * @param context     请求上下文
+     * @param payloadJson 含 medicineName、frequency 和 options 数组的 JSON 字符串
+     * @return 始终返回 {@code handled=true} 的路由结果
+     */
     private ChatWorkflowDispatcher.RouteResult askTimePick(HandlerContext context, String payloadJson) {
         JSONObject payload = JSONUtil.parseObj(payloadJson);
         String medicineName = payload.getStr("medicineName", "");
@@ -180,6 +236,13 @@ public class ReminderSetupHandler implements WorkflowHandler {
         return new ChatWorkflowDispatcher.RouteResult(true, null, List.of(), null);
     }
 
+    /**
+     * 保存待删除提醒 ID 和摘要到状态，并发送确认删除/取消删除选项；真正删除仅在用户确认后执行。
+     *
+     * @param context     请求上下文
+     * @param payloadJson 含 reminderId 与 summary 的 JSON 字符串
+     * @return 始终返回 {@code handled=true} 的路由结果
+     */
     private ChatWorkflowDispatcher.RouteResult askDeleteConfirm(HandlerContext context, String payloadJson) {
         JSONObject payload = JSONUtil.parseObj(payloadJson);
         Long reminderId = payload.getLong("reminderId");
@@ -204,6 +267,15 @@ public class ReminderSetupHandler implements WorkflowHandler {
         return new ChatWorkflowDispatcher.RouteResult(true, null, List.of(), null);
     }
 
+    /**
+     * 处理提醒确认轮：对删除确认执行归属校验后的删除，对创建确认调用计划创建服务。
+     * <p>创建失败时保留待确认状态以便用户回复确认重试；取消时清除状态。非确认且非取消的输入会清除待确认状态并返回 null，
+     * 由 {@link #handle(HandlerContext)} 将本条输入作为新指令交给提醒 Agent。</p>
+     *
+     * @param context    请求上下文
+     * @param pendingRaw 状态存储中的提醒确认 JSON
+     * @return 已完整处理时返回 {@code handled=true} 结果；未消费当前消息时返回 null
+     */
     private ChatWorkflowDispatcher.RouteResult resolveConfirm(HandlerContext context, String pendingRaw) {
         String text = context.message();
         com.mediwise.agent.workflow.state.WorkflowState.ReminderState pending =
@@ -213,6 +285,7 @@ public class ReminderSetupHandler implements WorkflowHandler {
             String deleteCancel = workflowProperties.getReminderDeleteCancelOption();
             if (text.equals(deleteConfirm)) {
                 try {
+                    // 删除服务按 userId 校验提醒归属；失败时保留状态以便用户重试或取消
                     reminderService.delete(context.userId(), pending.reminderId);
                     stateStore.delete(SCENE, context.sessionId());
                     traceService.event(context.userId(), context.sessionId(), "REMINDER_SETUP",
@@ -265,6 +338,7 @@ public class ReminderSetupHandler implements WorkflowHandler {
             }
             return new ChatWorkflowDispatcher.RouteResult(true, null, List.of(), null);
         }
+        // 非确认回复结束当前确认态，避免过期确认被后续闲聊误触发
         stateStore.delete(SCENE, context.sessionId());
         if (text.equals(cancel)) {
             support.sendFixedReply(context.userId(), context.session(), context.request(), context.emitter(),
@@ -276,6 +350,14 @@ public class ReminderSetupHandler implements WorkflowHandler {
         return null;
     }
 
+    /**
+     * 运行基于 LangChain4j 的提醒工具 Agent：每次尝试独立创建工具实例与 20 条窗口记忆，注入最近 10 条会话历史，
+     * 最多尝试 2 次。失败或模型返回空文本时返回降级文案，不将内部异常直接抛给 SSE 主链路。
+     * <p>工具均以当前会话所属用户 ID 构造，药箱与提醒操作限定在当前用户数据范围内。</p>
+     *
+     * @param context 请求上下文
+     * @return Agent 回复文本（可能包含待解析的协议标记）或面向用户的降级提示
+     */
     private String runAgent(HandlerContext context) {
         AiChatSession session = context.session();
         String message = context.request().getMessage();
@@ -291,6 +373,7 @@ public class ReminderSetupHandler implements WorkflowHandler {
                         ? promptProperties.getWorkflowReminderSystem()
                         : DEFAULT_REMINDER_SYSTEM;
                 if (context.request().getLibraryId() != null) {
+                    // 药品卡片入口补充 libraryId 上下文：药箱缺药时指示 Agent 自动入库药箱后继续设置
                     String drugName = "";
                     var libs = medicineNameIndexService.search(message, 1);
                     if (!libs.isEmpty()) {
@@ -322,6 +405,13 @@ public class ReminderSetupHandler implements WorkflowHandler {
                 + "如果是刚点药品卡片进入，也可以先在「药箱」里确认药品后重新发起。";
     }
 
+    /**
+     * 将当前会话最近 10 条历史消息（按时间正序）注入 Agent 记忆；仅接收 role 为 user 或 assistant 且内容非空的记录。
+     * 历史读取或解析失败时仅记录告警，不阻断本轮 Agent 调用。
+     *
+     * @param session 当前会话
+     * @param memory  待填充的聊天记忆窗口
+     */
     private void seedMemory(AiChatSession session, MessageWindowChatMemory memory) {
         try {
             var arr = conversationMessageService.modelHistory(session.getId(), 10);
@@ -343,6 +433,7 @@ public class ReminderSetupHandler implements WorkflowHandler {
         }
     }
 
+    /** 默认提醒 Agent 系统提示词：约束一次一问、先查药箱、时间卡片、计划二次确认及创建/删除边界 */
     private static final String DEFAULT_REMINDER_SYSTEM = """
             你是用药助手「依尼」的提醒设置专员，通过对话帮用户创建、查询、修改、删除用药提醒。规则：
             1. 一次只问一个缺失的信息，语气亲切简短，不要长篇大论；

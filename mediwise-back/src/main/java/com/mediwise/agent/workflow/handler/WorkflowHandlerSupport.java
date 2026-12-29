@@ -32,16 +32,39 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 public class WorkflowHandlerSupport {
 
+    /** 工作流配置，提供引导状态有效期等参数 */
     private final WorkflowProperties workflowProperties;
+    /** AI 模型配置，固定回复协议中的 model 字段取 DeepSeek 模型名 */
     private final AiProperties aiProperties;
+    /** Redis 工具，用于递增限流计数并设置首次计数过期时间 */
     private final RedisUtil redisUtil;
+    /** 会话 Mapper（当前类保留注入，消息落库由会话消息服务统一完成） */
     private final AiChatSessionMapper sessionMapper;
+    /** 会话消息服务，负责将一问一答及 UI 扩展双表落库 */
     private final com.mediwise.agent.workflow.ConversationMessageService conversationMessageService;
+    /** 药品库 Mapper，用于按主键或商品名查询药品图片 */
     private final MedicineLibraryMapper medicineLibraryMapper;
 
+    /**
+     * 快捷回复选项。
+     *
+     * @param label 展示给用户的选项文案
+     * @param value 用户点选后回传的值
+     * @author mediwise
+     * @date 2026/12/29
+     */
     public record Option(String label, String value) {
     }
 
+    /**
+     * 发送 {@code quick_reply} 命名事件；若发送异常则执行失败回调（通常用于清理待确认状态）并记录告警。
+     *
+     * @param emitter    SSE 输出通道
+     * @param cancelled  取消标记；已取消时直接跳过发送
+     * @param question   选项上方展示的问题文案
+     * @param options    可点选选项列表
+     * @param onFailure  发送失败后的补偿动作；可为 null
+     */
     public void sendQuickReply(ChatWorkflowDispatcher.WorkflowEmitter emitter,
                                AtomicBoolean cancelled,
                                String question,
@@ -61,6 +84,13 @@ public class WorkflowHandlerSupport {
         }
     }
 
+    /**
+     * 构建快捷回复协议负载，包含 question 与由 label/value 组成的 options 数组。
+     *
+     * @param question 问题文案
+     * @param options  选项列表
+     * @return 可直接序列化或随会话落库的 JSON 对象
+     */
     public JSONObject quickReplyPayload(String question, List<Option> options) {
         JSONArray arr = JSONUtil.createArray();
         for (Option o : options) {
@@ -69,7 +99,21 @@ public class WorkflowHandlerSupport {
         return JSONUtil.createObj().set("question", question).set("options", arr);
     }
 
-    /** 以 DeepSeek 协议格式下发一段固定文本并收尾，同时持久化问答和限流。 */
+    /**
+     * 以 DeepSeek 兼容协议下发一段固定文本并收尾，同时持久化问答和执行限流计数。
+     *
+     * @param userId          用户 ID（当前方法保留参数，落库归属由 session 决定）
+     * @param session         当前会话
+     * @param request         当前用户请求
+     * @param emitter         SSE 输出通道
+     * @param cancelled       取消标记；已取消时跳过各帧发送，但仍会执行收尾持久化与限流
+     * @param reqMsgId        用户请求消息 ID
+     * @param respMsgId       助手回复消息 ID
+     * @param text            固定回复正文
+     * @param rateKey         Redis 限流计数键
+     * @param rateCountBefore 递增前计数快照；null 时递增后设置 1 分钟过期
+     * @param beforeFinish    在 close 事件前执行的附加动作（如发送快捷回复）；可为 null
+     */
     public void sendFixedReply(String userId,
                                AiChatSession session,
                                AiChatSendRequest request,
@@ -85,6 +129,23 @@ public class WorkflowHandlerSupport {
                 text, rateKey, rateCountBefore, beforeFinish, null);
     }
 
+    /**
+     * 下发固定回复及可选持久化快捷回复负载，按 ready、响应片段、状态完成、会话更新、标题、close 顺序输出 SSE。
+     * <p>发送阶段异常仅记录日志并中断后续 SSE 帧，随后仍尝试持久化问答和递增 Redis 限流计数。</p>
+     *
+     * @param userId          用户 ID（当前方法保留参数，落库归属由 session 决定）
+     * @param session         当前会话
+     * @param request         当前用户请求，落库时取其原始 message
+     * @param emitter         SSE 输出通道
+     * @param cancelled       取消标记
+     * @param reqMsgId        用户请求消息 ID
+     * @param respMsgId       助手回复消息 ID
+     * @param text            固定回复正文
+     * @param rateKey         Redis 限流计数键
+     * @param rateCountBefore 递增前计数快照；null 时设置 1 分钟过期时间
+     * @param beforeFinish    在 quasi_status 完成前执行的回调；可为 null
+     * @param quickReply      随助手消息持久化的 UI 快捷回复负载；可为 null，本方法不直接发送该对象
+     */
     public void sendFixedReply(String userId,
                                AiChatSession session,
                                AiChatSendRequest request,
@@ -98,6 +159,7 @@ public class WorkflowHandlerSupport {
                                Runnable beforeFinish,
                                JSONObject quickReply) {
         try {
+            // ready 事件建立请求与响应消息 ID 的关联
             sendEvent(emitter, cancelled, "ready", JSONUtil.createObj()
                     .set("session_id", session.getId())
                     .set("request_message_id", reqMsgId)
@@ -105,6 +167,7 @@ public class WorkflowHandlerSupport {
                     .set("model_type", "default")
                     .toString());
 
+            // 构造 DeepSeek 风格的单片段 ASSISTANT 响应，模型名取配置值且关闭思考与联网标识
             JSONObject frag = JSONUtil.createObj()
                     .set("id", 1)
                     .set("type", "RESPONSE")
@@ -161,6 +224,7 @@ public class WorkflowHandlerSupport {
             }
         }
 
+        // 无论 SSE 发送是否中途异常，都记录本轮问答并计入限流，避免固定回复绕过配额
         persistExchange(session, request.getMessage(), text, quickReply);
         redisUtil.increment(rateKey);
         if (rateCountBefore == null) {
@@ -168,12 +232,25 @@ public class WorkflowHandlerSupport {
         }
     }
 
-    /** 通过双表消息服务保存本轮问答及 UI 扩展。 */
+    /**
+     * 通过双表消息服务保存本轮用户提问、助手回答及快捷回复 UI 扩展。
+     *
+     * @param session       当前会话
+     * @param userText      用户原始消息
+     * @param assistantText 助手回复正文
+     * @param quickReply    快捷回复负载；可为 null
+     */
     public void persistExchange(AiChatSession session, String userText, String assistantText, JSONObject quickReply) {
         conversationMessageService.appendExchange(session, userText, assistantText, null, quickReply);
     }
 
-    /** 按 MySQL 最新药品记录组装药品小卡片事件（MySQL 优先链路）。 */
+    /**
+     * 按 MySQL 最新药品记录组装药品小卡片负载（外层含 {@code card} 字段）。
+     * 卡片标题优先取商品名，其次通用名；摘要最长 150 字、详情最长 600 字，超出部分截断并加省略号。
+     *
+     * @param row 药品库记录
+     * @return 包含 {@code card} 对象的 JSON 事件负载
+     */
     public JSONObject buildDrugCard(MedicineLibrary row) {
         String trade = row.getTradeName() == null ? "" : row.getTradeName().trim();
         String generic = row.getGenericName() == null ? "" : row.getGenericName().trim();
@@ -196,7 +273,14 @@ public class WorkflowHandlerSupport {
         return JSONUtil.createObj().set("card", card);
     }
 
-    /** 按向量检索命中的 TextSegment 组装药品小卡片（非结构化兜底链路）。 */
+    /**
+     * 按向量检索命中的 {@link TextSegment} 组装药品小卡片（非结构化兜底链路）。
+     * 摘要与详情同样限制为 150/600 字；分数四舍五入到 3 位小数，图片地址再回查 MySQL 补充。
+     *
+     * @param segment 命中的文本片段及其 metadata；为 null 时各元数据按空值处理
+     * @param score   检索相似度分数；为 null 时不输出 score 字段
+     * @return 包含 {@code card} 对象的 JSON 事件负载
+     */
     public JSONObject buildDrugCard(TextSegment segment, Double score) {
         Map<String, Object> meta = segment != null && segment.metadata() != null ? segment.metadata().toMap() : Map.of();
         String drug = str(meta.get("drug_name"));
@@ -229,6 +313,12 @@ public class WorkflowHandlerSupport {
         return JSONUtil.createObj().set("card", card);
     }
 
+    /**
+     * 拼接药品库卡片正文，按适应症、用法用量、单次用量、每日次数、注意事项、禁忌顺序输出非空字段。
+     *
+     * @param row 药品库记录
+     * @return 多行标签文本；无有效字段时为空串
+     */
     private static String libraryCardBody(MedicineLibrary row) {
         StringBuilder sb = new StringBuilder();
         appendLine(sb, "适应症", row.getIndication());
@@ -242,6 +332,13 @@ public class WorkflowHandlerSupport {
         return sb.toString();
     }
 
+    /**
+     * 向卡片正文追加一行【标签】值；空值跳过，行间使用换行符分隔。
+     *
+     * @param sb    目标文本构建器
+     * @param label 字段标签
+     * @param value 字段值；为 null 或空白时忽略
+     */
     private static void appendLine(StringBuilder sb, String label, String value) {
         if (!StringUtils.hasText(value)) {
             return;
@@ -252,7 +349,13 @@ public class WorkflowHandlerSupport {
         sb.append('【').append(label).append('】').append(value.trim());
     }
 
-    /** 按 library_id（兜底按商品名）查药品库图片地址，供 App 卡片展示。 */
+    /**
+     * 按 metadata 中的 {@code library_id} 查药品图片，未命中再按商品名（缺省取药名）查第一条商品名匹配记录。
+     * 查询异常时静默返回 null，保证卡片下发不被图片补全失败阻断。
+     *
+     * @param meta 向量片段元数据
+     * @return 药品图片 URL；未找到或查询失败时返回 null
+     */
     private String resolveDrugImageUrl(Map<String, Object> meta) {
         try {
             MedicineLibrary row = null;
@@ -261,6 +364,7 @@ public class WorkflowHandlerSupport {
                 row = medicineLibraryMapper.selectById(Long.valueOf(libraryId));
             }
             if (row == null) {
+                // library_id 缺失或未命中时，按商品名兜底查询图片
                 String trade = str(meta.get("trade_name"));
                 String drug = str(meta.get("drug_name"));
                 String name = StringUtils.hasText(trade) ? trade : drug;
@@ -276,10 +380,25 @@ public class WorkflowHandlerSupport {
         }
     }
 
+    /**
+     * 将任意对象安全转为字符串；null 转为空串。
+     *
+     * @param o 原始对象
+     * @return 非 null 字符串
+     */
     public static String str(Object o) {
         return o == null ? "" : String.valueOf(o);
     }
 
+    /**
+     * 在未取消时发送命名 SSE 事件。
+     *
+     * @param emitter   SSE 输出通道
+     * @param cancelled 取消标记
+     * @param name      事件名
+     * @param json      JSON 字符串负载
+     * @throws Exception 底层 SSE 发送失败时抛出
+     */
     private void sendEvent(ChatWorkflowDispatcher.WorkflowEmitter emitter,
                            AtomicBoolean cancelled,
                            String name,
@@ -290,6 +409,14 @@ public class WorkflowHandlerSupport {
         emitter.sendEvent(name, json);
     }
 
+    /**
+     * 在未取消时发送 SSE data 帧。
+     *
+     * @param emitter   SSE 输出通道
+     * @param cancelled 取消标记
+     * @param json      JSON 字符串负载
+     * @throws Exception 底层 SSE 发送失败时抛出
+     */
     private void sendData(ChatWorkflowDispatcher.WorkflowEmitter emitter,
                           AtomicBoolean cancelled,
                           String json) throws Exception {
@@ -299,6 +426,11 @@ public class WorkflowHandlerSupport {
         emitter.sendData(json);
     }
 
+    /**
+     * 获取引导类工作流状态的 Redis 过期时间。
+     *
+     * @return 状态有效期（分钟）
+     */
     public int stateTtlMinutes() {
         return workflowProperties.getGuideStateTtlMinutes();
     }
