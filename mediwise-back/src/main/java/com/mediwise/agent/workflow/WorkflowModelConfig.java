@@ -21,7 +21,8 @@ public class WorkflowModelConfig {
 
     /**
      * 意图识别：轻量模型 + 低温，追求分类稳定。
-     * <p>temperature 固定 0.0，最大输出 500 token，超时时间取配置值与 10000ms 的较大者。</p>
+     * <p>temperature 固定 0.0，最大输出 500 token，超时时间取配置值与 10000ms 的较大者；
+     * {@code routerJsonMode} 开启时设置 JSON mode 约束模型只输出 JSON 对象。</p>
      *
      * @param aiProperties       全局 AI 配置（提供 DeepSeek baseUrl 与 API Key）
      * @param workflowProperties 工作流配置（提供意图识别模型名与超时毫秒数）
@@ -31,14 +32,17 @@ public class WorkflowModelConfig {
     @Qualifier("workflowRouterChatModel")
     public OpenAiChatModel workflowRouterChatModel(AiProperties aiProperties,
                                                    WorkflowProperties workflowProperties) {
-        return OpenAiChatModel.builder()
+        OpenAiChatModel.OpenAiChatModelBuilder builder = OpenAiChatModel.builder()
                 .baseUrl(deepSeekBaseUrl(aiProperties))
                 .apiKey(aiProperties.getDeepseekApiKey())
                 .modelName(workflowProperties.getRouterModel())
                 .temperature(0.0)
                 .timeout(Duration.ofMillis(Math.max(10_000, workflowProperties.getRouterTimeoutMs())))
-                .maxTokens(500)
-                .build();
+                .maxTokens(500);
+        if (workflowProperties.isRouterJsonMode()) {
+            builder.responseFormat("json_object");
+        }
+        return builder.build();
     }
 
     /**

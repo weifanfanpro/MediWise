@@ -305,8 +305,12 @@ public class AiChatServiceImpl implements AiChatService {
                             ChatWorkflowDispatcher.sseEmitter(emitter, cancelled),
                             cancelled, reqMsgId, respMsgId, finalCount);
                 } catch (Exception e) {
-                    // 工作流异常不直接失败整轮请求，降级回普通 RAG/直聊兜底
-                    log.warn("工作流分发异常，回退直聊流程: {}", e.getMessage(), e);
+                    // 工作流异常不直接失败整轮请求，降级回普通 RAG/直聊兜底；兜底仍注入药品安全约束，禁止裸放行编造剂量
+                    log.warn("工作流分发异常，回退带安全约束的直聊流程: {}", e.getMessage(), e);
+                    JSONObject safetySys = JSONUtil.createObj().set("role", "system").set("content",
+                            "【用药安全约束】工作流路由暂不可用。回答中严禁编造药品具体剂量、禁忌或药物相互作用；"
+                                    + "涉及药品细节时建议遵医嘱或咨询药师。若用户问题不清可简短追问确认。");
+                    route = new ChatWorkflowDispatcher.RouteResult(false, null, List.of(safetySys), null);
                 }
             }
             // 板块已自行推送完整流式回复（如健康知识、追问选项），直接结束不再走直聊

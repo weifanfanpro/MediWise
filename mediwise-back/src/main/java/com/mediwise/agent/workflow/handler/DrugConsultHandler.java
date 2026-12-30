@@ -123,9 +123,11 @@ public class DrugConsultHandler implements WorkflowHandler {
         String noMatchLabel = workflowProperties.getDrugNoMatchOption();
         options.add(new WorkflowHandlerSupport.Option(noMatchLabel, noMatchLabel));
 
-        // 持久化原始提问与候选列表，供下一轮点选后还原最初问题并精确确认
+        // 持久化原始提问（多轮澄清场景优先存汇总背景）与候选列表，供下一轮点选后还原最初问题
+        String originalQuery = StringUtils.hasText(context.contextSummary())
+                ? context.contextSummary() : context.request().getMessage();
         stateStore.put(SCENE, context.sessionId(), new DrugState(
-                        context.request().getMessage(),
+                        originalQuery,
                         options.subList(0, options.size() - 1).stream().map(WorkflowHandlerSupport.Option::value).toList())
                         .serialize(),
                 support.stateTtlMinutes());

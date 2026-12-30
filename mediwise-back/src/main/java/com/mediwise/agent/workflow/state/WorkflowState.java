@@ -197,4 +197,107 @@ public abstract class WorkflowState {
             return obj;
         }
     }
+
+    /**
+     * 路由澄清状态：意图不明确时持续向用户追问并累积补充，直到能确定链路或用户主动退出。
+     *
+     * @author mediwise
+     * @date 2026/12/30
+     */
+    public static class RouterClarifyState extends WorkflowState {
+        /** 是否处于待澄清状态；true 时下一轮优先进入澄清循环 */
+        public boolean pending = true;
+        /** 用户在澄清过程中的各轮原话补充（按时间顺序） */
+        public List<String> utterances = new java.util.ArrayList<>();
+        /** AI 已发出的澄清问题列表，用于约束后续追问不重复旧问题 */
+        public List<String> askedQuestions = new java.util.ArrayList<>();
+        /** 上一轮发出的澄清问题原文 */
+        public String lastQuestion = "";
+        /** 上一轮随问题下发的候选方向，点选 label 时直接取 query 作为完整语义 */
+        public List<ClarifyCandidate> candidates = new java.util.ArrayList<>();
+        /** 澄清过程中已识别的药品名提示（去重） */
+        public List<String> drugNames = new java.util.ArrayList<>();
+
+        /**
+         * 从状态存储 JSON 恢复路由澄清状态；兼容旧版仅含 {@code original} 字段的 router 状态。
+         *
+         * @param raw 状态 JSON 字符串，空值按 {@code {}} 解析
+         * @return 非 null 的路由澄清状态对象
+         */
+        public static RouterClarifyState from(String raw) {
+            return parse(raw, o -> {
+                RouterClarifyState s = new RouterClarifyState();
+                s.pending = o.getBool("pending", true);
+                cn.hutool.json.JSONArray uttArr = o.getJSONArray("utterances");
+                if (uttArr != null && !uttArr.isEmpty()) {
+                    s.utterances = new java.util.ArrayList<>(uttArr.toList(String.class));
+                } else if (o.getStr("original") != null && !o.getStr("original").isBlank()) {
+                    s.utterances.add(o.getStr("original"));
+                }
+                cn.hutool.json.JSONArray askedArr = o.getJSONArray("askedQuestions");
+                if (askedArr != null && !askedArr.isEmpty()) {
+                    s.askedQuestions = new java.util.ArrayList<>(askedArr.toList(String.class));
+                }
+                s.lastQuestion = o.getStr("lastQuestion", "");
+                cn.hutool.json.JSONArray drugArr = o.getJSONArray("drugNames");
+                if (drugArr != null && !drugArr.isEmpty()) {
+                    s.drugNames = new java.util.ArrayList<>(drugArr.toList(String.class));
+                }
+                List<JSONObject> candObjs = o.getJSONArray("candidates") == null
+                        ? List.of() : o.getJSONArray("candidates").toList(JSONObject.class);
+                for (JSONObject co : candObjs) {
+                    if (co == null) {
+                        continue;
+                    }
+                    String label = co.getStr("label", "");
+                    if (label.isBlank()) {
+                        continue;
+                    }
+                    ClarifyCandidate c = new ClarifyCandidate();
+                    c.label = label;
+                    c.query = co.getStr("query", label);
+                    c.intent = co.getStr("intent", "");
+                    s.candidates.add(c);
+                }
+                return s;
+            });
+        }
+
+        /**
+         * {@inheritDoc}
+         * <p>实现：写入 {@code type="router"} 及澄清累积上下文与候选列表。</p>
+         */
+        @Override
+        public JSONObject toJson() {
+            java.util.List<JSONObject> candArr = new java.util.ArrayList<>();
+            if (candidates != null) {
+                for (ClarifyCandidate c : candidates) {
+                    candArr.add(JSONUtil.createObj().set("label", c.label)
+                            .set("query", c.query).set("intent", c.intent));
+                }
+            }
+            return JSONUtil.createObj().set("type", "router")
+                    .set("pending", pending)
+                    .set("utterances", utterances == null ? List.of() : utterances)
+                    .set("askedQuestions", askedQuestions == null ? List.of() : askedQuestions)
+                    .set("lastQuestion", lastQuestion == null ? "" : lastQuestion)
+                    .set("candidates", candArr)
+                    .set("drugNames", drugNames == null ? List.of() : drugNames);
+        }
+    }
+
+    /**
+     * 澄清追问附带的候选方向：界面展示短文案 label，点选后使用完整语义 query 消除歧义。
+     *
+     * @author mediwise
+     * @date 2026/12/30
+     */
+    public static class ClarifyCandidate {
+        /** 按钮展示短文案 */
+        public String label = "";
+        /** 补全后的完整语义，用于直接分发或参与重新分类 */
+        public String query = "";
+        /** 该候选对应的预期意图（ChatIntent 枚举名，可空表示仍需重新判断） */
+        public String intent = "";
+    }
 }

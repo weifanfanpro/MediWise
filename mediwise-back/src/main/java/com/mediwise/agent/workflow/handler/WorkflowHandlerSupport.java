@@ -48,12 +48,23 @@ public class WorkflowHandlerSupport {
     /**
      * 快捷回复选项。
      *
-     * @param label 展示给用户的选项文案
-     * @param value 用户点选后回传的值
+     * @param label    展示给用户的选项文案
+     * @param value    用户点选后回传的值
+     * @param actionId 可选的确定性动作标识；旧版客户端忽略该字段并回传 {@code value}，新版客户端可回传该字段
      * @author mediwise
      * @date 2026/12/29
      */
-    public record Option(String label, String value) {
+    public record Option(String label, String value, String actionId) {
+
+        /**
+         * 创建不携带动作标识的普通选项（保持原调用方式兼容）。
+         *
+         * @param label 展示给用户的选项文案
+         * @param value 用户点选后回传的值
+         */
+        public Option(String label, String value) {
+            this(label, value, null);
+        }
     }
 
     /**
@@ -94,7 +105,11 @@ public class WorkflowHandlerSupport {
     public JSONObject quickReplyPayload(String question, List<Option> options) {
         JSONArray arr = JSONUtil.createArray();
         for (Option o : options) {
-            arr.put(JSONUtil.createObj().set("label", o.label()).set("value", o.value()));
+            JSONObject item = JSONUtil.createObj().set("label", o.label()).set("value", o.value());
+            if (StringUtils.hasText(o.actionId())) {
+                item.set("actionId", o.actionId());
+            }
+            arr.put(item);
         }
         return JSONUtil.createObj().set("question", question).set("options", arr);
     }

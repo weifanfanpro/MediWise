@@ -32,6 +32,12 @@ public class AiChatSendRequest {
     /** 从药品卡片进入时携带的平台药品库 ID（medicine_library.id，如点击卡片「设置用药提醒」）；可空 */
     private Long libraryId;
 
+    /** 快捷按钮对应的确定性动作标识（如 REMINDER_CONFIRM 或 DRUG_CONSULT）；非空时跳过意图模型直走快路径；可空 */
+    private String actionId;
+
+    /** 按钮携带的完整语义文本（用于消除短标签歧义），仅配合 actionId 或澄清候选使用；可空 */
+    private String actionQuery;
+
     /**
      * 是否走依尼知识库 RAG；null/true 表示开启（RAG 未就绪时自动回退）。
      * 提醒合理性检查等结构化任务应显式置 false，避免检索噪声干扰 JSON 输出。

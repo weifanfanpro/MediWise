@@ -43,6 +43,9 @@ public class HandlerContext {
     /** 意图识别出的药品名提示；可能为 null 或空串，供药品咨询板块优先检索 */
     String drugNameHint;
 
+    /** 多轮澄清汇总出的完整需求背景；可空，非空时供 handler 还原短回复语境且不覆盖用户原始 message */
+    String contextSummary;
+
     /**
      * 获取当前会话主键。
      *

@@ -73,11 +73,26 @@ public class WorkflowProperties {
     /** 删除提醒确认卡片选项：取消删除并清除会话状态 */
     private String reminderDeleteCancelOption = "取消删除";
 
-    /** 路由器最低置信度，低于该值会二次分类 */
+    /** 路由器最低置信度，低于该值或最高两类分差不足时不直接分发，向用户追问澄清 */
     private double routerMinConfidence = 0.65;
 
-    /** 路由低置信度时让用户选择板块 */
-    private String routerFallbackPrompt = "我还不太确定你想了解哪方面，可以帮我确认一下吗？";
+    /** 意图 scores 中 Top1 与 Top2 的最小允许分差；分差低于该值视为方向歧义，进入用户追问 */
+    private double routerAmbiguityMargin = 0.15;
+
+    /** 意图识别是否请求 OpenAI JSON mode（response_format=json_object），第三方不兼容时可关闭 */
+    private boolean routerJsonMode = true;
+
+    /** 分诊历史估算 token 预算（中文按字估算），超预算时整条丢弃最老消息，不截断单条正文 */
+    private int routerHistoryTokenBudget = 800;
+
+    /** 分诊最多读取的最近历史消息条数 */
+    private int routerHistoryMessageCount = 12;
+
+    /** 首次低置信度且模型未给出追问文案时的兜底提问 */
+    private String routerFallbackPrompt = "我还不太确定你的具体需求，能多描述一点吗？比如你是想咨询某个药的用法、了解身体不适怎么调理，还是想设置吃药提醒？";
+
+    /** 澄清过程中分诊异常时的降级追问文案（保留已收集的用户补充） */
+    private String routerClarifyRetryPrompt = "刚才没太理清你的意思，麻烦再补充一点：你想问的是具体药品（如用法、副作用），还是身体不适的调理方法，或者是吃药提醒？";
 
     /** 候选不匹配时的选项文案（点击后引导重新输入） */
     private String drugNoMatchOption = "都不是，换个药品";
