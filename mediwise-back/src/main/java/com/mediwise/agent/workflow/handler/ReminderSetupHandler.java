@@ -187,7 +187,16 @@ public class ReminderSetupHandler implements WorkflowHandler {
             }
         }
 
-        String reply = runAgent(context, null);
+        String handoffNote = StringUtils.hasText(context.contextSummary())
+                ? context.contextSummary() : null;
+        // 无精确 libraryId 但路由带来上下文药名提示时（如药品咨询后点「设置用药提醒」），一并交给提醒 Agent 参考核对
+        if (context.request().getLibraryId() == null && StringUtils.hasText(context.drugNameHint())) {
+            String hintNote = "本轮对话上下文提示关联药品「" + context.drugNameHint()
+                    + "」。请先调用 listMedicines 核对用户药箱中是否有该药（有则优先匹配对应条目 id），"
+                    + "并向用户确认是否就是为「" + context.drugNameHint() + "」设置提醒，不要未经确认直接编造其它药品。";
+            handoffNote = StringUtils.hasText(handoffNote) ? handoffNote + "\n" + hintNote : hintNote;
+        }
+        String reply = runAgent(context, handoffNote);
         return routeAgentReply(context, reply, null, context.request().getLibraryId());
     }
 

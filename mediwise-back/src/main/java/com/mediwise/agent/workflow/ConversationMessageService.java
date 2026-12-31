@@ -4,6 +4,7 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import org.springframework.transaction.annotation.Transactional;
 import com.mediwise.common.util.RedisUtil;
 import com.mediwise.entity.AiChatSession;
 import com.mediwise.entity.ConversationMessage;
@@ -59,15 +60,54 @@ public class ConversationMessageService {
      * @param drugCard      关联到 AI 回复上的药品卡片 JSON，可为 null
      * @param quickReply    关联到 AI 回复上的快捷回复 JSON（含 question/options），可为 null
      */
+    @Transactional(rollbackFor = Exception.class)
     public synchronized void appendExchange(AiChatSession session,
                                             String userText,
                                             String assistantText,
                                             JSONObject drugCard,
                                             JSONObject quickReply) {
+        appendExchangeInternal(session, userText, assistantText, drugCard, quickReply, "COMPLETE");
+    }
+
+    /**
+     * 追加一轮带状态标记的问答（事务内写入 user + assistant + UI 扩展，任何一步失败整体回滚不留孤立用户消息）。
+     *
+     * @param session       当前会话实体
+     * @param userText      用户消息文本
+     * @param assistantText 助手回复正文
+     * @param drugCard      药品卡片 JSON（可空）
+     * @param quickReply    快捷回复 JSON（可空）
+     * @param status        消息状态：{@code COMPLETE} 正常完成 / {@code INTERRUPTED} 流式中断 / {@code FAILED} 失败
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public synchronized void appendExchange(AiChatSession session,
+                                            String userText,
+                                            String assistantText,
+                                            JSONObject drugCard,
+                                            JSONObject quickReply,
+                                            String status) {
+        appendExchangeInternal(session, userText, assistantText, drugCard, quickReply, status);
+    }
+
+    /**
+     * 事务内实际写入逻辑（内部直接调用避免自调用代理歧义，由上方两个公开入口开启事务）。
+     *
+     * @param session       会话实体
+     * @param userText      用户正文
+     * @param assistantText 助手正文
+     * @param drugCard      药品卡片 JSON
+     * @param quickReply    快捷回复 JSON
+     * @param status        消息状态
+     */
+    private void appendExchangeInternal(AiChatSession session, String userText, String assistantText,
+                                        JSONObject drugCard, JSONObject quickReply, String status) {
         Long sessionId = session.getId();
+        // 写入本轮前先把用户对上一张快捷卡片的点选值回写到卡片 payload（失败不影响本轮主事务）
+        recordPreviousCardSelectionQuietly(sessionId, userText);
         int seq = nextSeq(sessionId);
-        insertMessage(sessionId, "user", userText, seq++);
-        long assistantId = insertMessage(sessionId, "assistant", assistantText, seq);
+        insertMessage(sessionId, "user", userText, seq++, "COMPLETE");
+        long assistantId = insertMessage(sessionId, "assistant", assistantText, seq,
+                status == null || status.isBlank() ? "COMPLETE" : status);
         if (drugCard != null) {
             saveInteraction(sessionId, assistantId, "drug_card", drugCard.toString());
         }
@@ -78,6 +118,96 @@ public class ConversationMessageService {
         sessionMapper.updateById(session);
         // 会话列表缓存包含最近活跃时间，落库后主动失效保证列表排序及时更新
         redisUtil.delete("ai:chat:sessions:" + session.getUserId());
+    }
+
+    /**
+     * 在新一轮用户输入落库前，若用户输入命中了上一条助手消息卡片中的某个选项（label 或 value 相等），
+     * 把选中 label 回写到该卡片交互记录的 payload JSON（key: selectedLabel），供刷新/换端后展示「已选择」。
+     * <p>任何异常只吞掉记 debug 日志，不抛出到外层事务。</p>
+     *
+     * @param sessionId 会话 id
+     * @param userText  本轮用户输入文本
+     */
+    private void recordPreviousCardSelectionQuietly(Long sessionId, String userText) {
+        if (sessionId == null || !StringUtils.hasText(userText)) {
+            return;
+        }
+        try {
+            ConversationMessage lastAssistant = messageMapper.selectOne(
+                    new LambdaQueryWrapper<ConversationMessage>()
+                            .eq(ConversationMessage::getSessionId, sessionId)
+                            .eq(ConversationMessage::getRole, "assistant")
+                            .orderByDesc(ConversationMessage::getSeq)
+                            .last("limit 1"));
+            if (lastAssistant == null || lastAssistant.getId() == null) {
+                return;
+            }
+            List<MessageInteraction> rows = interactionMapper.selectList(
+                    new LambdaQueryWrapper<MessageInteraction>()
+                            .eq(MessageInteraction::getSessionId, sessionId)
+                            .eq(MessageInteraction::getMessageId, lastAssistant.getId())
+                            .eq(MessageInteraction::getType, "quick_reply")
+                            .last("limit 1"));
+            if (rows == null || rows.isEmpty()) {
+                return;
+            }
+            MessageInteraction it = rows.get(0);
+            JSONObject qr = JSONUtil.parseObj(it.getPayloadJson());
+            if (StringUtils.hasText(qr.getStr("selectedLabel"))) {
+                return;
+            }
+            cn.hutool.json.JSONArray opts = qr.getJSONArray("options");
+            if (opts == null || opts.isEmpty()) {
+                return;
+            }
+            String t = userText.trim();
+            for (int i = 0; i < opts.size(); i++) {
+                JSONObject o = opts.getJSONObject(i);
+                if (o == null) {
+                    continue;
+                }
+                String label = o.getStr("label");
+                String value = o.getStr("value");
+                if ((label != null && label.equals(t)) || (value != null && value.equals(t))) {
+                    qr.set("selectedLabel", StringUtils.hasText(label) ? label : value);
+                    it.setPayloadJson(qr.toString());
+                    interactionMapper.updateById(it);
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            log.debug("记录选项卡片选中状态跳过: session={}, err={}", sessionId, e.getMessage());
+        }
+    }
+
+    /**
+     * 删除指定会话的全部消息明细与交互扩展记录（供删除会话时同事务级联清理，保留历史不残留）。
+     *
+     * @param sessionId 会话 id（可空，空值忽略）
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteSessionData(Long sessionId) {
+        if (sessionId == null) {
+            return;
+        }
+        interactionMapper.delete(new LambdaQueryWrapper<MessageInteraction>()
+                .eq(MessageInteraction::getSessionId, sessionId));
+        messageMapper.delete(new LambdaQueryWrapper<ConversationMessage>()
+                .eq(ConversationMessage::getSessionId, sessionId));
+    }
+
+    /**
+     * 查询会话当前最大消息序号（无消息时为 0），供协议 message_id 与业务 seq 使用同一基准。
+     *
+     * @param sessionId 会话 id
+     * @return 最大 seq 或 0
+     */
+    public int maxSeq(Long sessionId) {
+        ConversationMessage last = messageMapper.selectOne(new LambdaQueryWrapper<ConversationMessage>()
+                .eq(ConversationMessage::getSessionId, sessionId)
+                .orderByDesc(ConversationMessage::getSeq)
+                .last("limit 1"));
+        return last == null || last.getSeq() == null ? 0 : last.getSeq();
     }
 
     /**
@@ -103,12 +233,13 @@ public class ConversationMessageService {
      * @param seq       会话内消息序号
      * @return 插入后生成的主键消息 id
      */
-    private long insertMessage(Long sessionId, String role, String content, int seq) {
+    private long insertMessage(Long sessionId, String role, String content, int seq, String status) {
         ConversationMessage msg = new ConversationMessage();
         msg.setSessionId(sessionId);
         msg.setRole(role);
         msg.setContent(content == null ? "" : content);
         msg.setSeq(seq);
+        msg.setStatus(status == null || status.isBlank() ? "COMPLETE" : status);
         msg.setCreatedAt(LocalDateTime.now());
         messageMapper.insert(msg);
         return msg.getId();
@@ -179,9 +310,65 @@ public class ConversationMessageService {
                 .orderByDesc(ConversationMessage::getSeq)
                 .last("limit " + Math.max(1, limit)));
         rows.sort(Comparator.comparing(ConversationMessage::getSeq));
+        // 批量查出本轮历史消息的选项卡片负载，把卡片问题与选项并入模型可见上下文（UI 气泡正文不受影响，不重复展示）
+        Map<Long, JSONObject> cardByMessage = new HashMap<>();
+        if (!rows.isEmpty()) {
+            try {
+                List<Long> ids = rows.stream().map(ConversationMessage::getId).filter(java.util.Objects::nonNull).toList();
+                if (!ids.isEmpty()) {
+                    List<MessageInteraction> cards = interactionMapper.selectList(
+                            new LambdaQueryWrapper<MessageInteraction>()
+                                    .eq(MessageInteraction::getSessionId, sessionId)
+                                    .in(MessageInteraction::getMessageId, ids)
+                                    .eq(MessageInteraction::getType, "quick_reply"));
+                    for (MessageInteraction c : cards) {
+                        if (c.getMessageId() != null && c.getPayloadJson() != null) {
+                            cardByMessage.putIfAbsent(c.getMessageId(), JSONUtil.parseObj(c.getPayloadJson()));
+                        }
+                    }
+                }
+            } catch (Exception ignore) {
+                // 交互扩展读取失败时降级为仅正文历史，不阻断对话
+            }
+        }
         JSONArray arr = JSONUtil.createArray();
         for (ConversationMessage row : rows) {
-            arr.put(JSONUtil.createObj().set("role", row.getRole()).set("content", row.getContent()));
+            String content = row.getContent();
+            if ("assistant".equals(row.getRole()) && "INTERRUPTED".equals(row.getStatus()) && content != null) {
+                content = content + "\n（注：这条回复当时被中断，未完整生成）";
+            }
+            if ("assistant".equals(row.getRole()) && cardByMessage.containsKey(row.getId())) {
+                JSONObject qr = cardByMessage.get(row.getId());
+                String q = qr.getStr("question", "");
+                StringBuilder cardNote = new StringBuilder("[系统选项卡片");
+                if (StringUtils.hasText(q)) {
+                    cardNote.append("提问：").append(q.length() > 120 ? q.substring(0, 120) : q);
+                }
+                cn.hutool.json.JSONArray opts = qr.getJSONArray("options");
+                if (opts != null && !opts.isEmpty()) {
+                    List<String> labels = new ArrayList<>();
+                    for (int i = 0; i < opts.size() && labels.size() < 8; i++) {
+                        JSONObject o = opts.getJSONObject(i);
+                        if (o != null) {
+                            String l = o.getStr("label", o.getStr("value"));
+                            if (StringUtils.hasText(l)) {
+                                labels.add(l);
+                            }
+                        }
+                    }
+                    if (!labels.isEmpty()) {
+                        String joined = String.join(" / ", labels);
+                        cardNote.append("；选项：").append(joined.length() > 200 ? joined.substring(0, 200) : joined);
+                    }
+                }
+                String selected = qr.getStr("selectedLabel");
+                if (StringUtils.hasText(selected)) {
+                    cardNote.append("；用户已点选：").append(selected);
+                }
+                cardNote.append(']');
+                content = (content == null ? "" : content) + "\n" + cardNote;
+            }
+            arr.put(JSONUtil.createObj().set("role", row.getRole()).set("content", content));
         }
         return arr;
     }
@@ -208,7 +395,9 @@ public class ConversationMessageService {
             byMessage.computeIfAbsent(it.getMessageId(), k -> new ArrayList<>()).add(it);
         }
         for (ConversationMessage row : rows) {
-            JSONObject json = JSONUtil.createObj().set("role", row.getRole()).set("content", row.getContent());
+            String status = row.getStatus() == null ? "COMPLETE" : row.getStatus();
+            JSONObject json = JSONUtil.createObj().set("role", row.getRole()).set("content", row.getContent())
+                    .set("status", status).set("isError", "FAILED".equals(status));
             for (MessageInteraction it : byMessage.getOrDefault(row.getId(), List.of())) {
                 if ("drug_card".equals(it.getType())) {
                     json.set("drugCard", JSONUtil.parseObj(it.getPayloadJson()));
@@ -216,6 +405,9 @@ public class ConversationMessageService {
                     JSONObject qr = JSONUtil.parseObj(it.getPayloadJson());
                     json.set("quickReplyQuestion", qr.getStr("question"));
                     json.set("quickReplies", qr.getJSONArray("options"));
+                    if (StringUtils.hasText(qr.getStr("selectedLabel"))) {
+                        json.set("selectedReplyLabel", qr.getStr("selectedLabel"));
+                    }
                 }
             }
             result.put(json);
@@ -253,7 +445,7 @@ public class ConversationMessageService {
                 if (!StringUtils.hasText(role)) {
                     continue;
                 }
-                long id = insertMessage(sessionId, role, m.getStr("content"), seq++);
+                long id = insertMessage(sessionId, role, m.getStr("content"), seq++, "COMPLETE");
                 JSONObject card = m.getJSONObject("drugCard");
                 if (card != null) {
                     saveInteraction(sessionId, id, "drug_card", card.toString());

@@ -62,8 +62,17 @@ public class WorkflowProperties {
     /** 健康回答后的追问问题 */
     private String healthFollowupQuestion = "这个回答对你有帮助吗？还可以继续问我：";
 
-    /** 健康回答后的追问选项（标签|值，逗号分隔） */
+    /** 健康回答后的追问选项（标签|值，逗号分隔；点击后客户端回传 value，以下动作值与下方 value 保持一致） */
     private String healthFollowupOptions = "再详细讲讲|再详细讲讲, 换个健康问题|换个健康问题, 帮我设置用药提醒|帮我设置用药提醒, 结束咨询|结束咨询";
+
+    /** 健康追问选项「再详细讲讲」对应动作值（点击回传 value 比对用，不随展示 label 文案变化失效） */
+    private String healthActionMoreOption = "再详细讲讲";
+    /** 健康追问选项「换个健康问题」对应动作值 */
+    private String healthActionChangeTopicOption = "换个健康问题";
+    /** 健康追问选项「帮我设置用药提醒」对应动作值 */
+    private String healthActionReminderOption = "帮我设置用药提醒";
+    /** 健康追问选项「结束咨询」对应动作值 */
+    private String healthActionEndOption = "结束咨询";
 
     /** 提醒确认卡片选项：确认创建提醒 */
     private String reminderConfirmOption = "确认创建提醒";

@@ -19,7 +19,6 @@ import org.springframework.util.StringUtils;
 
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -36,7 +35,7 @@ public class WorkflowHandlerSupport {
     private final WorkflowProperties workflowProperties;
     /** AI 模型配置，固定回复协议中的 model 字段取 DeepSeek 模型名 */
     private final AiProperties aiProperties;
-    /** Redis 工具，用于递增限流计数并设置首次计数过期时间 */
+    /** Redis 工具（保留注入以兼容既有构造签名；固定模板回复不消耗模型配额，模型配额统一由 AiChatServiceImpl 计） */
     private final RedisUtil redisUtil;
     /** 会话 Mapper（当前类保留注入，消息落库由会话消息服务统一完成） */
     private final AiChatSessionMapper sessionMapper;
@@ -69,6 +68,7 @@ public class WorkflowHandlerSupport {
 
     /**
      * 发送 {@code quick_reply} 命名事件；若发送异常则执行失败回调（通常用于清理待确认状态）并记录告警。
+     * <p>发送的固定模板内容不产生模型 token 消耗，配额只统计主对话模型实际输出。</p>
      *
      * @param emitter    SSE 输出通道
      * @param cancelled  取消标记；已取消时直接跳过发送
@@ -115,18 +115,18 @@ public class WorkflowHandlerSupport {
     }
 
     /**
-     * 以 DeepSeek 兼容协议下发一段固定文本并收尾，同时持久化问答和执行限流计数。
+     * 以 DeepSeek 兼容协议下发一段固定文本并收尾，同时持久化问答（固定模板回复不消耗模型配额）。
      *
      * @param userId          用户 ID（当前方法保留参数，落库归属由 session 决定）
      * @param session         当前会话
      * @param request         当前用户请求
      * @param emitter         SSE 输出通道
-     * @param cancelled       取消标记；已取消时跳过各帧发送，但仍会执行收尾持久化与限流
+     * @param cancelled       取消标记；已取消时跳过各帧发送，但仍会执行收尾持久化
      * @param reqMsgId        用户请求消息 ID
      * @param respMsgId       助手回复消息 ID
      * @param text            固定回复正文
-     * @param rateKey         Redis 限流计数键
-     * @param rateCountBefore 递增前计数快照；null 时递增后设置 1 分钟过期
+     * @param rateKey         兼容保留的限流键参数（本方法不递增配额）
+     * @param rateCountBefore 兼容保留的计数快照参数（本方法不使用）
      * @param beforeFinish    在 close 事件前执行的附加动作（如发送快捷回复）；可为 null
      */
     public void sendFixedReply(String userId,
@@ -146,7 +146,7 @@ public class WorkflowHandlerSupport {
 
     /**
      * 下发固定回复及可选持久化快捷回复负载，按 ready、响应片段、状态完成、会话更新、标题、close 顺序输出 SSE。
-     * <p>发送阶段异常仅记录日志并中断后续 SSE 帧，随后仍尝试持久化问答和递增 Redis 限流计数。</p>
+     * <p>发送阶段异常仅记录日志并中断后续 SSE 帧，随后仍尝试持久化问答（不计模型配额）。</p>
      *
      * @param userId          用户 ID（当前方法保留参数，落库归属由 session 决定）
      * @param session         当前会话
@@ -156,8 +156,8 @@ public class WorkflowHandlerSupport {
      * @param reqMsgId        用户请求消息 ID
      * @param respMsgId       助手回复消息 ID
      * @param text            固定回复正文
-     * @param rateKey         Redis 限流计数键
-     * @param rateCountBefore 递增前计数快照；null 时设置 1 分钟过期时间
+     * @param rateKey         兼容保留的限流键参数（本方法不递增配额）
+     * @param rateCountBefore 兼容保留的计数快照参数（本方法不使用）
      * @param beforeFinish    在 quasi_status 完成前执行的回调；可为 null
      * @param quickReply      随助手消息持久化的 UI 快捷回复负载；可为 null，本方法不直接发送该对象
      */
@@ -188,8 +188,8 @@ public class WorkflowHandlerSupport {
      * @param reqMsgId        用户请求消息 ID
      * @param respMsgId       助手回复消息 ID
      * @param text            固定回复正文
-     * @param rateKey         Redis 限流计数键
-     * @param rateCountBefore 递增前计数快照
+     * @param rateKey         兼容保留的限流键参数（本方法不递增配额）
+     * @param rateCountBefore 兼容保留的计数快照参数（本方法不使用）
      * @param beforeFinish    在 quasi_status 完成前执行的回调；可为 null
      * @param quickReply      随助手消息持久化的 UI 快捷回复负载；可为 null
      * @param drugCard        随助手消息持久化的药品卡片 JSON（内层 card 对象）；可为 null
@@ -273,11 +273,14 @@ public class WorkflowHandlerSupport {
             }
         }
 
-        // 无论 SSE 发送是否中途异常，都记录本轮问答并计入限流，避免固定回复绕过配额
-        persistExchange(session, request.getMessage(), text, drugCard, quickReply);
-        redisUtil.increment(rateKey);
-        if (rateCountBefore == null) {
-            redisUtil.expire(rateKey, 1, TimeUnit.MINUTES);
+        // 持久化本轮固定模板问答；固定卡片/追问未消耗模型 token，不再扣减用户模型对话配额（配额只在主模型产出正文时计）。
+        // SSE 已 close/complete，落库异常必须就地吞掉记日志，绝不能外抛触发上层误判 handler 失败并重跑主模型流。
+        try {
+            persistExchange(session, request.getMessage(), text, drugCard, quickReply);
+        } catch (Exception persistEx) {
+            org.slf4j.LoggerFactory.getLogger(WorkflowHandlerSupport.class)
+                    .warn("固定回复落库失败（SSE 已完成，不再重跑主链路）: session={}, err={}",
+                            session.getId(), persistEx.getMessage());
         }
     }
 
@@ -297,8 +300,8 @@ public class WorkflowHandlerSupport {
      * @param drugCardEvent   完整的 {@code {"card":...}} 事件负载，用于实时下发命名事件 drug_card；可空
      * @param options         追问快捷选项列表（可空）
      * @param quickQuestion   追问快捷选项上方说明（可空）
-     * @param rateKey         Redis 限流计数键
-     * @param rateCountBefore 递增前计数快照
+     * @param rateKey         兼容保留的限流键参数（本方法不递增配额）
+     * @param rateCountBefore 兼容保留的计数快照参数（本方法不使用）
      */
     public void sendFixedDrugReply(String userId,
                                    AiChatSession session,

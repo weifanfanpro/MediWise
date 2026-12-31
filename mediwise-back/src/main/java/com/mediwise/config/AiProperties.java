@@ -52,7 +52,7 @@ public class AiProperties {
     /** 网页搜索超时（毫秒）。 */
     private int searchTimeoutMs = 60_000;
 
-    /** 单用户每日 AI 对话次数上限。 */
+    /** 单用户每日（自然日，Asia/Shanghai 零点重置）AI 模型对话次数上限；仅计实际产出模型正文的轮次，固定模板回复不计。 */
     private int dailyRateLimit = 30;
 
     /** 单用户识别次数上限（窗口见 recognizeRateTtlHours）。 */
@@ -78,6 +78,18 @@ public class AiProperties {
 
     /** 对话 temperature。 */
     private double chatTemperature = 0.7;
+
+    /** 主对话历史上下文输入 token 预算（本地离线 jtokkit 估算，整条消息保留，超出淘汰最旧轮次），默认 12000 */
+    private int chatContextTokenBudget = 12_000;
+
+    /** 主对话单次最大输出 max_tokens（不配置或 <=0 时由模型默认决定），默认 4096 */
+    private Integer chatMaxTokens = 4_096;
+
+    /** 流式对话有界工作线程池固定线程数，默认 64（替代无界 newCachedThreadPool 防并发暴涨） */
+    private int chatStreamMaxPoolSize = 64;
+
+    /** 流式对话有界线程池的任务排队容量，超出后快速拒绝并返回繁忙提示，默认 128 */
+    private int chatStreamQueueCapacity = 128;
 
     /**
      * 拼接完整的 Chat Completions 请求地址。

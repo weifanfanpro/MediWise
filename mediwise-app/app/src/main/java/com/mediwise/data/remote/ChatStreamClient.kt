@@ -111,6 +111,7 @@ class ChatStreamClient(private val tokenStore: TokenStore) {
                     // 追踪当前活跃片段类型，用于处理简写 {"v":"..."} 增量
                     var currentFragmentType = "RESPONSE"
                     var currentEventName: String? = null
+                    var finishedEmitted = false
                     val dataLines = StringBuilder()
 
                     fun flushEvent() {
@@ -141,7 +142,10 @@ class ChatStreamClient(private val tokenStore: TokenStore) {
                                 trySend(ChatStreamEvent.Error(raw.toSafeErrorMessage(ErrorMessageConstants.CHAT_REPLY_FAILED)))
                             }
                             "close" -> {
-                                trySend(ChatStreamEvent.Finished)
+                                if (!finishedEmitted) {
+                                    finishedEmitted = true
+                                    trySend(ChatStreamEvent.Finished)
+                                }
                             }
                             "update_session", "update_chat_status" -> Unit
                             "drug_card" -> {
@@ -186,7 +190,10 @@ class ChatStreamClient(private val tokenStore: TokenStore) {
                         }
                         flushEvent()
                     }
-                    trySend(ChatStreamEvent.Finished)
+                    if (!finishedEmitted) {
+                        finishedEmitted = true
+                        trySend(ChatStreamEvent.Finished)
+                    }
                 }
             } catch (e: IOException) {
                 // 主动 cancel 时不报错误
@@ -217,21 +224,28 @@ class ChatStreamClient(private val tokenStore: TokenStore) {
         emit: (ChatStreamEvent) -> Unit
     ): String {
         val path = obj.get("p")?.takeIf { !it.isJsonNull }?.asString
+        val op = obj.get("o")?.takeIf { !it.isJsonNull }?.asString
+        val explicitType = obj.get("t")?.takeIf { !it.isJsonNull }?.asString
         val v: JsonElement = obj.get("v") ?: return currentType
 
-        // 1. 简写增量：{"v":"很高兴"} 或 {"p":"response/fragments/-1/content","o":"APPEND","v":"！"}
+        // 1. 文本增量：优先按帧内自描述 t 字段判断归属（不依赖跨帧状态），未带 t 时兼容旧帧 currentType；
+        //    显式拒绝把 SET 覆盖帧当成追加导致文本重复。
         if (v.isJsonPrimitive && v.asJsonPrimitive.isString) {
             if (path == null || path == "response/fragments/-1/content") {
+                if (op != null && op != "APPEND") {
+                    return explicitType ?: currentType
+                }
                 val delta = v.asString
                 if (delta.isNotEmpty()) {
-                    if (currentType == "THINK") {
+                    val effectiveType = explicitType ?: currentType
+                    if (effectiveType == "THINK") {
                         emit(ChatStreamEvent.ThinkDelta(delta))
                     } else {
                         emit(ChatStreamEvent.ContentDelta(delta))
                     }
                 }
             }
-            return currentType
+            return explicitType ?: currentType
         }
 
         // 2. 初始完整 response：{"v":{"response":{"fragments":[...]}}}

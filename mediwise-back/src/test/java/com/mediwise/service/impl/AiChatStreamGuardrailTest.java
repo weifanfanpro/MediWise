@@ -273,6 +273,11 @@ class AiChatStreamGuardrailTest {
         }
 
         @Override
+        public int maxSeq(Long sessionId) {
+            return 4;
+        }
+
+        @Override
         public JSONArray modelHistory(Long sessionId, int limit) {
             return history;
         }
@@ -280,7 +285,13 @@ class AiChatStreamGuardrailTest {
         @Override
         public synchronized void appendExchange(AiChatSession session, String userText, String assistantText,
                                                 JSONObject drugCard, JSONObject quickReply) {
-            exchanges.add(new ExchangeRecord(userText, assistantText, drugCard, quickReply));
+            appendExchange(session, userText, assistantText, drugCard, quickReply, "COMPLETE");
+        }
+
+        @Override
+        public synchronized void appendExchange(AiChatSession session, String userText, String assistantText,
+                                                JSONObject drugCard, JSONObject quickReply, String status) {
+            exchanges.add(new ExchangeRecord(userText, assistantText, drugCard, quickReply, status));
         }
 
         /**
@@ -290,8 +301,10 @@ class AiChatStreamGuardrailTest {
          * @param assistantText 助手正文
          * @param drugCard      药品卡片
          * @param quickReply    快捷回复
+         * @param status        消息状态
          */
-        record ExchangeRecord(String userText, String assistantText, JSONObject drugCard, JSONObject quickReply) {
+        record ExchangeRecord(String userText, String assistantText, JSONObject drugCard, JSONObject quickReply,
+                              String status) {
         }
     }
 }

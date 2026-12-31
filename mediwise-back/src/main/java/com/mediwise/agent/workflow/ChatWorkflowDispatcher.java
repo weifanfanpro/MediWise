@@ -371,11 +371,25 @@ public class ChatWorkflowDispatcher {
         ChatIntent sceneButtonIntent = matchActiveSceneButton(text, scope.session().getId());
         if (sceneButtonIntent != null) {
             trace.routeSource = "ACTIVE_SCENE_BUTTON";
-            String buttonDrugHint = sceneButtonIntent == ChatIntent.DRUG_CONSULT ? contextDrugName : null;
+            String buttonDrugHint = contextDrugName;
+            String handoffSummary = null;
             if (sceneButtonIntent == ChatIntent.REMINDER_SETUP) {
-                buttonDrugHint = contextDrugName;
+                // 若从健康咨询 FOLLOWUP 卡片跳入提醒，携带健康主题背景给提醒 Agent 参考
+                String healthRaw = safeStateGet(HealthQaHandler.SCENE, scope.session().getId());
+                if (StringUtils.hasText(healthRaw)) {
+                    try {
+                        HealthState hs = HealthState.from(healthRaw);
+                        if (StringUtils.hasText(hs.topic) || StringUtils.hasText(hs.query)) {
+                            handoffSummary = "用户刚在健康咨询中讨论「" + abbreviate(hs.topic, 30)
+                                    + (StringUtils.hasText(hs.duration) ? "（持续" + abbreviate(hs.duration, 20) + "）" : "")
+                                    + "」，点击了「设置用药提醒」。请询问或核对用户想为哪种药设置提醒（结合药箱 listMedicines 中的药品），不要凭空编造药品名。";
+                        }
+                    } catch (Exception ignore) {
+                        // 健康状态非标准时按普通提醒处理
+                    }
+                }
             }
-            return invokeHandler(scope, sceneButtonIntent, buttonDrugHint, null, null, trace);
+            return invokeHandler(scope, sceneButtonIntent, buttonDrugHint, handoffSummary, null, trace);
         }
 
         // 4. 入口携带 libraryId 且问题简短/含代指词：结合上下文药品直接判药品咨询（非提醒诉求）
@@ -923,14 +937,21 @@ public class ChatWorkflowDispatcher {
         boolean hasDrug = intents.contains(ChatIntent.DRUG_CONSULT);
         boolean hasHealth = intents.contains(ChatIntent.HEALTH_QA);
 
-        // 含提醒的混合诉求：提醒绝不被混合问答吞掉，优先进入提醒 handler 设置/确认流程
+        // 含提醒的混合诉求：提醒绝不被混合问答吞掉，优先进入提醒 handler 设置/确认流程；
+        // 同时把同句药品/健康诉求写进提醒 Agent 的交接背景，避免提醒侧固定接管后另一半问题凭空消失
         if (hasReminder && (hasDrug || hasHealth) && intents.size() >= 2) {
             trace.routeSource = "MIXED_REMINDER_FIRST";
             traceService.event(scope.userId(), scope.session().getId(), "MIXED", "ROUTER_CONFIDENCE",
                     String.valueOf(intent.confidence()), intents.toString());
             List<JSONObject> extra = new ArrayList<>();
             extra.add(buildMixedPrompt(scope, drugs, intent.confidence(), true));
-            return invokeHandler(scope, ChatIntent.REMINDER_SETUP, drugNameHint, contextSummary,
+            String otherAsk = "用户本轮除设置提醒外，原话还包含药品/健康咨询诉求（原话：「"
+                    + abbreviate(scope.request().getMessage(), 120) + "」）。请先专注完成提醒流程，"
+                    + "并在合适时机用一句话提示用户：提醒确认好后可以继续问我刚才提到的用药或健康问题，"
+                    + "在未核对药品资料前不要自行给出具体剂量或同服结论。";
+            String reminderContext = StringUtils.hasText(contextSummary)
+                    ? contextSummary + "；" + otherAsk : otherAsk;
+            return invokeHandler(scope, ChatIntent.REMINDER_SETUP, drugNameHint, reminderContext,
                     requestOverride, trace, extra, drugs);
         }
 
@@ -947,6 +968,8 @@ public class ChatWorkflowDispatcher {
             if (StringUtils.hasText(contextSummary)) {
                 sysList.add(buildContextSummaryMessage(contextSummary));
             }
+            // 直接交主链路合并作答前清理残留澄清态与旧板块表单，避免下一轮短回复被旧表单状态劫持
+            clearOtherScenesAfterSuccess(scope.session().getId(), ChatIntent.CHITCHAT);
             return new RouteResult(false, drugNameHint, sysList, null, null, null, false, true, 0.2);
         }
 
@@ -1181,8 +1204,17 @@ public class ChatWorkflowDispatcher {
         if (StringUtils.hasText(safeStateGet(DrugConsultHandler.SCENE, sessionId))) {
             return ChatIntent.DRUG_CONSULT;
         }
-        if (StringUtils.hasText(safeStateGet(HealthQaHandler.SCENE, sessionId))) {
-            return ChatIntent.HEALTH_QA;
+        // 健康咨询只有处于引导/追问槽位阶段才视为活跃表单；FOLLOWUP 只是回答后推荐按钮卡片，不拦截后续无关低置信问题
+        String healthRaw = safeStateGet(HealthQaHandler.SCENE, sessionId);
+        if (StringUtils.hasText(healthRaw)) {
+            try {
+                String step = HealthState.from(healthRaw).step;
+                if ("TOPIC".equals(step) || "ASK_DETAIL".equals(step) || "CLARIFY".equals(step)) {
+                    return ChatIntent.HEALTH_QA;
+                }
+            } catch (Exception e) {
+                return ChatIntent.HEALTH_QA;
+            }
         }
         return null;
     }
@@ -1268,12 +1300,19 @@ public class ChatWorkflowDispatcher {
                 if ("CLARIFY".equals(hs.step) && matchesOptionConfig(text, workflowProperties.getHealthDurationOptions(), false)) {
                     return ChatIntent.HEALTH_QA;
                 }
-                if ("FOLLOWUP".equals(hs.step) && matchesOptionConfig(text, workflowProperties.getHealthFollowupOptions(), false)) {
-                    // 「帮我设置用药提醒」属于跨板块意图，直接转提醒流程而非健康追问
-                    if (text.equals("帮我设置用药提醒")) {
-                        return ChatIntent.REMINDER_SETUP;
+                if ("FOLLOWUP".equals(hs.step)) {
+                    boolean isFollowupBtn = matchesOptionConfig(text, workflowProperties.getHealthFollowupOptions(), false)
+                            || text.equals(workflowProperties.getHealthActionMoreOption())
+                            || text.equals(workflowProperties.getHealthActionChangeTopicOption())
+                            || text.equals(workflowProperties.getHealthActionReminderOption())
+                            || text.equals(workflowProperties.getHealthActionEndOption());
+                    if (isFollowupBtn) {
+                        // 跨板块「设置提醒」按钮属于提醒意图，直接转提醒流程而非健康追问（动作值取自统一配置）
+                        if (text.equals(workflowProperties.getHealthActionReminderOption())) {
+                            return ChatIntent.REMINDER_SETUP;
+                        }
+                        return ChatIntent.HEALTH_QA;
                     }
-                    return ChatIntent.HEALTH_QA;
                 }
             } catch (Exception ignore) {
                 // 状态非 HealthState 时忽略按钮匹配

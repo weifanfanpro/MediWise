@@ -21,9 +21,8 @@ import java.util.Map;
 import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 
 /**
- * 非结构化健康知识检索（可选 RAG）：基于 LangChain4j + Qdrant 面向健康科普、症状咨询、
- * 用药指南、PDF/文本说明书等向量分块做语义检索与 prompt 拼装。
- * <p>边界：结构化药品说明咨询只走 MySQL（{@code DrugKnowledgeQueryService}），不经过本服务；
+ * 非结构化健康知识检索（可选 RAG）：基于 LangChain4j + Qdrant 面向健康科普、症状咨询类向量分块做语义检索与 prompt 拼装。
+ * <p>边界：结构化药品说明咨询与说明书 PDF 剂量细节只走 MySQL（{@code DrugKnowledgeQueryService}），本服务已排除 {@code drug_label_pdf}；
  * 本服务仅服务于健康问答与通用非结构化知识问答。</p>
  * <p>{@code mediwise.agent.rag.enabled=false} 或检索异常时返回空列表 / skipped 结果，不阻断主对话。</p>
  *
@@ -35,11 +34,20 @@ import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metad
 @RequiredArgsConstructor
 public class AgentRagChatService {
 
-    /** 只检索非结构化知识文档分块（kb_type 白名单），避免向量库中混入的旧药品整药数据进入健康问答。 */
+    /**
+     * 健康科普与症状问答检索白名单（仅 health_guide / symptom_qa）。
+     * <p>边界修正：排除 {@code drug_label_pdf} 说明书 PDF 分块——说明书含具体药品剂量，健康科普检索若混入会绕过纯 MySQL 药品审核轨道；
+     * 具体药品剂量问题统一由药品咨询链路与药箱审核规则承接。</p>
+     */
     private static final Filter NON_STRUCTURED_KB_FILTER =
             metadataKey("kb_type").isEqualTo("health_guide")
-                    .or(metadataKey("kb_type").isEqualTo("symptom_qa"))
-                    .or(metadataKey("kb_type").isEqualTo("drug_label_pdf"));
+                    .or(metadataKey("kb_type").isEqualTo("symptom_qa"));
+
+    /** 单条检索片段正文拼入提示词的最大字符数，防止未按标准切分的老长文档单块撑爆上下文 */
+    private static final int MAX_CHUNK_CHARS = 1500;
+
+    /** 单次检索上下文（所有片段合计）拼入提示词的最大总字符预算，超预算时不再追加后续片段 */
+    private static final int MAX_CONTEXT_CHARS = 4500;
 
     /** Agent 总开关与 RAG 阈值/topK 配置。 */
     private final AgentProperties agentProperties;
@@ -54,11 +62,13 @@ public class AgentRagChatService {
     private final ObjectProvider<EmbeddingModel> embeddingModelProvider;
 
     /**
-     * 尝试为非结构化问答做知识库语义增强（含人设与兜底说明的完整 system prompt）。
+     * 尝试为非结构化问答做知识库语义增强（含人设与 RAG 约束的完整 system prompt）。
+     * <p>遵循 LangChain4j {@code DefaultContentInjector} 的「contents 为空不注入」原则：向量库零命中、未启用或异常时
+     * 返回 {@code inactive()}（skipped=true），由主链路回退正常对话提示词；绝不把「知识库未检索到资料」提示塞给闲聊或通用问答。</p>
      *
-     * @param userQuery 用户原话
+     * @param userQuery   检索用独立查询（建议已结合上下文消解指代）
      * @param contextHint 可选上下文提示词（拼入检索 query，不做 metadata 过滤）
-     * @return 增强结果；未启用 / 不可用 / 异常时 skipped=true
+     * @return 增强结果；零命中 / 未启用 / 不可用 / 异常时 skipped=true
      */
     public AugmentResult tryAugment(String userQuery, String contextHint) {
         if (!isAvailable() || !StringUtils.hasText(userQuery)) {
@@ -66,6 +76,9 @@ public class AgentRagChatService {
         }
         try {
             List<EmbeddingMatch<TextSegment>> hits = similaritySearch(userQuery, contextHint);
+            if (hits == null || hits.isEmpty()) {
+                return AugmentResult.inactive();
+            }
             String systemPrompt = buildSystemPrompt(hits);
             return new AugmentResult(false, systemPrompt, hits.size());
         } catch (Exception e) {
@@ -93,13 +106,29 @@ public class AgentRagChatService {
      * @param contextHint 可选上下文提示（拼入检索 query）
      * @return 命中的向量匹配项；RAG 未启用、无命中或异常时返回空列表
      */
+    /** 当前线程最近一次 retrieve 的异常原因（ThreadLocal 与同步调用线程绑定，读取后即刻清除防泄漏） */
+    private final ThreadLocal<String> lastRetrieveError = new ThreadLocal<>();
+
+    /**
+     * 读取并清除当前线程最近一次检索的异常原因。
+     *
+     * @return 异常信息字符串；上一次检索成功（含零命中）或 RAG 未启用时返回 null
+     */
+    public String consumeLastRetrieveError() {
+        String err = lastRetrieveError.get();
+        lastRetrieveError.remove();
+        return err;
+    }
+
     public List<EmbeddingMatch<TextSegment>> retrieve(String userQuery, String contextHint) {
+        lastRetrieveError.remove();
         if (!isAvailable() || !StringUtils.hasText(userQuery)) {
             return List.of();
         }
         try {
             return similaritySearch(userQuery, contextHint);
         } catch (Exception e) {
+            lastRetrieveError.set(String.valueOf(e.getMessage()));
             log.warn("非结构化知识库检索失败: {}", e.getMessage());
             return List.of();
         }
@@ -117,7 +146,11 @@ public class AgentRagChatService {
         }
         StringBuilder sb = new StringBuilder("【知识库检索结果】\n");
         int i = 1;
+        int usedChars = 0;
         for (EmbeddingMatch<TextSegment> match : hits) {
+            if (usedChars >= MAX_CONTEXT_CHARS) {
+                break;
+            }
             TextSegment segment = match.embedded();
             Map<String, Object> meta = metaMap(segment);
             // 标题优先取 title，兼容历史药品向量中的 drug_name / trade_name 字段
@@ -138,7 +171,14 @@ public class AgentRagChatService {
                 sb.append(String.format(" 相似度=%.3f", match.score()));
             }
             sb.append('\n');
-            sb.append(segment != null && segment.text() != null ? segment.text().trim() : "").append("\n\n");
+            String body = segment != null && segment.text() != null ? segment.text().trim() : "";
+            int budgetLeft = MAX_CONTEXT_CHARS - usedChars;
+            int maxTake = Math.min(MAX_CHUNK_CHARS, Math.max(0, budgetLeft));
+            if (body.length() > maxTake) {
+                body = body.substring(0, maxTake) + "…";
+            }
+            sb.append(body).append("\n\n");
+            usedChars += body.length();
         }
         return sb.toString().trim();
     }
@@ -174,6 +214,9 @@ public class AgentRagChatService {
         String query = StringUtils.hasText(contextHint)
                 ? contextHint.trim() + " " + userQuery.trim()
                 : userQuery.trim();
+        if (query.length() > 600) {
+            query = query.substring(query.length() - 600);
+        }
 
         EmbeddingStore<TextSegment> store = embeddingStoreProvider.getIfAvailable();
         EmbeddingModel model = embeddingModelProvider.getIfAvailable();
@@ -201,10 +244,6 @@ public class AgentRagChatService {
     private String buildSystemPrompt(List<EmbeddingMatch<TextSegment>> hits) {
         StringBuilder sb = new StringBuilder();
         appendBlock(sb, promptProperties.getPersona());
-        if (hits == null || hits.isEmpty()) {
-            appendBlock(sb, promptProperties.getNoContext());
-            return sb.toString().trim();
-        }
         appendBlock(sb, promptProperties.getRagAnswer());
         sb.append(formatHitsContext(hits)).append('\n');
         return sb.toString().trim();

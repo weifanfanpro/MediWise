@@ -463,7 +463,9 @@ CREATE TABLE IF NOT EXISTS `conversation_messages` (
   `role`       VARCHAR(16)  NOT NULL,
   `content`    LONGTEXT     NOT NULL,
   `seq`        INT          NOT NULL,
+  `status`     VARCHAR(16)  NOT NULL DEFAULT 'COMPLETE' COMMENT '消息状态：COMPLETE 正常 / INTERRUPTED 中断 / FAILED 失败',
   `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY `uk_session_seq` (`session_id`, `seq`),
   KEY `idx_session_seq` (`session_id`, `seq`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='会话消息（模型上下文）';
 

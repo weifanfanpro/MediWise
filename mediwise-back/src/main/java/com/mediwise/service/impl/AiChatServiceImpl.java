@@ -26,7 +26,10 @@ import com.mediwise.service.AiChatService;
 import com.mediwise.service.ai.DeepSeekMedicineClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import dev.langchain4j.model.openai.OpenAiTokenCountEstimator;
+import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -44,10 +47,17 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -59,7 +69,7 @@ import static com.mediwise.common.exception.ExceptionMessageConstants.*;
  * <p>流式主链路优先交给 Agent 工作流分发（意图识别与板块路由），未命中板块或被放行时回退到
  * 可选知识库 RAG 增强的 DeepSeek 直聊；上游 OpenAI 兼容 SSE 被转换为前端约定的 DeepSeek 网页端事件协议。</p>
  * <p>会话消息由 {@link com.mediwise.agent.workflow.ConversationMessageService} 独立落库，
- * 会话列表摘要缓存于 Redis；对话按用户计数限流，只有成功产出正文并落库后才扣减可用次数。</p>
+ * 会话列表摘要缓存于 Redis；对话按用户自然日（Asia/Shanghai 零点重置）计数限流，仅实际产出模型正文才扣减配额，固定模板卡片不计。</p>
  *
  * @author mediwise
  * @date 2026/12/10
@@ -99,8 +109,14 @@ public class AiChatServiceImpl implements AiChatService {
             .connectTimeout(Duration.ofSeconds(15))
             .build();
 
-    /** SSE 流式处理线程池：缓存线程池按需复用线程，避免阻塞 Servlet 请求线程 */
-    private final ExecutorService streamExecutor = Executors.newCachedThreadPool();
+    /** SSE 流式处理有界线程池（懒初始化，固定核心线程 + 有界队列 + 超时拒绝，避免并发慢流把机器线程打爆） */
+    private volatile ExecutorService streamExecutor;
+
+    /** SSE 心跳调度器（预处理与模型空闲期发送 SSE 注释帧保活，防止长思考/慢检索被代理断开连接） */
+    private volatile ScheduledExecutorService heartbeatScheduler;
+
+    /** 本地离线 token 估算器（jtokkit 纯 Java 分词器，无网络调用），用于主链路历史消息 token 预算控制 */
+    private static final OpenAiTokenCountEstimator CHAT_TOKEN_ESTIMATOR = new OpenAiTokenCountEstimator("gpt-4.1");
 
     /** 历史会话列表缓存前缀，完整键为 ai:chat:sessions:{userId}，仅缓存摘要列（不含 messages 大字段） */
     private static final String REDIS_CHAT_SESSIONS = "ai:chat:sessions:";
@@ -190,18 +206,21 @@ public class AiChatServiceImpl implements AiChatService {
 
     /**
      * {@inheritDoc}
-     * <p>实现：先校验会话归属，再删除会话主表记录并清除该用户的会话列表缓存；历史消息明细不在此处级联清理。</p>
+     * <p>实现：先校验会话归属，再于同一事务内删除会话主表记录及关联消息明细、UI 交互扩展，并清除会话列表缓存。</p>
      *
      * @param userId    当前登录用户主键
      * @param sessionId 会话主键
      * @throws BizException 会话不存在或不属于该用户时抛出（CHAT_SESSION_NOT_FOUND）
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteSession(String userId, Long sessionId) {
         AiChatSession session = sessionMapper.selectById(sessionId);
         if (session == null || !session.getUserId().equals(userId)) {
             throw new BizException(CHAT_SESSION_NOT_FOUND);
         }
+        // 同事务级联清理消息正文与卡片/选项扩展，不再在数据库留下已删除会话的聊天内容
+        conversationMessageService.deleteSessionData(sessionId);
         sessionMapper.deleteById(sessionId);
         evictSessionsCache(userId);
     }
@@ -279,119 +298,128 @@ public class AiChatServiceImpl implements AiChatService {
             evictSessionsCache(userId);
         }
 
-        // 协议内消息序号按当前消息总数推算：用户消息为奇数位、助手回复紧随其后
-        int existingCount = conversationMessageService.count(session.getId());
+        // 协议 message_id 与业务 seq 统一用最大 seq 基准，避免历史缺行时 count 与 max(seq) 不一致
+        int baseSeq = conversationMessageService.maxSeq(session.getId());
 
         // SSE 超时时间至少 120 秒，且比上游 HTTP 超时多预留 30 秒收尾时间
         SseEmitter emitter = new SseEmitter(Math.max(120_000L, aiProperties.getChatTimeoutMs() + 30_000L));
-        // 连接完成、超时或异常任一触发都置 cancelled，阻止后台线程继续向已关闭连接写事件
         AtomicBoolean cancelled = new AtomicBoolean(false);
         emitter.onCompletion(() -> cancelled.set(true));
         emitter.onTimeout(() -> cancelled.set(true));
         emitter.onError(ex -> cancelled.set(true));
 
-        int reqMsgId = existingCount + 1;
-        int respMsgId = existingCount + 2;
+        int reqMsgId = baseSeq + 1;
+        int respMsgId = baseSeq + 2;
         AiChatSession finalSession = session;
         String finalCount = count;
+        ensureExecutors();
 
-        streamExecutor.execute(() -> {
-            // 1. Agent 工作流：意图识别 → 板块路由；handled=true 表示已完整回复
-            ChatWorkflowDispatcher.RouteResult route = ChatWorkflowDispatcher.RouteResult.pass();
-            if (workflowProperties.isEnabled()) {
-                try {
-                    route = chatWorkflowDispatcher.dispatch(
-                            userId, finalSession, request,
-                            ChatWorkflowDispatcher.sseEmitter(emitter, cancelled),
-                            cancelled, reqMsgId, respMsgId, finalCount);
-                } catch (Exception e) {
-                    // 工作流异常不直接失败整轮请求，降级回普通 RAG/直聊兜底；兜底仍注入药品安全约束，禁止裸放行编造剂量
-                    log.warn("工作流分发异常，回退带安全约束的直聊流程: {}", e.getMessage(), e);
-                    JSONObject safetySys = JSONUtil.createObj().set("role", "system").set("content",
-                            "【用药安全约束】工作流路由暂不可用。回答中严禁编造药品具体剂量、禁忌或药物相互作用；"
-                                    + "涉及药品细节时建议遵医嘱或咨询药师。若用户问题不清可简短追问确认。");
-                    route = new ChatWorkflowDispatcher.RouteResult(false, null, List.of(safetySys), null);
+        Runnable streamTask = () -> {
+            AtomicBoolean handshakeSent = new AtomicBoolean(false);
+            ScheduledFuture<?> heartbeat = heartbeatScheduler.scheduleAtFixedRate(
+                    () -> sendHeartbeat(emitter, cancelled), 15, 15, TimeUnit.SECONDS);
+            try {
+                // 1. 立即下发 ready 握手让客户端拿到新会话 id，并在后续分诊/检索/联网预处理期维持心跳
+                sendImmediateHandshake(emitter, cancelled, finalSession.getId(), reqMsgId, respMsgId,
+                        Boolean.TRUE.equals(request.getDeepThinking()), handshakeSent);
+
+                // 2. Agent 工作流：意图识别 → 板块路由；handled=true 表示已完整回复
+                ChatWorkflowDispatcher.RouteResult route = ChatWorkflowDispatcher.RouteResult.pass();
+                if (workflowProperties.isEnabled()) {
+                    try {
+                        route = chatWorkflowDispatcher.dispatch(
+                                userId, finalSession, request,
+                                ChatWorkflowDispatcher.sseEmitter(emitter, cancelled),
+                                cancelled, reqMsgId, respMsgId, finalCount);
+                    } catch (Exception e) {
+                        log.warn("工作流分发异常，回退带安全约束的直聊流程: {}", e.getMessage(), e);
+                        JSONObject safetySys = JSONUtil.createObj().set("role", "system").set("content",
+                                "【用药安全约束】工作流路由暂不可用。回答中严禁编造药品具体剂量、禁忌或药物相互作用；"
+                                        + "涉及药品细节时建议遵医嘱或咨询药师。若用户问题不清可简短追问确认。");
+                        route = new ChatWorkflowDispatcher.RouteResult(false, null, List.of(safetySys), null);
+                    }
                 }
-            }
-            // 板块已自行推送完整流式回复（如健康知识、追问选项），直接结束不再走直聊
-            if (route.handled()) {
-                return;
-            }
-
-            // 2. 原有 RAG 直聊流程（药名提示可被意图识别结果增强）
-            String drugNameHint = null;
-            Medicine consultMedicine = null;
-            if (request.getConsultMedicineId() != null) {
-                consultMedicine = medicineMapper.selectById(request.getConsultMedicineId());
-                if (consultMedicine != null && StringUtils.hasText(consultMedicine.getTradeName())) {
-                    drugNameHint = consultMedicine.getTradeName();
+                if (route.handled()) {
+                    return;
                 }
-            }
-            // 意图识别提取出的药名优先于药品详情页传入的商品名，更贴近用户真实问法
-            if (StringUtils.hasText(route.drugNameHint())) {
-                drugNameHint = route.drugNameHint();
-            }
 
-            // 药品咨询确认后与已自行拼装健康 RAG 的板块，不再叠加默认向量检索
-            // useKnowledgeBase 为 null 时默认开启 RAG
-            boolean wantRag = !Boolean.FALSE.equals(request.getUseKnowledgeBase()) && !route.skipVectorRag();
-            AgentRagChatService.AugmentResult rag = wantRag
-                    ? agentRagChatService.tryAugment(request.getMessage(), drugNameHint)
-                    : AgentRagChatService.AugmentResult.inactive();
+                // 3. 直聊/知识库增强：多轮指代句先结合最近提问补全检索词（参考 LangChain history-aware retriever）
+                String drugNameHint = null;
+                Medicine consultMedicine = null;
+                if (request.getConsultMedicineId() != null) {
+                    consultMedicine = medicineMapper.selectById(request.getConsultMedicineId());
+                    if (consultMedicine != null && StringUtils.hasText(consultMedicine.getTradeName())) {
+                        drugNameHint = consultMedicine.getTradeName();
+                    }
+                }
+                if (StringUtils.hasText(route.drugNameHint())) {
+                    drugNameHint = route.drugNameHint();
+                }
 
-            // system 优先级：RAG 命中后的增强提示词 > chatSystem 配置 > persona 人设兜底
-            List<JSONObject> messages = new ArrayList<>();
-            String fallbackSystem = StringUtils.hasText(promptProperties.getChatSystem())
-                    ? promptProperties.getChatSystem()
-                    : promptProperties.getPersona();
-            String systemContent = rag.used() ? rag.systemPrompt() : fallbackSystem;
-            messages.add(JSONUtil.createObj().set("role", "system").set("content", systemContent));
+                JSONArray historyRaw = conversationMessageService.modelHistory(finalSession.getId(), 50);
+                String contextualQuery = buildStandaloneQuery(request.getMessage(), drugNameHint, historyRaw);
+                boolean wantRag = !Boolean.FALSE.equals(request.getUseKnowledgeBase()) && !route.skipVectorRag();
+                AgentRagChatService.AugmentResult rag = wantRag
+                        ? agentRagChatService.tryAugment(contextualQuery, drugNameHint)
+                        : AgentRagChatService.AugmentResult.inactive();
 
-            // 仅携带最近 50 条历史，且剥离卡片/交互等 UI 字段，控制上下文长度
-            JSONArray existing = conversationMessageService.modelHistory(finalSession.getId(), 50);
-            for (int i = 0; i < existing.size(); i++) {
-                messages.add(toModelMessage(existing.getJSONObject(i)));
-            }
+                List<JSONObject> messages = new ArrayList<>();
+                String fallbackSystem = StringUtils.hasText(promptProperties.getChatSystem())
+                        ? promptProperties.getChatSystem()
+                        : promptProperties.getPersona();
+                String systemContent = rag.used() ? rag.systemPrompt() : fallbackSystem;
+                messages.add(JSONUtil.createObj().set("role", "system").set("content", systemContent));
 
-            // 工作流板块注入的本轮上下文（药品说明书、安全护栏、多轮澄清背景）放在历史之后、当前提问之前，
-            // 避免被 50 条历史里的其它药品或旧话题盖过（对齐 LangChain4j DefaultContentInjector 末尾注入原则）
-            messages.addAll(route.extraSystemMessages());
+                // 按 token 预算整条保留最近历史（jtokkit 离线计数，首条保证从 user 轮开始，避免上下文溢出）
+                List<JSONObject> budgetedHistory = buildTokenBudgetedHistory(historyRaw,
+                        aiProperties.getChatContextTokenBudget());
+                messages.addAll(budgetedHistory);
 
-            // 指定药品咨询上下文放在历史之后、当前提问之前，强化本轮关注对象
-            if (consultMedicine != null) {
-                String context = String.format("用户正在咨询药品：%s\n适应症：%s\n用量：%s\n禁忌：%s",
-                        consultMedicine.getTradeName(), consultMedicine.getIndication(),
-                        consultMedicine.getDosageSummary(), consultMedicine.getContraindications());
-                messages.add(JSONUtil.createObj().set("role", "system").set("content", context));
-            }
+                messages.addAll(route.extraSystemMessages());
 
-            boolean deepThinking = Boolean.TRUE.equals(request.getDeepThinking());
-            // 药品审核轨道可强制关闭联网搜索（disableWebSearch），避免外部网页摘要覆盖库内说明书结论
-            boolean webSearch = Boolean.TRUE.equals(request.getWebSearch())
-                    && !Boolean.TRUE.equals(route.disableWebSearch());
+                if (consultMedicine != null) {
+                    String context = String.format("用户正在咨询药品：%s\n适应症：%s\n用量：%s\n禁忌：%s",
+                            consultMedicine.getTradeName(), consultMedicine.getIndication(),
+                            consultMedicine.getDosageSummary(), consultMedicine.getContraindications());
+                    messages.add(JSONUtil.createObj().set("role", "system").set("content", context));
+                }
 
-            // 仅官方 DeepSeek 支持 /v1/tools/search，需先检索再把摘要注入上下文；第三方兼容接口走 enable_search 参数
-            if (webSearch && isOfficialDeepSeek()) {
-                appendWebSearchContext(messages, request.getMessage());
-            }
+                boolean deepThinking = Boolean.TRUE.equals(request.getDeepThinking());
+                boolean webSearch = Boolean.TRUE.equals(request.getWebSearch())
+                        && !Boolean.TRUE.equals(route.disableWebSearch());
+                if (webSearch && isOfficialDeepSeek()) {
+                    appendWebSearchContext(messages, contextualQuery, request.getMessage());
+                }
 
-            messages.add(JSONUtil.createObj().set("role", "user").set("content", request.getMessage()));
+                messages.add(JSONUtil.createObj().set("role", "user").set("content", request.getMessage()));
 
-            JSONObject body = buildChatRequestBody(messages, deepThinking, webSearch, true);
-            if (route.temperatureOverride() != null) {
-                String modelName = resolveModel(aiProperties.getDeepseekModel(), deepThinking);
-                if (!"deepseek-reasoner".equalsIgnoreCase(modelName)) {
+                JSONObject body = buildChatRequestBody(messages, deepThinking, webSearch, true);
+                String actualModel = resolveModel(aiProperties.getDeepseekModel(), deepThinking);
+                if (route.temperatureOverride() != null && !deepThinking) {
+                    // 官方 DeepSeek thinking 模式下 temperature 参数无效，仅在非思考模式设置覆盖温度
                     body.set("temperature", route.temperatureOverride());
                 }
+
+                runDeepSeekStream(
+                        emitter, cancelled, finalSession, messages, body,
+                        deepThinking, webSearch, reqMsgId, respMsgId, rateKey, finalCount,
+                        route.afterFinish(), route.drugCard(), route.quickReply(), request.getMessage(),
+                        actualModel, handshakeSent
+                );
+            } catch (Exception e) {
+                // 整段兜底：预处理、DB 读取、模型组装任何异常都必须通知客户端并关闭 SSE，绝不干等 5.5 分钟超时
+                log.error("AI 流式对话处理异常: session={}, err={}", finalSession.getId(), e.getMessage(), e);
+                sendErrorAndClose(emitter, cancelled, AI_SERVICE_BUSY);
+            } finally {
+                heartbeat.cancel(false);
             }
+        };
 
-            runDeepSeekStream(
-                    emitter, cancelled, finalSession, messages, body,
-                    deepThinking, webSearch, reqMsgId, respMsgId, rateKey, finalCount,
-                    route.afterFinish(), route.drugCard(), route.quickReply(), request.getMessage()
-            );
-        });
-
+        try {
+            streamExecutor.execute(streamTask);
+        } catch (RejectedExecutionException ex) {
+            throw new BizException("当前咨询人数较多，请稍后再试");
+        }
         return emitter;
     }
 
@@ -431,12 +459,16 @@ public class AiChatServiceImpl implements AiChatService {
             Runnable afterFinish,
             JSONObject drugCard,
             JSONObject quickReply,
-            String persistedUserText
+            String persistedUserText,
+            String actualModel,
+            AtomicBoolean handshakeSent
     ) {
         long llmStartedAt = System.currentTimeMillis();
-        String llmModel = aiProperties.getDeepseekModel();
-        // 仅累积正文（不含思考内容），用于最终落库与判断是否有有效回复
+        String llmModel = StringUtils.hasText(actualModel) ? actualModel : aiProperties.getDeepseekModel();
+        // 同时累积思考内容与正文：思考阶段被中止时也落库用户提问并标记中断，避免刷新后用户问题凭空消失
         StringBuilder fullContent = new StringBuilder();
+        StringBuilder fullReasoning = new StringBuilder();
+        boolean completedNormally = false;
         int totalTokens = 0;
         // 是否已下发首个 response 初始化帧；未初始化时首个非空增量走完整 response 对象
         boolean responseInitialized = false;
@@ -449,17 +481,10 @@ public class AiChatServiceImpl implements AiChatService {
         AtomicBoolean exchangePersisted = new AtomicBoolean(false);
 
         try {
-            double nowSec = System.currentTimeMillis() / 1000.0;
-            // 1. 先下发 ready + update_session 握手事件，让前端拿到 session_id 与本轮消息 ID 后再等模型输出
-            sendEvent(emitter, cancelled, "ready", JSONUtil.createObj()
-                    .set("session_id", session.getId())
-                    .set("request_message_id", reqMsgId)
-                    .set("response_message_id", respMsgId)
-                    .set("model_type", deepThinking ? "reasoner" : "default")
-                    .toString());
-            sendEvent(emitter, cancelled, "update_session", JSONUtil.createObj()
-                    .set("updated_at", nowSec)
-                    .toString());
+            // 握手已在异步入口提前发送时跳过重复 ready；直接调用路径则在此补发
+            if (handshakeSent == null || handshakeSent.compareAndSet(false, true)) {
+                sendImmediateHandshake(emitter, cancelled, session.getId(), reqMsgId, respMsgId, deepThinking, null);
+            }
 
             HttpRequest httpReq = HttpRequest.newBuilder()
                     .uri(URI.create(aiProperties.chatCompletionsUrl()))
@@ -481,8 +506,8 @@ public class AiChatServiceImpl implements AiChatService {
                         System.currentTimeMillis() - llmStartedAt, 0, false, "HTTP " + resp.statusCode());
                 log.error("AI 服务流式请求异常 HTTP {}", resp.statusCode());
                 // 若板块已提前下发药品卡片，即使模型首包失败也保留卡片与中断说明，避免刷新后界面与数据库不一致
-                persistStreamExchange(session, persistedUserText, fullContent, drugCard, quickReply,
-                        exchangePersisted, rateKey, rateCountBefore);
+                persistStreamExchange(session, persistedUserText, fullContent, fullReasoning, drugCard, quickReply,
+                        exchangePersisted, rateKey, false);
                 sendErrorAndClose(emitter, cancelled, AI_SERVICE_BUSY);
                 return;
             }
@@ -495,9 +520,10 @@ public class AiChatServiceImpl implements AiChatService {
                     // 仅处理 data: 行，忽略 event:/id:/注释行及空行
                     if (!line.startsWith("data:")) continue;
                     String payload = line.substring(5).trim();
-                    if (payload.isEmpty() || "[DONE]".equals(payload)) {
-                        if ("[DONE]".equals(payload)) break;
-                        continue;
+                    if (payload.isEmpty()) continue;
+                    if ("[DONE]".equals(payload)) {
+                        completedNormally = true;
+                        break;
                     }
 
                     JSONObject chunk;
@@ -524,53 +550,51 @@ public class AiChatServiceImpl implements AiChatService {
 
                     // 优先处理思考增量（未开深度思考时忽略 reasoning_content）
                     if (reasoningDelta != null && !reasoningDelta.isEmpty()) {
+                        fullReasoning.append(reasoningDelta);
                         if (!responseInitialized) {
                             fragmentIdSeq++;
-                            sendInitResponse(emitter, cancelled, respMsgId, reqMsgId,
+                            sendInitResponse(emitter, cancelled, respMsgId, reqMsgId, llmModel,
                                     deepThinking, webSearch, fragmentIdSeq, "THINK", reasoningDelta);
                             responseInitialized = true;
                             currentFragmentType = "THINK";
-                            appendPathSentForCurrentFragment = false;
                         } else if (!"THINK".equals(currentFragmentType)) {
                             fragmentIdSeq++;
                             sendAppendFragment(emitter, cancelled, fragmentIdSeq, "THINK", reasoningDelta);
                             currentFragmentType = "THINK";
-                            appendPathSentForCurrentFragment = false;
                         } else {
-                            sendContentDelta(emitter, cancelled, reasoningDelta, appendPathSentForCurrentFragment);
-                            appendPathSentForCurrentFragment = true;
+                            sendContentDelta(emitter, cancelled, reasoningDelta, "THINK");
                         }
                     }
 
-                    // 处理正文增量（片段切换规则同思考增量：未初始化发 response，跨类型发 fragments APPEND，同类型追加 content）
+                    // 处理正文增量（每个增量帧都自描述携带类型 t 与显式 p/o，杜绝简写丢状态导致串段）
                     if (contentDelta != null && !contentDelta.isEmpty()) {
                         fullContent.append(contentDelta);
                         if (!responseInitialized) {
                             fragmentIdSeq++;
-                            sendInitResponse(emitter, cancelled, respMsgId, reqMsgId,
+                            sendInitResponse(emitter, cancelled, respMsgId, reqMsgId, llmModel,
                                     deepThinking, webSearch, fragmentIdSeq, "RESPONSE", contentDelta);
                             responseInitialized = true;
                             currentFragmentType = "RESPONSE";
-                            appendPathSentForCurrentFragment = false;
                         } else if (!"RESPONSE".equals(currentFragmentType)) {
                             fragmentIdSeq++;
                             sendAppendFragment(emitter, cancelled, fragmentIdSeq, "RESPONSE", contentDelta);
                             currentFragmentType = "RESPONSE";
-                            appendPathSentForCurrentFragment = false;
                         } else {
-                            sendContentDelta(emitter, cancelled, contentDelta, appendPathSentForCurrentFragment);
-                            appendPathSentForCurrentFragment = true;
+                            sendContentDelta(emitter, cancelled, contentDelta, "RESPONSE");
                         }
                     }
                 }
+            }
+            if (!cancelled.get()) {
+                completedNormally = true;
             }
 
             workflowTraceService.llm(session.getUserId(), session.getId(), llmModel,
                     System.currentTimeMillis() - llmStartedAt, totalTokens, true, null);
 
-            // 持久化已生成的正文（即使客户端中途停止，只要有正文也保留）
-            persistStreamExchange(session, persistedUserText, fullContent, drugCard, quickReply,
-                    exchangePersisted, rateKey, rateCountBefore);
+            // 持久化已生成的正文（或思考阶段中止标记），中断时状态记为 INTERRUPTED 供前端与后续上下文区分
+            persistStreamExchange(session, persistedUserText, fullContent, fullReasoning, drugCard, quickReply,
+                    exchangePersisted, rateKey, completedNormally);
 
             // 客户端已断开或超时：正文已在上方尽量落库，后续收尾回调与协议结束帧不再下发
             if (cancelled.get()) return;
@@ -625,9 +649,9 @@ public class AiChatServiceImpl implements AiChatService {
         } catch (Exception e) {
             workflowTraceService.llm(session.getUserId(), session.getId(), llmModel,
                     System.currentTimeMillis() - llmStartedAt, 0, false, e.getMessage());
-            // 上游网络中断/超时导致异常时同样保留已输出正文（或已展示的药品卡片），保证刷新前后内容一致
-            persistStreamExchange(session, persistedUserText, fullContent, drugCard, quickReply,
-                    exchangePersisted, rateKey, rateCountBefore);
+            // 上游网络中断/超时导致异常时同样保留已输出正文（或已展示的药品卡片），状态标记为中断
+            persistStreamExchange(session, persistedUserText, fullContent, fullReasoning, drugCard, quickReply,
+                    exchangePersisted, rateKey, false);
             // 仅非用户主动取消的服务端异常才补发错误事件；客户端断开时直接静默结束
             if (!cancelled.get()) {
                 log.error("DeepSeek 流式输出异常: {}", e.getMessage(), e);
@@ -637,35 +661,32 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     /**
-     * 幂等持久化本轮流式问答（用户消息 + 已生成正文/中断说明 + 药品卡片 + 快捷追问）。
-     * <p>只有实际产出非空正文才递增限流计数；若正文为空但已有药品卡片展示给用户，则落库一段明确的
-     * 中断说明文案而非空正文，避免前端把空白气泡替换成通用报错后与卡片语义冲突。</p>
-     *
-     * @param session           当前会话
-     * @param userText          用户原始提问文本
-     * @param fullContent       已累计的正文内容
-     * @param drugCard          药品卡片 JSON（可空）
-     * @param quickReply        快捷追问 JSON（可空）
-     * @param persistedFlag     幂等标记，防止正常/异常两条路径重复写入
-     * @param rateKey           Redis 限流计数键
-     * @param rateCountBefore   限流计数原值
+     * 幂等持久化本轮流式问答（用户消息 + 已生成正文/中断说明 + 药品卡片 + 状态标记）。
+     * <p>中断或思考阶段被中止也会落库用户提问并标记 status=INTERRUPTED，防止重进后用户消息丢失或把半截答案当完整上下文；
+     * 限流按 Redis 官方原子 INCR+EXPIRE Lua 脚本计数，窗口为 Asia/Shanghai 自然日，固定模板回复不计数。</p>
      */
     private void persistStreamExchange(AiChatSession session, String userText, StringBuilder fullContent,
-                                       JSONObject drugCard, JSONObject quickReply, AtomicBoolean persistedFlag,
-                                       String rateKey, String rateCountBefore) {
+                                       StringBuilder fullReasoning, JSONObject drugCard, JSONObject quickReply,
+                                       AtomicBoolean persistedFlag, String rateKey, boolean completedNormally) {
         boolean hasText = fullContent != null && fullContent.length() > 0;
-        if ((!hasText && drugCard == null) || !persistedFlag.compareAndSet(false, true)) {
+        boolean hasReasoning = fullReasoning != null && fullReasoning.length() > 0;
+        if ((!hasText && drugCard == null && !hasReasoning) || !persistedFlag.compareAndSet(false, true)) {
             return;
         }
         try {
-            String assistantText = hasText ? fullContent.toString()
-                    : "药品卡片已为您展示。本轮文字解答因服务中断未完成，请稍后重试，或直接查看药品说明书卡片。";
-            conversationMessageService.appendExchange(session, userText, assistantText, drugCard, quickReply);
+            String assistantText;
             if (hasText) {
-                redisUtil.increment(rateKey);
-                if (rateCountBefore == null) {
-                    redisUtil.expire(rateKey, 1, TimeUnit.MINUTES);
-                }
+                assistantText = fullContent.toString();
+            } else if (drugCard != null && completedNormally) {
+                assistantText = "药品说明卡片已为您展示（详情请查看卡片）。";
+            } else {
+                assistantText = "本轮回复未完成（已中断或未生成正文）。你可以重试提问，或直接查看相关药品卡片。";
+            }
+            String status = completedNormally ? "COMPLETE" : "INTERRUPTED";
+            conversationMessageService.appendExchange(session, userText, assistantText, drugCard,
+                    completedNormally ? quickReply : null, status);
+            if (hasText) {
+                redisUtil.incrementWithTtlSeconds(rateKey, secondsUntilMidnightSeconds());
             }
         } catch (Exception ex) {
             log.warn("流式问答落库失败: session={}, err={}", session.getId(), ex.getMessage());
@@ -691,6 +712,7 @@ public class AiChatServiceImpl implements AiChatService {
             AtomicBoolean cancelled,
             int respMsgId,
             int reqMsgId,
+            String model,
             boolean deepThinking,
             boolean webSearch,
             int fragmentId,
@@ -706,7 +728,7 @@ public class AiChatServiceImpl implements AiChatService {
         JSONObject responseObj = JSONUtil.createObj()
                 .set("message_id", respMsgId)
                 .set("parent_id", reqMsgId)
-                .set("model", aiProperties.getDeepseekModel())
+                .set("model", StringUtils.hasText(model) ? model : aiProperties.getDeepseekModel())
                 .set("role", "ASSISTANT")
                 .set("thinking_enabled", deepThinking)
                 .set("status", "WIP")
@@ -751,8 +773,8 @@ public class AiChatServiceImpl implements AiChatService {
     }
 
     /**
-     * 向当前末尾片段追加文本增量。首次追加显式携带路径 response/fragments/-1/content，
-     * 后续连续追加按 DeepSeek 协议省略 p/o 仅发送 {@code {"v": delta}} 简写。
+     * 向当前末尾片段追加文本增量：每帧显式携带 {@code p}、{@code o="APPEND"} 与片段类型字段 {@code t}（THINK/RESPONSE），
+     * 不再发送依赖跨帧状态的 {@code {"v":...}} 简写，任何单帧丢失都不会把正文拼进思考区；旧版客户端忽略多余字段 t 仍兼容。
      *
      * @param emitter        SSE 发射器
      * @param cancelled      连接取消标记；为 true 时不发送
@@ -764,14 +786,13 @@ public class AiChatServiceImpl implements AiChatService {
             SseEmitter emitter,
             AtomicBoolean cancelled,
             String delta,
-            boolean alreadySentPath
+            String fragmentType
     ) throws Exception {
-        JSONObject obj = alreadySentPath
-                ? JSONUtil.createObj().set("v", delta)
-                : JSONUtil.createObj()
-                        .set("p", "response/fragments/-1/content")
-                        .set("o", "APPEND")
-                        .set("v", delta);
+        JSONObject obj = JSONUtil.createObj()
+                .set("p", "response/fragments/-1/content")
+                .set("o", "APPEND")
+                .set("t", fragmentType)
+                .set("v", delta);
         sendData(emitter, cancelled, obj.toString());
     }
 
@@ -855,9 +876,13 @@ public class AiChatServiceImpl implements AiChatService {
             body.set("temperature", aiProperties.getChatTemperature());
         }
 
-        // 显式控制 thinking 开关（deepseek-flash / deepseek-chat / 兼容思考模型均支持）
+        // 显式控制 thinking 开关（DeepSeek 官方省略 thinking 时默认开启思考模式，必须显式传 disabled）
         if (!"deepseek-reasoner".equalsIgnoreCase(model)) {
             body.set("thinking", JSONUtil.createObj().set("type", deepThinking ? "enabled" : "disabled"));
+        }
+        Integer maxTokens = aiProperties.getChatMaxTokens();
+        if (maxTokens != null && maxTokens > 0) {
+            body.set("max_tokens", maxTokens);
         }
 
         // 非官方（如百炼兼容态）通过 enable_search 触发内置联网；官方走 /v1/tools/search 注入上下文
@@ -899,8 +924,19 @@ public class AiChatServiceImpl implements AiChatService {
      * @param userQuery 联网检索关键词（取用户当前提问）
      */
     private void appendWebSearchContext(List<JSONObject> messages, String userQuery) {
+        appendWebSearchContext(messages, userQuery, userQuery);
+    }
+
+    /**
+     * 带上下文改写的联网搜索注入：query 用结合上下文消解指代后的独立检索词，ori_question 保留用户原话供搜索引擎理解原意。
+     *
+     * @param messages          消息列表（原地追加）
+     * @param searchQuery       消歧改写后的检索关键词
+     * @param originalQuestion  用户原始提问
+     */
+    private void appendWebSearchContext(List<JSONObject> messages, String searchQuery, String originalQuestion) {
         try {
-            List<WebSearchHitVO> hits = deepSeekMedicineClient.search(userQuery, userQuery);
+            List<WebSearchHitVO> hits = deepSeekMedicineClient.search(searchQuery, originalQuestion);
             if (hits == null || hits.isEmpty()) return;
 
             StringBuilder sb = new StringBuilder("以下是针对用户问题实时联网检索到的参考资料，请优先结合这些信息作答，并注明信息来源：\n");
@@ -924,8 +960,205 @@ public class AiChatServiceImpl implements AiChatService {
             messages.add(JSONUtil.createObj().set("role", "system").set("content", sb.toString()));
         } catch (Exception e) {
             // 联网搜索失败时降级继续回答，不中断整轮对话
-            log.warn("对话联网搜索降级（{}）: {}", userQuery, e.getMessage());
+            log.warn("对话联网搜索降级（{}）: {}", searchQuery, e.getMessage());
         }
+    }
+
+    /**
+     * 懒初始化有界流式线程池与心跳调度器（单元测试直接 new 服务时也可正常工作，无需 Spring PostConstruct）。
+     * 线程池大小取 {@code chatStreamMaxPoolSize}（默认 64）、队列容量取 {@code chatStreamQueueCapacity}（默认 128）。
+     */
+    private synchronized void ensureExecutors() {
+        if (streamExecutor == null) {
+            int poolSize = Math.max(4, aiProperties.getChatStreamMaxPoolSize());
+            int queueCap = Math.max(8, aiProperties.getChatStreamQueueCapacity());
+            java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+            streamExecutor = new ThreadPoolExecutor(poolSize, poolSize, 60L, TimeUnit.SECONDS,
+                    new ArrayBlockingQueue<>(queueCap), r -> {
+                        Thread t = new Thread(r, "ai-chat-stream-" + seq.incrementAndGet());
+                        t.setDaemon(true);
+                        return t;
+                    }, new ThreadPoolExecutor.AbortPolicy());
+        }
+        if (heartbeatScheduler == null) {
+            heartbeatScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "ai-chat-sse-heartbeat");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+    }
+
+    /**
+     * 应用关闭时优雅关闭流式工作线程池与心跳调度器，释放后台守护线程。
+     */
+    @PreDestroy
+    public void shutdownExecutors() {
+        if (streamExecutor != null) {
+            streamExecutor.shutdownNow();
+        }
+        if (heartbeatScheduler != null) {
+            heartbeatScheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * 立即下发一次 ready + update_session 握手事件（幂等，handshakeSent 非空时用 CAS 保证只发一次）。
+     */
+    private void sendImmediateHandshake(SseEmitter emitter, AtomicBoolean cancelled, Long sessionId,
+                                        int reqMsgId, int respMsgId, boolean deepThinking,
+                                        AtomicBoolean handshakeSent) {
+        if (handshakeSent != null && !handshakeSent.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            double nowSec = System.currentTimeMillis() / 1000.0;
+            sendEvent(emitter, cancelled, "ready", JSONUtil.createObj()
+                    .set("session_id", sessionId)
+                    .set("request_message_id", reqMsgId)
+                    .set("response_message_id", respMsgId)
+                    .set("model_type", deepThinking ? "reasoner" : "default")
+                    .toString());
+            sendEvent(emitter, cancelled, "update_session", JSONUtil.createObj()
+                    .set("updated_at", nowSec)
+                    .toString());
+        } catch (Exception ignore) {
+            // 握手发送失败说明连接已断开，由 cancelled 或后续写出异常兜底
+        }
+    }
+
+    /**
+     * 发送 SSE 标准注释心跳帧（{@code :ping}），用于分诊/检索/联网预处理及模型长思考期保活连接；
+     * 注释帧按 SSE 规范不应被客户端当作业务数据解析，App 解析器自动忽略非 data 行。
+     */
+    private void sendHeartbeat(SseEmitter emitter, AtomicBoolean cancelled) {
+        if (cancelled.get()) {
+            return;
+        }
+        try {
+            emitter.send(SseEmitter.event().comment("ping"));
+        } catch (Exception ignore) {
+            cancelled.set(true);
+        }
+    }
+
+    /**
+     * 计算距下一个北京时间零点（Asia/Shanghai 自然日边界）的秒数（最小 60 秒），用于每日限流窗口自动重置。
+     */
+    private long secondsUntilMidnightSeconds() {
+        ZoneId zone = ZoneId.of("Asia/Shanghai");
+        ZonedDateTime now = ZonedDateTime.now(zone);
+        ZonedDateTime nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay(zone);
+        long seconds = java.time.Duration.between(now, nextMidnight).getSeconds();
+        return Math.max(60L, seconds);
+    }
+
+    /**
+     * 多轮检索查询改写（轻量上下文融合，参考 LangChain history-aware retriever 的指代消解目标）：
+     * 当当前提问较短或含代词/承接词（它/这个/第二个/呢/继续/价格等）时，拼接最近 1~2 条用户提问补全指代，
+     * 避免向量库与搜索引擎拿「那第二个呢」这类裸短句去检索。
+     *
+     * @param currentMsg   用户本轮输入
+     * @param drugNameHint 药名上下文提示（可空）
+     * @param history      最近历史消息（不含本轮未落库提问）
+     * @return 补全上下文后的独立检索查询字符串
+     */
+    private String buildStandaloneQuery(String currentMsg, String drugNameHint, JSONArray history) {
+        String cur = currentMsg == null ? "" : currentMsg.trim();
+        if (!StringUtils.hasText(cur)) {
+            return cur;
+        }
+        boolean needsContext = cur.length() <= 16
+                || containsToken(cur, "它", "这个", "那个", "这种", "他", "她", "第", "继续", "详细", "还有", "多少钱", "为什么", "副作用");
+        List<String> recentUser = new ArrayList<>();
+        if (history != null) {
+            for (int i = history.size() - 1; i >= 0 && recentUser.size() < 2; i--) {
+                JSONObject m = history.getJSONObject(i);
+                if (m != null && "user".equals(m.getStr("role"))) {
+                    String c = m.getStr("content");
+                    if (StringUtils.hasText(c)) {
+                        recentUser.add(0, c.trim());
+                    }
+                }
+            }
+        }
+        StringBuilder q = new StringBuilder();
+        if (needsContext && !recentUser.isEmpty()) {
+            q.append(String.join("；", recentUser)).append("；");
+        }
+        q.append(cur);
+        if (StringUtils.hasText(drugNameHint) && !q.toString().contains(drugNameHint.trim())) {
+            q.append(" ").append(drugNameHint.trim());
+        }
+        String s = q.toString();
+        return s.length() > 220 ? s.substring(s.length() - 220) : s;
+    }
+
+    /**
+     * 判断字符串是否包含任一指定子串。
+     */
+    private boolean containsToken(String text, String... tokens) {
+        for (String t : tokens) {
+            if (text.contains(t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 按 token 预算从最新往旧整条挑选历史消息（参考 LangChain4j TokenWindowChatMemory「消息不可拆分」原则）：
+     * 本地 jtokkit 离线精确估算 token 数，超预算时淘汰最旧消息；并保证保留下来的首条历史是 user 角色，避免出现孤立 assistant 开头。
+     *
+     * @param raw         原始历史数组（按时间正序，role/content）
+     * @param budgetToken 历史输入 token 预算上限
+     * @return 预算内、轮次完整正序的历史消息列表
+     */
+    private List<JSONObject> buildTokenBudgetedHistory(JSONArray raw, int budgetToken) {
+        List<JSONObject> result = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) {
+            return result;
+        }
+        int budget = budgetToken > 0 ? budgetToken : 12_000;
+        List<Integer> picked = new ArrayList<>();
+        int used = 0;
+        for (int i = raw.size() - 1; i >= 0; i--) {
+            JSONObject m = raw.getJSONObject(i);
+            if (m == null) {
+                continue;
+            }
+            String content = m.getStr("content");
+            if (!StringUtils.hasText(content)) {
+                continue;
+            }
+            int est;
+            try {
+                est = CHAT_TOKEN_ESTIMATOR.estimateTokenCountInText(content) + 4;
+            } catch (Exception e) {
+                est = content.length();
+            }
+            if (est > budget) {
+                continue;
+            }
+            if (used + est > budget && !picked.isEmpty()) {
+                break;
+            }
+            picked.add(0, i);
+            used += est;
+        }
+        // 去掉开头非 user 的半轮残留，保证对话历史从用户提问开始配对
+        int startIdx = 0;
+        while (startIdx < picked.size()) {
+            String role = raw.getJSONObject(picked.get(startIdx)).getStr("role");
+            if ("user".equals(role)) {
+                break;
+            }
+            startIdx++;
+        }
+        for (int i = startIdx; i < picked.size(); i++) {
+            result.add(toModelMessage(raw.getJSONObject(picked.get(i))));
+        }
+        return result;
     }
 
     /**

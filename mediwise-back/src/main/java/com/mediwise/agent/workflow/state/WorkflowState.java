@@ -137,15 +137,19 @@ public abstract class WorkflowState {
      * @date 2026/12/29
      */
     public static class HealthState extends WorkflowState {
-        /** 当前多轮步骤：{@code TOPIC}（选择主题）、{@code CLARIFY}（追问持续时间）、{@code FOLLOWUP}（回答后追问反馈）。 */
+        /** 当前多轮步骤：{@code TOPIC}（选择主题）、{@code ASK_DETAIL}（其他类追问具体症状）、{@code CLARIFY}（追问持续时间）、{@code FOLLOWUP}（回答后追问反馈）。 */
         public String step;
-        /** 健康知识主题名称，初始选主题阶段可为 {@code null} 或空串。 */
+        /** 健康症状/主题名称，初始选主题阶段可为空；任何阶段不存字面“其他”充当症状。 */
         public String topic;
-        /** 症状持续时间描述（如“几天了”），仅在进入澄清/追问后可能有值。 */
+        /** 症状持续时间描述（如“三天了”），支持从首句抽取并在后续补充时更新。 */
         public String duration;
+        /** 用户最初完整诉求描述，跨轮保留，选预设标签或点「其他」时不被覆盖丢失。 */
+        public String query;
+        /** 后续补充的症状/背景说明列表（最多 6 条），参与检索与模型上下文。 */
+        public List<String> notes = new java.util.ArrayList<>();
 
         /**
-         * 构造健康知识多轮状态。
+         * 构造健康知识多轮状态；默认将 {@code topic} 同时作为初始 {@code query} 背景，保证旧调用/旧测试上下文完整。
          *
          * @param step     当前步骤标识
          * @param topic    健康主题，可为 {@code null}
@@ -155,27 +159,37 @@ public abstract class WorkflowState {
             this.step = step;
             this.topic = topic;
             this.duration = duration;
+            this.query = topic == null ? "" : topic;
         }
 
         /**
-         * 从存储的 JSON 字符串恢复健康知识状态。
+         * 从存储的 JSON 字符串恢复健康知识状态；兼容无 {@code query}/{@code notes} 字段的旧 JSON。
          *
          * @param raw 原始 JSON 字符串，字段缺失时 {@code step} 默认 {@code "TOPIC"}，{@code topic}/{@code duration} 默认空串
          * @return 健康知识多轮状态
          */
         public static HealthState from(String raw) {
-            return parse(raw, o -> new HealthState(o.getStr("step", "TOPIC"),
-                    o.getStr("topic", ""), o.getStr("duration", "")));
+            return parse(raw, o -> {
+                HealthState s = new HealthState(o.getStr("step", "TOPIC"),
+                        o.getStr("topic", ""), o.getStr("duration", ""));
+                s.query = o.getStr("query", s.topic == null ? "" : s.topic);
+                cn.hutool.json.JSONArray notesArr = o.getJSONArray("notes");
+                s.notes = notesArr == null ? new java.util.ArrayList<>()
+                        : new java.util.ArrayList<>(notesArr.toList(String.class));
+                return s;
+            });
         }
 
         /**
          * {@inheritDoc}
-         * <p>实现：写入 {@code type="health"}、{@code step}、{@code topic} 与 {@code duration}。</p>
+         * <p>实现：写入 {@code type="health"} 及步骤、主题、时长、原始诉求与补充说明。</p>
          */
         @Override
         public JSONObject toJson() {
             return JSONUtil.createObj().set("type", "health").set("step", step)
-                    .set("topic", topic).set("duration", duration);
+                    .set("topic", topic).set("duration", duration)
+                    .set("query", query == null ? "" : query)
+                    .set("notes", notes == null ? List.of() : notes);
         }
     }
 

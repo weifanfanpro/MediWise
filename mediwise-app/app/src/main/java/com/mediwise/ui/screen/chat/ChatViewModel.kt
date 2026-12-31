@@ -34,6 +34,8 @@ data class ChatMessage(
     val content: String,
     val reasoning: String? = null,
     val isError: Boolean = false,
+    /** 回复流被中断（用户主动停止、断网或上游异常）导致正文不完整；与完全失败 isError 区分展示 */
+    val interrupted: Boolean = false,
     /** 工作流下发的药品小卡片（药品咨询板块） */
     val drugCard: DrugCardData? = null,
     /** 工作流下发的引导选项（健康知识板块），点选后作为用户消息回流 */
@@ -53,6 +55,8 @@ data class ChatUiState(
     val sessionTitle: String? = null,
     val deepThinking: Boolean = false,
     val webSearch: Boolean = false,
+    /** 是否启用知识库 RAG 检索（默认开启，与后端默认一致，用户可在聊天输入框上方切换） */
+    val useKnowledgeBase: Boolean = true,
     val sessions: List<AiChatSession> = emptyList(),
     val pinnedIds: Set<Long> = emptySet(),
     val sessionsLoading: Boolean = false,
@@ -84,6 +88,12 @@ class ChatViewModel(
 
     private val gson = Gson()
     private var streamJob: Job? = null
+    /** 流代次令牌：停止/切换/删除会话/新发送时自增，旧流后续回调与收尾全部失效，防串会话写入 */
+    private var streamGeneration = 0
+    /** openSession 请求代次令牌：防止先点击但后返回的会话请求覆盖后点击的新会话 */
+    private var openSessionSeq = 0
+    /** 当前活跃流所属会话 id（新会话 Ready 返回前为 null） */
+    private var activeStreamSessionId: Long? = null
     /** 从药品卡片进入设置提醒时携带的药品库 id */
     private var pendingLibraryId: Long? = null
 
@@ -100,6 +110,8 @@ class ChatViewModel(
     fun toggleDeepThinking() = _state.update { it.copy(deepThinking = !it.deepThinking) }
 
     fun toggleWebSearch() = _state.update { it.copy(webSearch = !it.webSearch) }
+
+    fun toggleUseKnowledgeBase() = _state.update { it.copy(useKnowledgeBase = !it.useKnowledgeBase) }
 
     fun consumeToast() = _state.update { it.copy(toast = null) }
 
@@ -128,7 +140,10 @@ class ChatViewModel(
                 content = m.content,
                 drugCard = m.drugCard,
                 quickReplyQuestion = m.quickReplyQuestion,
-                quickReplies = m.quickReplies
+                quickReplies = m.quickReplies,
+                selectedReplyLabel = m.selectedReplyLabel,
+                isError = m.isError,
+                status = if (m.interrupted) "INTERRUPTED" else "COMPLETE"
             )
         }
         cacheStore.save(sessionId, dtos)
@@ -158,20 +173,28 @@ class ChatViewModel(
         }
     }
 
-    /** 主动停止流式生成：取消协程即刻断流，已输出的内容保留在消息列表。 */
+    /** 主动停止流式生成：取消协程与代次失效，已输出的部分正文保留并标「已中断」，空白占位气泡移除并落本地缓存。 */
     fun stopGenerating() {
+        streamGeneration++
+        openSessionSeq++
         streamJob?.cancel()
         streamJob = null
         _state.update { state ->
-            // 若还没收到任何正文/思考，清理掉空的占位气泡
-            val cleaned = state.messages.filterNot {
+            val lastAssistantId = state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.id
+            val updated = state.messages.map { m ->
+                if (state.sending && m.id == lastAssistantId && m.content.isNotBlank() && !m.isError) {
+                    m.copy(interrupted = true)
+                } else m
+            }.filterNot {
                 it.role == ChatMessage.Role.ASSISTANT &&
                     it.content.isBlank() &&
                     it.reasoning.isNullOrBlank() &&
                     !it.isError
             }
-            state.copy(sending = false, messages = cleaned)
+            state.copy(sending = false, messages = updated)
         }
+        activeStreamSessionId = null
+        saveCache(_state.value.sessionId, _state.value.messages)
     }
 
     fun sendQuickPrompt(text: String) {
@@ -267,102 +290,139 @@ class ChatViewModel(
         }
 
         streamJob?.cancel()
+        val myGen = ++streamGeneration
+        var effectiveSessionId: Long? = s.sessionId
+        activeStreamSessionId = effectiveSessionId
+
         streamJob = viewModelScope.launch {
-            val req = AiChatSendRequest(
-                sessionId = s.sessionId,
-                message = text,
-                deepThinking = s.deepThinking,
-                webSearch = s.webSearch,
-                libraryId = libraryId
-            )
-            streamClient.stream(req).collect { event ->
-                when (event) {
-                    is ChatStreamEvent.Ready -> {
-                        if (event.sessionId != null) {
-                            _state.update { it.copy(sessionId = event.sessionId) }
-                        }
-                    }
-                    is ChatStreamEvent.ThinkDelta -> {
-                        _state.update { state ->
-                            state.copy(
-                                messages = state.messages.map { m ->
-                                    if (m.id == assistantMsgId) {
-                                        m.copy(reasoning = (m.reasoning ?: "") + event.text)
-                                    } else m
-                                }
-                            )
-                        }
-                    }
-                    is ChatStreamEvent.ContentDelta -> {
-                        _state.update { state ->
-                            state.copy(
-                                messages = state.messages.map { m ->
-                                    if (m.id == assistantMsgId) {
-                                        m.copy(content = m.content + event.text)
-                                    } else m
-                                }
-                            )
-                        }
-                    }
-                    is ChatStreamEvent.DrugCard -> {
-                        _state.update { state ->
-                            val targetId = state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.id
-                            state.copy(
-                                messages = state.messages.map { m ->
-                                    if (m.id == targetId) m.copy(drugCard = event.card) else m
-                                }
-                            )
-                        }
-                    }
-                    is ChatStreamEvent.QuickReply -> {
-                        _state.update { state ->
-                            val targetId = state.messages.lastOrNull { it.role == ChatMessage.Role.ASSISTANT }?.id
-                            state.copy(
-                                messages = state.messages.map { m ->
-                                    if (m.id == targetId) {
-                                        m.copy(quickReplyQuestion = event.question, quickReplies = event.options)
-                                    } else m
-                                }
-                            )
-                        }
-                    }
-                    is ChatStreamEvent.Title -> {
-                        _state.update { it.copy(sessionTitle = event.title) }
-                    }
-                    is ChatStreamEvent.Unauthorized -> {
-                        _state.update { it.copy(sending = false, unauthorized = true) }
-                    }
-                    is ChatStreamEvent.Error -> {
-                        _state.update { state ->
-                            state.copy(
-                                sending = false,
-                                messages = state.messages.map { m ->
-                                    if (m.id == assistantMsgId && m.content.isBlank()) {
-                                        m.copy(content = event.message.toSafeErrorMessage(ErrorMessageConstants.CHAT_REPLY_FAILED), isError = true)
-                                    } else m
-                                }
-                            )
-                        }
-                    }
-                    is ChatStreamEvent.ReminderChanged -> {
-                        onRemindersChanged()
-                    }
-                    is ChatStreamEvent.Finished -> {
-                        _state.update { state ->
-                            val updated = state.messages.map { m ->
-                                if (m.id == assistantMsgId && m.content.isBlank() && !m.isError) {
-                                    m.copy(content = "抱歉，我没有理解你的问题。")
-                                } else m
+            try {
+                val req = AiChatSendRequest(
+                    sessionId = s.sessionId,
+                    message = text,
+                    deepThinking = s.deepThinking,
+                    webSearch = s.webSearch,
+                    libraryId = libraryId,
+                    useKnowledgeBase = s.useKnowledgeBase
+                )
+                streamClient.stream(req).collect { event ->
+                    if (myGen != streamGeneration) return@collect
+                    when (event) {
+                        is ChatStreamEvent.Ready -> {
+                            if (event.sessionId != null) {
+                                effectiveSessionId = event.sessionId
+                                activeStreamSessionId = event.sessionId
+                                _state.update { it.copy(sessionId = event.sessionId) }
                             }
-                            state.copy(sending = false, messages = updated)
+                        }
+                        is ChatStreamEvent.ThinkDelta -> {
+                            _state.update { state ->
+                                state.copy(
+                                    messages = state.messages.map { m ->
+                                        if (m.id == assistantMsgId) {
+                                            m.copy(reasoning = (m.reasoning ?: "") + event.text)
+                                        } else m
+                                    }
+                                )
+                            }
+                        }
+                        is ChatStreamEvent.ContentDelta -> {
+                            _state.update { state ->
+                                state.copy(
+                                    messages = state.messages.map { m ->
+                                        if (m.id == assistantMsgId) {
+                                            m.copy(content = m.content + event.text)
+                                        } else m
+                                    }
+                                )
+                            }
+                        }
+                        is ChatStreamEvent.DrugCard -> {
+                            _state.update { state ->
+                                // 绑定本轮自己的 assistantMsgId，绝不取列表最后一个助手气泡，防止串到别的会话/气泡
+                                state.copy(
+                                    messages = state.messages.map { m ->
+                                        if (m.id == assistantMsgId) m.copy(drugCard = event.card) else m
+                                    }
+                                )
+                            }
+                        }
+                        is ChatStreamEvent.QuickReply -> {
+                            _state.update { state ->
+                                state.copy(
+                                    messages = state.messages.map { m ->
+                                        if (m.id == assistantMsgId) {
+                                            m.copy(quickReplyQuestion = event.question, quickReplies = event.options)
+                                        } else m
+                                    }
+                                )
+                            }
+                        }
+                        is ChatStreamEvent.Title -> {
+                            _state.update { it.copy(sessionTitle = event.title) }
+                        }
+                        is ChatStreamEvent.Unauthorized -> {
+                            _state.update { state ->
+                                state.copy(
+                                    sending = false,
+                                    unauthorized = true,
+                                    messages = state.messages.filterNot { it.id == assistantMsgId && it.content.isBlank() }
+                                )
+                            }
+                        }
+                        is ChatStreamEvent.Error -> {
+                            _state.update { state ->
+                                state.copy(
+                                    sending = false,
+                                    messages = state.messages.map { m ->
+                                        if (m.id == assistantMsgId) {
+                                            if (m.content.isBlank()) {
+                                                m.copy(content = event.message.toSafeErrorMessage(ErrorMessageConstants.CHAT_REPLY_FAILED), isError = true)
+                                            } else {
+                                                m.copy(interrupted = true)
+                                            }
+                                        } else m
+                                    }
+                                )
+                            }
+                        }
+                        is ChatStreamEvent.ReminderChanged -> {
+                            onRemindersChanged()
+                        }
+                        is ChatStreamEvent.Finished -> {
+                            _state.update { state ->
+                                val updated = state.messages.map { m ->
+                                    if (m.id == assistantMsgId && m.content.isBlank() && !m.isError && !m.interrupted) {
+                                        m.copy(content = "抱歉，本次未收到回复内容，请稍后重试。", isError = true)
+                                    } else m
+                                }
+                                state.copy(sending = false, messages = updated)
+                            }
                         }
                     }
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                if (myGen == streamGeneration) {
+                    _state.update { state ->
+                        state.copy(
+                            messages = state.messages.map { m ->
+                                if (m.id == assistantMsgId) {
+                                    if (m.content.isBlank()) m.copy(content = "连接异常，请稍后重试", isError = true)
+                                    else m.copy(interrupted = true)
+                                } else m
+                            }
+                        )
+                    }
+                }
+            } finally {
+                if (myGen == streamGeneration) {
+                    _state.update { it.copy(sending = false) }
+                    saveCache(effectiveSessionId, _state.value.messages)
+                    streamJob = null
+                    activeStreamSessionId = null
+                }
             }
-            // 流正常结束兜底复位 sending
-            _state.update { if (it.sending) it.copy(sending = false) else it }
-            saveCache(_state.value.sessionId, _state.value.messages)
-            streamJob = null
         }
     }
 
@@ -392,16 +452,18 @@ class ChatViewModel(
     }
 
     fun openSession(sessionId: Long) {
+        // 切换会话前先停止当前正在生成的流（代次自增使旧流后续回调全部失效），避免旧流写进新会话
+        stopGenerating()
+        val myOpen = ++openSessionSeq
         viewModelScope.launch {
-            _state.update { it.copy(sending = true, showHistory = false, sessionLoading = true, sessionError = null) }
+            _state.update { it.copy(sessionLoading = true, showHistory = false, sessionError = null) }
             try {
                 val session = apiCall { api.chatSession(sessionId) }
                 val page = apiCall { api.chatMessages(sessionId, 0, PAGE_SIZE) }
-                val msgs = page.messages.orEmpty().mapNotNull { dtoToMessage(it) }
-                val finalMsgs = msgs
+                if (myOpen != openSessionSeq) return@launch
+                val finalMsgs = page.messages.orEmpty().mapNotNull { dtoToMessage(it) }
                 _state.update {
                     it.copy(
-                        sending = false,
                         sessionLoading = false,
                         sessionError = null,
                         sessionId = session.id,
@@ -414,17 +476,21 @@ class ChatViewModel(
                 }
                 saveCache(session.id, finalMsgs)
             } catch (e: UnauthorizedException) {
-                _state.update { it.copy(sending = false, sessionLoading = false, unauthorized = true) }
+                if (myOpen != openSessionSeq) return@launch
+                _state.update { it.copy(sessionLoading = false, unauthorized = true) }
             } catch (e: Exception) {
-                // 离线兜底：读取本地缓存
+                if (myOpen != openSessionSeq) return@launch
+                // 离线兜底：只展示目标会话自己的本地缓存；无缓存则空列表，绝不再拿上一个会话的 messages 顶替
                 val cached = cacheStore.load(sessionId).mapNotNull { dtoToMessage(it) }
                 _state.update {
                     it.copy(
-                        sending = false,
                         sessionLoading = false,
                         sessionError = e.toUserMessage(ErrorMessageConstants.OPEN_SESSION_FAILED),
                         sessionId = sessionId,
-                        messages = if (cached.isEmpty()) it.messages else cached,
+                        messages = cached,
+                        loadedMessageCount = cached.size,
+                        hasOlderMessages = false,
+                        loadingOlder = false,
                         toast = if (cached.isEmpty()) e.toUserMessage(ErrorMessageConstants.OPEN_SESSION_FAILED) else "当前网络不可用，已展示本地缓存"
                     )
                 }
@@ -466,10 +532,15 @@ class ChatViewModel(
     /** 批量删除；同时清掉本地置顶标记。 */
     fun deleteSessions(ids: Set<Long>) {
         if (ids.isEmpty()) return
+        // 删除当前会话或正在流式生成的会话时先停止流并清状态，防止已删会话被旧流 Ready 写回
+        if (ids.contains(_state.value.sessionId) || ids.contains(activeStreamSessionId)) {
+            stopGenerating()
+        }
         viewModelScope.launch {
             try {
                 ids.forEach { id -> apiCall { api.deleteChatSession(id) } }
                 pinStore.unpin(ids)
+                ids.forEach { cacheStore.delete(it) }
                 _state.update { state ->
                     val cleared = if (state.sessionId != null && state.sessionId in ids) {
                         state.copy(
@@ -481,6 +552,7 @@ class ChatViewModel(
                     cleared.copy(
                         sessions = cleared.sessions.filterNot { it.id in ids },
                         pinnedIds = pinStore.getPinnedIds(),
+                        sending = false,
                         toast = if (ids.size == 1) "已删除会话" else "已删除 ${ids.size} 个会话"
                     )
                 }
@@ -520,7 +592,10 @@ class ChatViewModel(
             content = content,
             drugCard = dto.drugCard,
             quickReplyQuestion = dto.quickReplyQuestion,
-            quickReplies = dto.quickReplies
+            quickReplies = dto.quickReplies,
+            selectedReplyLabel = dto.selectedReplyLabel,
+            isError = dto.isError == true,
+            interrupted = dto.status == "INTERRUPTED"
         )
     }
 
@@ -541,7 +616,10 @@ class ChatViewModel(
                     content = content,
                     drugCard = dto.drugCard,
                     quickReplyQuestion = dto.quickReplyQuestion,
-                    quickReplies = dto.quickReplies
+                    quickReplies = dto.quickReplies,
+                    selectedReplyLabel = dto.selectedReplyLabel,
+                    isError = dto.isError == true,
+                    interrupted = dto.status == "INTERRUPTED"
                 )
             }
         } catch (_: Exception) {

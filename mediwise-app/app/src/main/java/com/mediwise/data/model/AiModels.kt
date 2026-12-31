@@ -21,7 +21,12 @@ data class AiChatMessageDto(
     @SerializedName("content") val content: String? = null,
     @SerializedName("drugCard") val drugCard: DrugCardData? = null,
     @SerializedName("quickReplyQuestion") val quickReplyQuestion: String? = null,
-    @SerializedName("quickReplies") val quickReplies: List<QuickReplyOption>? = null
+    @SerializedName("quickReplies") val quickReplies: List<QuickReplyOption>? = null,
+    /** 服务端回写的用户在该卡片已选中的选项 label（持久化，刷新后仍显示已选择） */
+    @SerializedName("selectedReplyLabel") val selectedReplyLabel: String? = null,
+    /** 后端消息状态：COMPLETE / INTERRUPTED / FAILED */
+    @SerializedName("status") val status: String? = null,
+    @SerializedName("isError") val isError: Boolean? = null
 )
 
 /** 会话消息分页结果。 */
@@ -39,7 +44,9 @@ data class AiChatSendRequest(
     @SerializedName("webSearch") val webSearch: Boolean = false,
     @SerializedName("consultMedicineId") val consultMedicineId: Long? = null,
     /** 从药品卡片进入时携带的平台药品库 id */
-    @SerializedName("libraryId") val libraryId: Long? = null
+    @SerializedName("libraryId") val libraryId: Long? = null,
+    /** 是否启用知识库 RAG 检索；null 时后端按默认策略处理，用户可在聊天页开关控制 */
+    @SerializedName("useKnowledgeBase") val useKnowledgeBase: Boolean? = null
 )
 
 /** AI 回复。 */

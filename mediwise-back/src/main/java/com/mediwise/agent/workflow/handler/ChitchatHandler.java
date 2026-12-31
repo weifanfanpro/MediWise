@@ -34,12 +34,13 @@ public class ChitchatHandler implements WorkflowHandler {
 
     /**
      * {@inheritDoc}
-     * <p>实现：追加闲聊系统指令，不读写板块状态也不直接调用模型，由主对话流程继续生成回答。</p>
+     * <p>实现：追加闲聊系统指令，设置 {@code skipVectorRag=true} 跳过默认向量检索（闲聊不属于知识库检索范围），
+     * 不读写板块状态也不直接调用模型，由主对话流程直接生成自然回答。</p>
      */
     @Override
     public ChatWorkflowDispatcher.RouteResult handle(HandlerContext context) {
         JSONObject sys = JSONUtil.createObj().set("role", "system")
                 .set("content", promptProperties.getWorkflowChitchat());
-        return new ChatWorkflowDispatcher.RouteResult(false, null, List.of(sys), null);
+        return new ChatWorkflowDispatcher.RouteResult(false, null, List.of(sys), null, null, null, true);
     }
 }

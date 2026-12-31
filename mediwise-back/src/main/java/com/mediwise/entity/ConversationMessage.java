@@ -32,6 +32,9 @@ public class ConversationMessage {
     /** 会话内消息序号，从 1 开始单调递增，用于历史排序与分页 */
     private Integer seq;
 
+    /** 消息状态：COMPLETE 正常完成（默认）/ INTERRUPTED 流式中断产生的不完整回复 / FAILED 生成失败 */
+    private String status = "COMPLETE";
+
     /** 消息写入时间（MySQL DATETIME，格式 yyyy-MM-dd HH:mm:ss），数据库默认当前时间 */
     private LocalDateTime createdAt;
 }

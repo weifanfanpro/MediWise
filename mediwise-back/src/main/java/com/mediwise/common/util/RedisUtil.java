@@ -2,8 +2,10 @@ package com.mediwise.common.util;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
+import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -81,6 +83,25 @@ public class RedisUtil {
      */
     public Long increment(String key) {
         return redisTemplate.opsForValue().increment(key);
+    }
+
+    /** 固定窗口限流 Lua 脚本：INCR 与首次 EXPIRE 原子执行，进程在两条命令之间崩溃也不会留下无 TTL 计数键。 */
+    private static final DefaultRedisScript<Long> INCR_WITH_EXPIRE_SCRIPT = new DefaultRedisScript<>(
+            "local c = redis.call('INCR', KEYS[1]); " +
+                    "if c == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])); end; " +
+                    "return c;",
+            Long.class);
+
+    /**
+     * 原子执行 INCR 并在 key 新建（计数为 1）时设置过期秒数（参考 Redis 官方限流 Lua 模式）。
+     *
+     * @param key        Redis 计数键
+     * @param ttlSeconds 首次计数时的窗口时长（秒）
+     * @return 自增后的当前窗口计数值
+     */
+    public Long incrementWithTtlSeconds(String key, long ttlSeconds) {
+        return redisTemplate.execute(INCR_WITH_EXPIRE_SCRIPT, Collections.singletonList(key),
+                String.valueOf(Math.max(1, ttlSeconds)));
     }
 
     /**

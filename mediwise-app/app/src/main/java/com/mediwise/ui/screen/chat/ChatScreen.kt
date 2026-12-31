@@ -9,6 +9,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
@@ -298,9 +301,11 @@ fun ChatScreen(
                     sending = state.sending,
                     deepThinking = state.deepThinking,
                     webSearch = state.webSearch,
+                    useKnowledgeBase = state.useKnowledgeBase,
                     onInputChange = viewModel::onInputChange,
                     onToggleDeepThinking = viewModel::toggleDeepThinking,
                     onToggleWebSearch = viewModel::toggleWebSearch,
+                    onToggleUseKnowledgeBase = viewModel::toggleUseKnowledgeBase,
                     onSend = viewModel::send,
                     onStop = viewModel::stopGenerating
                 )
@@ -639,6 +644,14 @@ private fun MessageBubble(
                             MarkdownContent(
                                 markdown = message.content,
                                 textColor = TextPrimary
+                            )
+                        }
+                        if (message.interrupted) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "回复已中断，以上内容不完整",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
                             )
                         }
                         message.quickReplies?.takeIf { it.isNotEmpty() }?.let { options ->
@@ -1123,9 +1136,11 @@ private fun ChatComposer(
     sending: Boolean,
     deepThinking: Boolean,
     webSearch: Boolean,
+    useKnowledgeBase: Boolean,
     onInputChange: (String) -> Unit,
     onToggleDeepThinking: () -> Unit,
     onToggleWebSearch: () -> Unit,
+    onToggleUseKnowledgeBase: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit
 ) {
@@ -1198,20 +1213,34 @@ private fun ChatComposer(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ComposerModeChip(
-                    selected = deepThinking,
-                    label = "深度思考",
-                    icon = Icons.Filled.Psychology,
-                    onClick = onToggleDeepThinking
-                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ComposerModeChip(
+                        selected = deepThinking,
+                        label = "深度思考",
+                        icon = Icons.Filled.Psychology,
+                        onClick = onToggleDeepThinking
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    ComposerModeChip(
+                        selected = webSearch,
+                        label = "联网检索",
+                        icon = Icons.Filled.Language,
+                        onClick = onToggleWebSearch
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    ComposerModeChip(
+                        selected = useKnowledgeBase,
+                        label = "知识库",
+                        icon = Icons.Filled.Book,
+                        onClick = onToggleUseKnowledgeBase
+                    )
+                }
                 Spacer(Modifier.width(8.dp))
-                ComposerModeChip(
-                    selected = webSearch,
-                    label = "联网检索",
-                    icon = Icons.Filled.Language,
-                    onClick = onToggleWebSearch
-                )
-                Spacer(Modifier.weight(1f))
                 if (sending) {
                     FilledIconButton(
                         onClick = onStop,
