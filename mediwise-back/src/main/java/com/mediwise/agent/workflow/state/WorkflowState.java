@@ -43,46 +43,90 @@ public abstract class WorkflowState {
     }
 
     /**
-     * 药品咨询：候选确认状态。
+     * 药品咨询状态：候选确认（CANDIDATE）或已确认药品上下文（CONFIRMED），支持跨轮围绕同一药品连续追问。
      *
      * @author mediwise
-     * @date 2026/12/29
+     * @date 2026/12/31
      */
     public static class DrugState extends WorkflowState {
-        /** 用户原始咨询问题，用于确认候选后恢复原问题上下文。 */
+        /** 阶段标识：{@code CANDIDATE}（待确认候选药名）或 {@code CONFIRMED}（已确认当前药品，供后续追问直接复用） */
+        public String step;
+        /** 用户原始或当前咨询问题，用于确认候选后还原最初问题上下文 */
         public String query;
-        /** 候选药品名称列表，与展示给用户的候选快捷选项值一一对应。 */
+        /** 候选药品名称列表（仅 CANDIDATE 阶段使用），与展示给用户的候选快捷选项值一一对应 */
         public List<String> candidates;
+        /** 已确认药品的 medicine_library 主键（仅 CONFIRMED 阶段有值），用于下轮直读最新 MySQL 详情 */
+        public Long confirmedLibraryId;
+        /** 已确认药品的展示名称（仅 CONFIRMED 阶段有值），主键查询失效时兜底按名称查询 */
+        public String confirmedName;
 
         /**
-         * 构造药品候选确认状态。
+         * 构造药品候选确认状态（step 固定为 CANDIDATE）。
          *
          * @param query      用户原始咨询问题
          * @param candidates 候选药品名称列表
          */
         public DrugState(String query, List<String> candidates) {
+            this.step = "CANDIDATE";
             this.query = query;
             this.candidates = candidates;
         }
 
         /**
-         * 从存储的 JSON 字符串恢复药品候选状态。
+         * 构造已确认药品上下文状态（step 固定为 CONFIRMED）。
+         *
+         * @param confirmedLibraryId 已确认药品库主键，可空
+         * @param confirmedName      已确认药品展示名
+         * @param lastQuery          触发确认的原问题或本轮追问背景
+         * @return 已确认态 DrugState 实例
+         */
+        public static DrugState confirmed(Long confirmedLibraryId, String confirmedName, String lastQuery) {
+            DrugState s = new DrugState(lastQuery, List.of());
+            s.step = "CONFIRMED";
+            s.confirmedLibraryId = confirmedLibraryId;
+            s.confirmedName = confirmedName;
+            return s;
+        }
+
+        /**
+         * 从存储的 JSON 字符串恢复药品状态；旧版无 {@code step} 字段的 JSON 自动按 CANDIDATE 解析。
          *
          * @param raw 原始 JSON 字符串，字段缺失时 {@code query} 默认空串、{@code candidates} 默认空列表
-         * @return 药品候选确认状态
+         * @return 药品状态
          */
         public static DrugState from(String raw) {
-            return parse(raw, o -> new DrugState(o.getStr("query", ""),
-                    JSONUtil.toList(o.getStr("candidates", "[]"), String.class)));
+            return parse(raw, o -> {
+                String step = o.getStr("step", "CANDIDATE");
+                DrugState s;
+                if ("CONFIRMED".equals(step)) {
+                    s = confirmed(o.getLong("confirmedLibraryId"), o.getStr("confirmedName", ""), o.getStr("query", ""));
+                } else {
+                    s = new DrugState(o.getStr("query", ""), List.of());
+                    cn.hutool.json.JSONArray arr = o.getJSONArray("candidates");
+                    s.candidates = arr == null ? List.of() : arr.toList(String.class);
+                }
+                s.step = step;
+                return s;
+            });
         }
 
         /**
          * {@inheritDoc}
-         * <p>实现：写入 {@code type="drug"}、{@code query} 与 {@code candidates}。</p>
+         * <p>实现：写入 {@code type="drug"}、{@code step} 及对应阶段的候选或已确认字段。</p>
          */
         @Override
         public JSONObject toJson() {
-            return JSONUtil.createObj().set("type", "drug").set("query", query).set("candidates", candidates);
+            JSONObject obj = JSONUtil.createObj().set("type", "drug")
+                    .set("step", step == null ? "CANDIDATE" : step)
+                    .set("query", query)
+                    .set("candidates", candidates == null ? List.of() : candidates);
+            if (confirmedLibraryId != null) {
+                obj.set("confirmedLibraryId", confirmedLibraryId);
+            }
+            if (confirmedName != null) {
+                obj.set("confirmedName", confirmedName);
+            }
+            return obj;
         }
     }
 

@@ -66,7 +66,8 @@ public class DrugKnowledgeQueryService {
             log.warn("药品名索引召回异常，回退 MySQL 查询: {}", e.getMessage());
         }
 
-        if (byId.size() < safeLimit) {
+        // 内存索引已有至少 2 个候选（或已满足 limit）时不再执行前导通配 LIKE 全表扫描，减少数据库压力
+        if (byId.size() < Math.min(2, safeLimit)) {
             List<MedicineLibrary> fallback = searchByNameInDb(kw, safeLimit, byId.keySet());
             for (MedicineLibrary row : fallback) {
                 if (row != null && row.getId() != null) {
@@ -122,6 +123,36 @@ public class DrugKnowledgeQueryService {
                         .orderByAsc(MedicineLibrary::getId)
                         .last("limit 1"));
         return like == null || like.isEmpty() ? null : like.get(0);
+    }
+
+    /**
+     * 判断药品记录是否包含至少一项可用说明书核心字段（避免仅有药名的空壳记录进入确认卡片让用户白点）。
+     *
+     * @param lib 药品库记录（可空）
+     * @return 适应症、用法用量、单次用量、注意事项、禁忌中至少一项非空时返回 true
+     */
+    public static boolean hasUsableLabelFields(MedicineLibrary lib) {
+        if (lib == null) {
+            return false;
+        }
+        return StringUtils.hasText(lib.getIndication()) || StringUtils.hasText(lib.getDosageSummary())
+                || StringUtils.hasText(lib.getDoseText()) || StringUtils.hasText(lib.getWarnings())
+                || StringUtils.hasText(lib.getContraindications());
+    }
+
+    /**
+     * 基于内存 AC 词典在文本中线性扫描抽取全部出现的药品词（多药抽取，零数据库查询、不拆重叠同名药）。
+     *
+     * @param text 用户输入文本（可空）
+     * @return 命中的药品名列表（按出现顺序去重）
+     */
+    public List<String> extractDrugNamesInText(String text) {
+        try {
+            return medicineNameIndexService.extractEntitiesInText(text);
+        } catch (Exception e) {
+            log.warn("本地药品词表抽取异常: {}", e.getMessage());
+            return List.of();
+        }
     }
 
     /**

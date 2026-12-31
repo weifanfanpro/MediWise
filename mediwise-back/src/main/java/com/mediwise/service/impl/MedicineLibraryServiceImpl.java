@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.mediwise.common.exception.BizException;
 import com.mediwise.common.util.ApprovalNumberUtil;
+import com.mediwise.agent.workflow.service.MedicineNameIndexService;
 import com.mediwise.entity.MedicineLibrary;
 import com.mediwise.mapper.MedicineLibraryMapper;
 import com.mediwise.service.MedicineLibraryService;
@@ -40,6 +41,9 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
 
     /** 公共药品资料库 Mapper */
     private final MedicineLibraryMapper medicineLibraryMapper;
+
+    /** 药品名索引与内存快照服务，保存/删除药品后同步维护名称索引，避免重启才生效 */
+    private final MedicineNameIndexService medicineNameIndexService;
 
     /**
      * {@inheritDoc}
@@ -150,6 +154,8 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
             }
             medicineLibraryMapper.insert(body);
         }
+        // 主表落库成功后同步刷新名称索引与内存快照（索引内部捕获异常，不回滚主表）
+        medicineNameIndexService.upsertLibraryIndex(body);
     }
 
     /**
@@ -180,6 +186,8 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
     @Override
     public void delete(Long id) {
         medicineLibraryMapper.deleteById(id);
+        // 同步移除名称索引中的旧词条，防止已删药品继续被推荐进确认卡片
+        medicineNameIndexService.removeLibraryIndex(id);
     }
 
     /**
@@ -212,26 +220,31 @@ public class MedicineLibraryServiceImpl implements MedicineLibraryService {
             if (rows == null || rows.isEmpty()) {
                 throw new BizException(EXCEL_NO_ROWS);
             }
-            // 第 1 行为表头，数据行从 Excel 第 2 行开始编号
+            // 第 1 行为表头，数据行从 Excel 第 2 行开始编号；批量导入期间合并内存快照重建
             int rowNum = 1;
-            for (Map<String, Object> row : rows) {
-                rowNum++;
-                try {
-                    MedicineLibrary body = mapExcelRow(row);
-                    if (!StringUtils.hasText(body.getTradeName())) {
-                        errors.add("第 " + rowNum + " 行：商品名称为空，已跳过");
-                        continue;
+            medicineNameIndexService.beginBatchUpdate();
+            try {
+                for (Map<String, Object> row : rows) {
+                    rowNum++;
+                    try {
+                        MedicineLibrary body = mapExcelRow(row);
+                        if (!StringUtils.hasText(body.getTradeName())) {
+                            errors.add("第 " + rowNum + " 行：商品名称为空，已跳过");
+                            continue;
+                        }
+                        if (!StringUtils.hasText(body.getApprovalNumber())) {
+                            errors.add("第 " + rowNum + " 行：批准文号为空，已跳过");
+                            continue;
+                        }
+                        save(body);
+                        success++;
+                    } catch (Exception e) {
+                        // 单行处理失败收集原因后继续导入剩余行，不中断整批任务
+                        errors.add("第 " + rowNum + " 行：" + e.getMessage());
                     }
-                    if (!StringUtils.hasText(body.getApprovalNumber())) {
-                        errors.add("第 " + rowNum + " 行：批准文号为空，已跳过");
-                        continue;
-                    }
-                    save(body);
-                    success++;
-                } catch (Exception e) {
-                    // 单行处理失败收集原因后继续导入剩余行，不中断整批任务
-                    errors.add("第 " + rowNum + " 行：" + e.getMessage());
                 }
+            } finally {
+                medicineNameIndexService.endBatchUpdate();
             }
         } catch (BizException e) {
             throw e;

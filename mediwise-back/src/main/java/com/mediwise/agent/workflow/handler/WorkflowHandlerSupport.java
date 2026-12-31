@@ -141,7 +141,7 @@ public class WorkflowHandlerSupport {
                                String rateCountBefore,
                                Runnable beforeFinish) {
         sendFixedReply(userId, session, request, emitter, cancelled, reqMsgId, respMsgId,
-                text, rateKey, rateCountBefore, beforeFinish, null);
+                text, rateKey, rateCountBefore, beforeFinish, null, null);
     }
 
     /**
@@ -173,6 +173,40 @@ public class WorkflowHandlerSupport {
                                String rateCountBefore,
                                Runnable beforeFinish,
                                JSONObject quickReply) {
+        sendFixedReply(userId, session, request, emitter, cancelled, reqMsgId, respMsgId,
+                text, rateKey, rateCountBefore, beforeFinish, quickReply, null);
+    }
+
+    /**
+     * 完整参数的固定回复下发：同时支持指定持久化的药品卡片 JSON。
+     *
+     * @param userId          用户 ID
+     * @param session         当前会话
+     * @param request         当前用户请求
+     * @param emitter         SSE 输出通道
+     * @param cancelled       取消标记
+     * @param reqMsgId        用户请求消息 ID
+     * @param respMsgId       助手回复消息 ID
+     * @param text            固定回复正文
+     * @param rateKey         Redis 限流计数键
+     * @param rateCountBefore 递增前计数快照
+     * @param beforeFinish    在 quasi_status 完成前执行的回调；可为 null
+     * @param quickReply      随助手消息持久化的 UI 快捷回复负载；可为 null
+     * @param drugCard        随助手消息持久化的药品卡片 JSON（内层 card 对象）；可为 null
+     */
+    public void sendFixedReply(String userId,
+                               AiChatSession session,
+                               AiChatSendRequest request,
+                               ChatWorkflowDispatcher.WorkflowEmitter emitter,
+                               AtomicBoolean cancelled,
+                               int reqMsgId,
+                               int respMsgId,
+                               String text,
+                               String rateKey,
+                               String rateCountBefore,
+                               Runnable beforeFinish,
+                               JSONObject quickReply,
+                               JSONObject drugCard) {
         try {
             // ready 事件建立请求与响应消息 ID 的关联
             sendEvent(emitter, cancelled, "ready", JSONUtil.createObj()
@@ -240,7 +274,7 @@ public class WorkflowHandlerSupport {
         }
 
         // 无论 SSE 发送是否中途异常，都记录本轮问答并计入限流，避免固定回复绕过配额
-        persistExchange(session, request.getMessage(), text, quickReply);
+        persistExchange(session, request.getMessage(), text, drugCard, quickReply);
         redisUtil.increment(rateKey);
         if (rateCountBefore == null) {
             redisUtil.expire(rateKey, 1, TimeUnit.MINUTES);
@@ -248,7 +282,58 @@ public class WorkflowHandlerSupport {
     }
 
     /**
-     * 通过双表消息服务保存本轮用户提问、助手回答及快捷回复 UI 扩展。
+     * 下发带药品卡片与可选快捷按钮的固定模板回复：数值逐字取自结构化字段不经模型改写，并把卡片一并持久化。
+     * <p>发送顺序为先 ready、药品卡片命名事件、正文数据帧，再执行收尾与持久化，保证前端气泡已就绪且刷新后卡片仍在。</p>
+     *
+     * @param userId          用户 ID
+     * @param session         当前会话
+     * @param request         当前用户请求（取原始 message 落库）
+     * @param emitter         SSE 输出通道
+     * @param cancelled       取消标记
+     * @param reqMsgId        用户请求消息 ID
+     * @param respMsgId       助手回复消息 ID
+     * @param text            固定回复正文
+     * @param drugCard        内层药品卡片 JSON（{@code card} 字段对应的值），写入 message_interactions；可空
+     * @param drugCardEvent   完整的 {@code {"card":...}} 事件负载，用于实时下发命名事件 drug_card；可空
+     * @param options         追问快捷选项列表（可空）
+     * @param quickQuestion   追问快捷选项上方说明（可空）
+     * @param rateKey         Redis 限流计数键
+     * @param rateCountBefore 递增前计数快照
+     */
+    public void sendFixedDrugReply(String userId,
+                                   AiChatSession session,
+                                   AiChatSendRequest request,
+                                   ChatWorkflowDispatcher.WorkflowEmitter emitter,
+                                   AtomicBoolean cancelled,
+                                   int reqMsgId,
+                                   int respMsgId,
+                                   String text,
+                                   JSONObject drugCard,
+                                   JSONObject drugCardEvent,
+                                   List<Option> options,
+                                   String quickQuestion,
+                                   String rateKey,
+                                   String rateCountBefore) {
+        JSONObject qrPayload = (options != null && !options.isEmpty())
+                ? quickReplyPayload(quickQuestion, options) : null;
+        Runnable beforeFinish = () -> {
+            if (drugCardEvent != null) {
+                try {
+                    emitter.sendEvent("drug_card", drugCardEvent.toString());
+                } catch (Exception ignore) {
+                    // 卡片实时发送失败不阻断正文下发，落库仍会保存卡片供刷新展示
+                }
+            }
+            if (options != null && !options.isEmpty()) {
+                sendQuickReply(emitter, cancelled, quickQuestion, options, null);
+            }
+        };
+        sendFixedReply(userId, session, request, emitter, cancelled, reqMsgId, respMsgId, text,
+                rateKey, rateCountBefore, beforeFinish, qrPayload, drugCard);
+    }
+
+    /**
+     * 通过双表消息服务保存本轮用户提问、助手回答及快捷回复 UI 扩展（不带药品卡片）。
      *
      * @param session       当前会话
      * @param userText      用户原始消息
@@ -257,6 +342,20 @@ public class WorkflowHandlerSupport {
      */
     public void persistExchange(AiChatSession session, String userText, String assistantText, JSONObject quickReply) {
         conversationMessageService.appendExchange(session, userText, assistantText, null, quickReply);
+    }
+
+    /**
+     * 通过双表消息服务保存本轮用户提问、助手回答、药品卡片及快捷回复 UI 扩展。
+     *
+     * @param session       当前会话
+     * @param userText      用户原始消息
+     * @param assistantText 助手回复正文
+     * @param drugCard      药品卡片 JSON（内层 card 对象）；可为 null
+     * @param quickReply    快捷回复负载；可为 null
+     */
+    public void persistExchange(AiChatSession session, String userText, String assistantText,
+                                JSONObject drugCard, JSONObject quickReply) {
+        conversationMessageService.appendExchange(session, userText, assistantText, drugCard, quickReply);
     }
 
     /**

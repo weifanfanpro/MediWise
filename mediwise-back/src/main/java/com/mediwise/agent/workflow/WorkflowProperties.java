@@ -35,8 +35,8 @@ public class WorkflowProperties {
     /** 健康知识引导主题选项（竖线分隔 标签|值，逗号分隔多项） */
     private String guideTopics = "感冒发烧|感冒发烧, 肠胃不适|肠胃不适, 慢病管理|慢病管理, 儿童用药|儿童用药, 其他|其他";
 
-    /** 药品咨询候选确认：最多展示几个候选药品 */
-    private int drugCandidateCount = 5;
+    /** 药品咨询候选确认：最多展示几个候选药品（默认 3 个，另附“都不是”重选入口） */
+    private int drugCandidateCount = 3;
 
     /** 药品候选确认提示语 */
     private String drugConfirmPrompt = "找到了以下药品资料，你想了解的是哪一个？";

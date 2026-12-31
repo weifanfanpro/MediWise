@@ -346,14 +346,16 @@ public class AiChatServiceImpl implements AiChatService {
                     : promptProperties.getPersona();
             String systemContent = rag.used() ? rag.systemPrompt() : fallbackSystem;
             messages.add(JSONUtil.createObj().set("role", "system").set("content", systemContent));
-            // 工作流板块注入的额外 system 上下文（如健康主题引导）
-            messages.addAll(route.extraSystemMessages());
 
             // 仅携带最近 50 条历史，且剥离卡片/交互等 UI 字段，控制上下文长度
             JSONArray existing = conversationMessageService.modelHistory(finalSession.getId(), 50);
             for (int i = 0; i < existing.size(); i++) {
                 messages.add(toModelMessage(existing.getJSONObject(i)));
             }
+
+            // 工作流板块注入的本轮上下文（药品说明书、安全护栏、多轮澄清背景）放在历史之后、当前提问之前，
+            // 避免被 50 条历史里的其它药品或旧话题盖过（对齐 LangChain4j DefaultContentInjector 末尾注入原则）
+            messages.addAll(route.extraSystemMessages());
 
             // 指定药品咨询上下文放在历史之后、当前提问之前，强化本轮关注对象
             if (consultMedicine != null) {
@@ -364,7 +366,9 @@ public class AiChatServiceImpl implements AiChatService {
             }
 
             boolean deepThinking = Boolean.TRUE.equals(request.getDeepThinking());
-            boolean webSearch = Boolean.TRUE.equals(request.getWebSearch());
+            // 药品审核轨道可强制关闭联网搜索（disableWebSearch），避免外部网页摘要覆盖库内说明书结论
+            boolean webSearch = Boolean.TRUE.equals(request.getWebSearch())
+                    && !Boolean.TRUE.equals(route.disableWebSearch());
 
             // 仅官方 DeepSeek 支持 /v1/tools/search，需先检索再把摘要注入上下文；第三方兼容接口走 enable_search 参数
             if (webSearch && isOfficialDeepSeek()) {
@@ -374,11 +378,17 @@ public class AiChatServiceImpl implements AiChatService {
             messages.add(JSONUtil.createObj().set("role", "user").set("content", request.getMessage()));
 
             JSONObject body = buildChatRequestBody(messages, deepThinking, webSearch, true);
+            if (route.temperatureOverride() != null) {
+                String modelName = resolveModel(aiProperties.getDeepseekModel(), deepThinking);
+                if (!"deepseek-reasoner".equalsIgnoreCase(modelName)) {
+                    body.set("temperature", route.temperatureOverride());
+                }
+            }
 
             runDeepSeekStream(
                     emitter, cancelled, finalSession, messages, body,
                     deepThinking, webSearch, reqMsgId, respMsgId, rateKey, finalCount,
-                    route.afterFinish(), route.drugCard(), route.quickReply()
+                    route.afterFinish(), route.drugCard(), route.quickReply(), request.getMessage()
             );
         });
 
@@ -404,6 +414,7 @@ public class AiChatServiceImpl implements AiChatService {
      * @param afterFinish     工作流收尾回调（如生成 quick_reply），可为 null
      * @param drugCard        随助手回复落库的药品卡片 JSON，可为 null
      * @param quickReply      随助手回复落库的快捷追问 JSON，可为 null
+     * @param persistedUserText 落库使用的用户原始消息文本（不受提示词附加资料影响）
      */
     private void runDeepSeekStream(
             SseEmitter emitter,
@@ -419,7 +430,8 @@ public class AiChatServiceImpl implements AiChatService {
             String rateCountBefore,
             Runnable afterFinish,
             JSONObject drugCard,
-            JSONObject quickReply
+            JSONObject quickReply,
+            String persistedUserText
     ) {
         long llmStartedAt = System.currentTimeMillis();
         String llmModel = aiProperties.getDeepseekModel();
@@ -433,6 +445,8 @@ public class AiChatServiceImpl implements AiChatService {
         // 当前片段是否已发送过带显式路径 p 的增量；同一片段后续增量可省略路径只发 {"v": ...} 简写
         boolean appendPathSentForCurrentFragment = false;
         int fragmentIdSeq = 0;
+        // 本轮问答是否已落库的幂等标记：正常结束、主动断开、异常中断共用同一份保存逻辑，防重复插入
+        AtomicBoolean exchangePersisted = new AtomicBoolean(false);
 
         try {
             double nowSec = System.currentTimeMillis() / 1000.0;
@@ -466,6 +480,9 @@ public class AiChatServiceImpl implements AiChatService {
                 workflowTraceService.llm(session.getUserId(), session.getId(), llmModel,
                         System.currentTimeMillis() - llmStartedAt, 0, false, "HTTP " + resp.statusCode());
                 log.error("AI 服务流式请求异常 HTTP {}", resp.statusCode());
+                // 若板块已提前下发药品卡片，即使模型首包失败也保留卡片与中断说明，避免刷新后界面与数据库不一致
+                persistStreamExchange(session, persistedUserText, fullContent, drugCard, quickReply,
+                        exchangePersisted, rateKey, rateCountBefore);
                 sendErrorAndClose(emitter, cancelled, AI_SERVICE_BUSY);
                 return;
             }
@@ -551,19 +568,9 @@ public class AiChatServiceImpl implements AiChatService {
             workflowTraceService.llm(session.getUserId(), session.getId(), llmModel,
                     System.currentTimeMillis() - llmStartedAt, totalTokens, true, null);
 
-            // 持久化已生成的正文（即使中途停止，只要有正文也保留）
-            // appendExchange 内部会同步刷新会话 updatedAt 并清除会话列表缓存
-            if (!fullContent.isEmpty()) {
-                String userText = messages.get(messages.size() - 1).getStr("content");
-                conversationMessageService.appendExchange(
-                        session, userText, fullContent.toString(), drugCard, quickReply);
-
-                // 只有成功产出正文才计入限流；首次计数时设置 1 分钟窗口过期时间，避免 key 永久残留
-                redisUtil.increment(rateKey);
-                if (rateCountBefore == null) {
-                    redisUtil.expire(rateKey, 1, TimeUnit.MINUTES);
-                }
-            }
+            // 持久化已生成的正文（即使客户端中途停止，只要有正文也保留）
+            persistStreamExchange(session, persistedUserText, fullContent, drugCard, quickReply,
+                    exchangePersisted, rateKey, rateCountBefore);
 
             // 客户端已断开或超时：正文已在上方尽量落库，后续收尾回调与协议结束帧不再下发
             if (cancelled.get()) return;
@@ -618,11 +625,50 @@ public class AiChatServiceImpl implements AiChatService {
         } catch (Exception e) {
             workflowTraceService.llm(session.getUserId(), session.getId(), llmModel,
                     System.currentTimeMillis() - llmStartedAt, 0, false, e.getMessage());
+            // 上游网络中断/超时导致异常时同样保留已输出正文（或已展示的药品卡片），保证刷新前后内容一致
+            persistStreamExchange(session, persistedUserText, fullContent, drugCard, quickReply,
+                    exchangePersisted, rateKey, rateCountBefore);
             // 仅非用户主动取消的服务端异常才补发错误事件；客户端断开时直接静默结束
             if (!cancelled.get()) {
                 log.error("DeepSeek 流式输出异常: {}", e.getMessage(), e);
                 sendErrorAndClose(emitter, cancelled, AI_STREAM_INTERRUPTED);
             }
+        }
+    }
+
+    /**
+     * 幂等持久化本轮流式问答（用户消息 + 已生成正文/中断说明 + 药品卡片 + 快捷追问）。
+     * <p>只有实际产出非空正文才递增限流计数；若正文为空但已有药品卡片展示给用户，则落库一段明确的
+     * 中断说明文案而非空正文，避免前端把空白气泡替换成通用报错后与卡片语义冲突。</p>
+     *
+     * @param session           当前会话
+     * @param userText          用户原始提问文本
+     * @param fullContent       已累计的正文内容
+     * @param drugCard          药品卡片 JSON（可空）
+     * @param quickReply        快捷追问 JSON（可空）
+     * @param persistedFlag     幂等标记，防止正常/异常两条路径重复写入
+     * @param rateKey           Redis 限流计数键
+     * @param rateCountBefore   限流计数原值
+     */
+    private void persistStreamExchange(AiChatSession session, String userText, StringBuilder fullContent,
+                                       JSONObject drugCard, JSONObject quickReply, AtomicBoolean persistedFlag,
+                                       String rateKey, String rateCountBefore) {
+        boolean hasText = fullContent != null && fullContent.length() > 0;
+        if ((!hasText && drugCard == null) || !persistedFlag.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            String assistantText = hasText ? fullContent.toString()
+                    : "药品卡片已为您展示。本轮文字解答因服务中断未完成，请稍后重试，或直接查看药品说明书卡片。";
+            conversationMessageService.appendExchange(session, userText, assistantText, drugCard, quickReply);
+            if (hasText) {
+                redisUtil.increment(rateKey);
+                if (rateCountBefore == null) {
+                    redisUtil.expire(rateKey, 1, TimeUnit.MINUTES);
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("流式问答落库失败: session={}, err={}", session.getId(), ex.getMessage());
         }
     }
 

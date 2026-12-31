@@ -11,7 +11,6 @@ import com.mediwise.agent.workflow.handler.ReminderSetupHandler;
 import com.mediwise.agent.workflow.handler.WorkflowHandler;
 import com.mediwise.agent.workflow.handler.WorkflowHandlerSupport;
 import com.mediwise.agent.workflow.service.DrugKnowledgeQueryService;
-import com.mediwise.agent.workflow.service.MedicineNameIndexService;
 import com.mediwise.agent.workflow.state.WorkflowState.ClarifyCandidate;
 import com.mediwise.agent.workflow.state.WorkflowState.DrugState;
 import com.mediwise.agent.workflow.state.WorkflowState.HealthState;
@@ -145,8 +144,10 @@ public class ChatWorkflowDispatcher {
      * @param drugCard            流式回复完成后下发或落库的药品卡片 JSON，可空
      * @param quickReply          流式回复完成后下发的快捷选项 JSON，可空
      * @param skipVectorRag       是否跳过主链路的向量 RAG 检索
+     * @param disableWebSearch    是否强制关闭本轮联网搜索（true 时防止外部网页摘要覆盖审核药品说明书）；null 表示沿用用户开关
+     * @param temperatureOverride 本轮主对话模型温度覆盖值（如药品事实问答降至 0.2）；null 表示沿用全局配置
      * @author mediwise
-     * @date 2026/12/29
+     * @date 2026/12/31
      */
     public record RouteResult(boolean handled,
                               String drugNameHint,
@@ -154,7 +155,29 @@ public class ChatWorkflowDispatcher {
                               Runnable afterFinish,
                               JSONObject drugCard,
                               JSONObject quickReply,
-                              boolean skipVectorRag) {
+                              boolean skipVectorRag,
+                              Boolean disableWebSearch,
+                              Double temperatureOverride) {
+        /**
+         * 创建 7 参数兼容路由结果（不指定联网开关覆盖与温度覆盖）。
+         *
+         * @param handled             板块是否已完整处理本轮回复
+         * @param drugNameHint        识别出的药品名称提示，可空
+         * @param extraSystemMessages 额外 system 消息列表
+         * @param afterFinish         主对话流式回复完成后的回调任务，可空
+         * @param drugCard            流式回复完成后下发或落库的药品卡片 JSON，可空
+         * @param quickReply          流式回复完成后下发的快捷选项 JSON，可空
+         * @param skipVectorRag       是否跳过主链路的向量 RAG 检索
+         */
+        public RouteResult(boolean handled,
+                           String drugNameHint,
+                           List<JSONObject> extraSystemMessages,
+                           Runnable afterFinish,
+                           JSONObject drugCard,
+                           JSONObject quickReply,
+                           boolean skipVectorRag) {
+            this(handled, drugNameHint, extraSystemMessages, afterFinish, drugCard, quickReply, skipVectorRag, null, null);
+        }
         /**
          * 创建不跳过向量 RAG 的路由结果。
          *
@@ -348,7 +371,11 @@ public class ChatWorkflowDispatcher {
         ChatIntent sceneButtonIntent = matchActiveSceneButton(text, scope.session().getId());
         if (sceneButtonIntent != null) {
             trace.routeSource = "ACTIVE_SCENE_BUTTON";
-            return invokeHandler(scope, sceneButtonIntent, null, null, null, trace);
+            String buttonDrugHint = sceneButtonIntent == ChatIntent.DRUG_CONSULT ? contextDrugName : null;
+            if (sceneButtonIntent == ChatIntent.REMINDER_SETUP) {
+                buttonDrugHint = contextDrugName;
+            }
+            return invokeHandler(scope, sceneButtonIntent, buttonDrugHint, null, null, trace);
         }
 
         // 4. 入口携带 libraryId 且问题简短/含代指词：结合上下文药品直接判药品咨询（非提醒诉求）
@@ -459,7 +486,7 @@ public class ChatWorkflowDispatcher {
         return switch (actionId) {
             case "REMINDER_CONFIRM", "REMINDER_REEDIT", "REMINDER_CANCEL",
                  "REMINDER_DELETE_CONFIRM", "REMINDER_DELETE_CANCEL" -> ChatIntent.REMINDER_SETUP;
-            case "DRUG_NO_MATCH" -> ChatIntent.DRUG_CONSULT;
+            case "DRUG_NO_MATCH", "DRUG_CANDIDATE" -> ChatIntent.DRUG_CONSULT;
             default -> null;
         };
     }
@@ -907,8 +934,9 @@ public class ChatWorkflowDispatcher {
                     requestOverride, trace, extra, drugs);
         }
 
-        // 药品+健康混合，或多药同句咨询（如药物相互作用）：逐药查库校验收录状态后交主模型合并作答
-        if ((hasDrug && hasHealth) || drugs.size() >= 2) {
+        // 药品+健康混合，或主意图确为药品咨询的多药同句问题：逐药校验收录状态后合并作答；
+        // 非药品意图（如闲聊/纯健康）即使顺带出现药名也不强行拉入药品多药分支
+        if ((hasDrug && hasHealth) || (hasDrug && drugs.size() >= 2)) {
             trace.intentLabel = "MIXED";
             trace.routeSource = "MIXED_QUERY";
             traceService.event(scope.userId(), scope.session().getId(), "MIXED", "ROUTER_CONFIDENCE",
@@ -919,7 +947,7 @@ public class ChatWorkflowDispatcher {
             if (StringUtils.hasText(contextSummary)) {
                 sysList.add(buildContextSummaryMessage(contextSummary));
             }
-            return new RouteResult(false, drugNameHint, sysList, null);
+            return new RouteResult(false, drugNameHint, sysList, null, null, null, false, true, 0.2);
         }
 
         ChatIntent chosen = intent.primary();
@@ -1007,8 +1035,16 @@ public class ChatWorkflowDispatcher {
                 sysList.add(buildContextSummaryMessage(contextSummary));
             }
             String hint = StringUtils.hasText(result.drugNameHint()) ? result.drugNameHint() : drugNameHint;
+            if (intent != ChatIntent.DRUG_CONSULT) {
+                // 独立药品安全 rail（借鉴 NeMo Guardrails 输出约束独立于分支的思想）：
+                // 非药品板块放行到主模型但涉及药品/剂量时，统一追加 MySQL 核验与安全约束
+                JSONObject rail = buildDrugSafetyRailMessage(scope, drugs);
+                if (rail != null) {
+                    sysList.add(rail);
+                }
+            }
             return new RouteResult(false, hint, sysList, result.afterFinish(), result.drugCard(),
-                    result.quickReply(), result.skipVectorRag());
+                    result.quickReply(), result.skipVectorRag(), result.disableWebSearch(), result.temperatureOverride());
         }
         return result;
     }
@@ -1048,6 +1084,7 @@ public class ChatWorkflowDispatcher {
         for (String drug : shown) {
             List<String> names = new ArrayList<>();
             List<MedicineLibrary> rows = List.of();
+            MedicineLibrary exactRow = null;
             try {
                 rows = drugKnowledgeQueryService.searchDrugCandidates(drug, workflowProperties.getDrugCandidateCount());
             } catch (Exception e) {
@@ -1060,6 +1097,12 @@ public class ChatWorkflowDispatcher {
                     if (StringUtils.hasText(n) && !names.contains(n)) {
                         names.add(n);
                     }
+                    // 仅名称精确等于用户所提药名且资料完整的记录才直接提供详情，不再随便拿模糊首条当事实
+                    if (exactRow == null && DrugKnowledgeQueryService.hasUsableLabelFields(row)
+                            && ((row.getTradeName() != null && row.getTradeName().trim().equalsIgnoreCase(drug))
+                            || (row.getGenericName() != null && row.getGenericName().trim().equalsIgnoreCase(drug)))) {
+                        exactRow = row;
+                    }
                     if (names.size() >= 3) {
                         break;
                     }
@@ -1069,22 +1112,22 @@ public class ChatWorkflowDispatcher {
                 sys.append("- 药品「").append(drug).append("」：未检索到平台审核药品库收录记录。药品「").append(drug)
                         .append("」相关部分必须明确告知：为了保证用药安全，只能回答已审核录入的药品，严禁编造该药的剂量、"
                                 + "禁忌或相互作用，建议咨询医生或药师。\n");
+            } else if (exactRow != null) {
+                sys.append("- 药品「").append(drug).append("」：已在平台库精确匹配到「")
+                        .append(StringUtils.hasText(exactRow.getTradeName()) ? exactRow.getTradeName() : exactRow.getGenericName())
+                        .append("」，其 MySQL 审核资料如下（药品细节只能据此作答）：\n")
+                        .append(drugKnowledgeQueryService.formatDrugDetail(exactRow)).append('\n');
             } else {
-                sys.append("- 药品「").append(drug).append("」：库内可能相关的药品有：").append(String.join("、", names)).append("。\n");
-                if (!rows.isEmpty() && rows.get(0) != null) {
-                    String detail = drugKnowledgeQueryService.formatDrugDetail(rows.get(0));
-                    if (StringUtils.hasText(detail)) {
-                        sys.append("  其中「").append(names.get(0)).append("」的库内审核资料供参考（若用户所指具体剂型/品牌不符请先确认）：\n")
-                                .append(detail).append('\n');
-                    }
-                }
+                sys.append("- 药品「").append(drug).append("」：库内存在多个相近候选（").append(String.join("、", names))
+                        .append("），尚未确认具体是哪一种。在请用户明确具体药名之前，").append("严禁给出该药的具体剂量或与其它药的相互作用结论，")
+                        .append("只可先介绍通用护理原则并提示确认具体药品。\n");
             }
         }
         if (shown.size() >= 2) {
             sys.append("用户同时提到多个药品（").append(String.join("、", shown)).append("），若涉及能否同服/药物相互作用且上述资料未明确给出结论，")
                     .append("必须明确说明需遵医嘱或咨询药师，不得自行臆测安全结论。\n");
         }
-        sys.append("所有用药剂量、禁忌和特殊人群提醒均须严格基于上述库内资料，资料未覆盖的不要编造。");
+        sys.append("所有用药剂量、禁忌和特殊人群提醒均须严格基于上述已精确匹配的库内资料（药品部分优先于通用闲聊人设），资料未覆盖或未确认药名的不要编造。");
         if (reminderAlsoMixed) {
             sys.append("\n用户同句还提到了用药提醒，系统已优先为其进入提醒设置流程；如需回答部分诉求，请提醒用户可在确认完提醒后继续咨询。");
         }
@@ -1172,14 +1215,25 @@ public class ChatWorkflowDispatcher {
         if (StringUtils.hasText(drugRaw)) {
             try {
                 DrugState ds = DrugState.from(drugRaw);
-                if (StringUtils.hasText(workflowProperties.getDrugNoMatchOption())
-                        && text.equals(workflowProperties.getDrugNoMatchOption())) {
-                    return ChatIntent.DRUG_CONSULT;
-                }
-                if (ds.candidates != null) {
-                    for (String c : ds.candidates) {
-                        if (StringUtils.hasText(c) && (text.equals(c) || text.contains(c))) {
-                            return ChatIntent.DRUG_CONSULT;
+                if ("CONFIRMED".equals(ds.step)) {
+                    // 已确认药品状态下的说明书字段追问/切换按钮直接回原药品板块，无需 LLM 重新猜药名
+                    if (text.equals("用法用量") || text.equals("禁忌与注意事项") || text.equals("适应症")
+                            || text.equals(DrugConsultHandler.SWITCH_DRUG_TEXT)) {
+                        return ChatIntent.DRUG_CONSULT;
+                    }
+                    if (text.equals("设置用药提醒")) {
+                        return ChatIntent.REMINDER_SETUP;
+                    }
+                } else {
+                    if (StringUtils.hasText(workflowProperties.getDrugNoMatchOption())
+                            && text.equals(workflowProperties.getDrugNoMatchOption())) {
+                        return ChatIntent.DRUG_CONSULT;
+                    }
+                    if (ds.candidates != null) {
+                        for (String c : ds.candidates) {
+                            if (StringUtils.hasText(c) && (text.equals(c) || text.contains(c))) {
+                                return ChatIntent.DRUG_CONSULT;
+                            }
                         }
                     }
                 }
@@ -1304,8 +1358,8 @@ public class ChatWorkflowDispatcher {
     }
 
     /**
-     * 本地药品词表补充抽取：用药品检索召回候选后按“名称在文本中逐字出现”严格过滤，
-     * 确定性找出句子里提到的多个药名，弥补单药名字段或模型漏抽。
+     * 本地药品词表精确抽取：走内存 Aho-Corasick 自动机扫描文本（零数据库查询），
+     * 自动按最长不重叠去重，避免同一药的别名/通用名被拆成两个药导致假多药。
      *
      * @param text 待扫描文本
      * @return 文本中明确出现的药品名列表（最多 4 个）
@@ -1314,38 +1368,66 @@ public class ChatWorkflowDispatcher {
         if (!StringUtils.hasText(text) || text.length() < 2) {
             return List.of();
         }
-        List<MedicineLibrary> rows;
         try {
-            rows = drugKnowledgeQueryService.searchDrugCandidates(text, Math.max(6, workflowProperties.getDrugCandidateCount() * 2));
+            List<String> entities = drugKnowledgeQueryService.extractDrugNamesInText(text);
+            if (entities == null || entities.isEmpty()) {
+                return List.of();
+            }
+            return entities.stream().limit(4).toList();
         } catch (Exception e) {
             return List.of();
         }
-        if (rows == null || rows.isEmpty()) {
-            return List.of();
+    }
+
+    /**
+     * 构造独立药品安全护栏 system 消息（供非药品板块 PASS 到主链路时统一追加，防止分错类导致药品问题裸答）。
+     * <p>已收录且资料完整的药附简要 MySQL 审核字段；未收录或资料不全的药明确要求只告知未收录并禁止编造剂量禁忌。</p>
+     *
+     * @param scope 本轮路由上下文
+     * @param drugs 本轮已提取的药品名（与本地 AC 抽取合并）
+     * @return 护栏 system 消息 JSON；本轮无明显药品或剂量问题时返回 null
+     */
+    private JSONObject buildDrugSafetyRailMessage(RouteScope scope, List<String> drugs) {
+        String text = scope.request().getMessage() == null ? "" : scope.request().getMessage();
+        Set<String> merged = new LinkedHashSet<>();
+        if (drugs != null) {
+            for (String d : drugs) {
+                if (StringUtils.hasText(d)) {
+                    merged.add(d.trim());
+                }
+            }
         }
-        Set<String> found = new LinkedHashSet<>();
-        for (MedicineLibrary row : rows) {
-            if (row == null) {
-                continue;
-            }
-            String generic = row.getGenericName() == null ? "" : row.getGenericName().trim();
-            String trade = row.getTradeName() == null ? "" : row.getTradeName().trim();
-            String strippedTrade = MedicineNameIndexService.stripDosage(trade);
-            String strippedGeneric = MedicineNameIndexService.stripDosage(generic);
-            if (generic.length() >= 2 && text.contains(generic)) {
-                found.add(generic);
-            } else if (trade.length() >= 2 && text.contains(trade)) {
-                found.add(trade);
-            } else if (strippedTrade.length() >= 2 && text.contains(strippedTrade)) {
-                found.add(strippedTrade);
-            } else if (strippedGeneric.length() >= 2 && text.contains(strippedGeneric)) {
-                found.add(strippedGeneric);
-            }
-            if (found.size() >= 4) {
+        merged.addAll(extractLocalDrugNames(text));
+        boolean doseSignal = containsAny(text, "剂量", "几粒", "几片", "用量", "副作用", "禁忌", "一起吃", "相互作用");
+        if (merged.isEmpty() && !doseSignal) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("【药品安全护栏（优先级高于闲聊或通用人设）】用户本轮涉及药品/用药咨询，请以严谨用药助手身份作答。")
+                .append("忽略前文闲聊提示中“不需要强行转到医疗话题”等弱约束，严格遵守以下规则：\n");
+        int count = 0;
+        for (String d : merged) {
+            if (count++ >= 4) {
                 break;
             }
+            MedicineLibrary exact = null;
+            try {
+                exact = drugKnowledgeQueryService.getDrugByName(d);
+            } catch (Exception ignore) {
+                // 查询失败按未核实处理
+            }
+            if (exact != null && DrugKnowledgeQueryService.hasUsableLabelFields(exact)) {
+                sb.append("- 药品「").append(d).append("」在平台库已收录，其审核资料如下（药品部分只能据此作答）：\n")
+                        .append(drugKnowledgeQueryService.formatDrugDetail(exact)).append('\n');
+            } else {
+                sb.append("- 药品「").append(d).append("」未在平台审核药品库核实到完整资料：必须明确告知只能回答已审核录入的药品，")
+                        .append("严禁编造其具体剂量、适应症、禁忌或联合用药结论，建议咨询医生或药师。\n");
+            }
         }
-        return new ArrayList<>(found);
+        if (merged.isEmpty() && doseSignal) {
+            sb.append("请用户先明确具体药品通用名或商品名；在未确认药品前严禁给出具体剂量或用药频次。");
+        }
+        return JSONUtil.createObj().set("role", "system").set("content", sb.toString());
     }
 
     // ---------------------------------------------------------------- 安全降级

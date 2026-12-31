@@ -461,13 +461,13 @@ class ChatWorkflowDispatcherTest {
         MedicineLibrary ibuprofen = new MedicineLibrary();
         ibuprofen.setTradeName("布洛芬片");
         ibuprofen.setGenericName("布洛芬");
+        ibuprofen.setDosageSummary("一次1片");
         MedicineLibrary amoxRow = new MedicineLibrary();
         amoxRow.setTradeName("阿莫西林胶囊");
         amoxRow.setGenericName("阿莫西林");
 
-        // 模拟全文检索能召回两种药（本地子串过滤会把两个都留下），而按单药查库时阿莫西林未收录
-        when(drugQuery.searchDrugCandidates(eq("布洛芬和阿莫西林能一起吃吗？"), anyInt()))
-                .thenReturn(List.of(ibuprofen, amoxRow));
+        // 模拟本地 AC 词表在句中精确命中两种药，而按单药查库时阿莫西林未收录
+        when(drugQuery.extractDrugNamesInText("布洛芬和阿莫西林能一起吃吗？")).thenReturn(List.of("布洛芬", "阿莫西林"));
         when(drugQuery.searchDrugCandidates(eq("布洛芬"), anyInt())).thenReturn(List.of(ibuprofen));
         when(drugQuery.searchDrugCandidates(eq("阿莫西林"), anyInt())).thenReturn(List.of());
         when(drugQuery.formatDrugDetail(ibuprofen)).thenReturn("【用法用量】一次1片");
