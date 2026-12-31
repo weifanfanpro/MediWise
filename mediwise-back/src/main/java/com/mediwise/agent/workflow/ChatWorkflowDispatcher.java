@@ -1209,6 +1209,22 @@ public class ChatWorkflowDispatcher {
                     return ChatIntent.REMINDER_SETUP;
                 }
             }
+            try {
+                JSONObject rObj = JSONUtil.parseObj(reminderRaw);
+                if ("time_pick".equals(rObj.getStr("kind")) && rObj.getJSONObject("request") != null) {
+                    JSONArray vals = rObj.getJSONObject("request").getJSONArray("values");
+                    if (vals != null) {
+                        for (int i = 0; i < vals.size(); i++) {
+                            String v = vals.getStr(i);
+                            if (StringUtils.hasText(v) && text.equals(v)) {
+                                return ChatIntent.REMINDER_SETUP;
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignore) {
+                // 非标准提醒状态 JSON 时继续走正常流程
+            }
         }
 
         String drugRaw = safeStateGet(DrugConsultHandler.SCENE, sessionId);

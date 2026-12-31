@@ -78,7 +78,8 @@ class ChatViewModel(
     private val api: ApiService,
     private val pinStore: ChatPinStore,
     private val streamClient: ChatStreamClient,
-    private val cacheStore: ChatCacheStore
+    private val cacheStore: ChatCacheStore,
+    private val onRemindersChanged: () -> Unit = {}
 ) : ViewModel() {
 
     private val gson = Gson()
@@ -342,6 +343,9 @@ class ChatViewModel(
                                 }
                             )
                         }
+                    }
+                    is ChatStreamEvent.ReminderChanged -> {
+                        onRemindersChanged()
                     }
                     is ChatStreamEvent.Finished -> {
                         _state.update { state ->

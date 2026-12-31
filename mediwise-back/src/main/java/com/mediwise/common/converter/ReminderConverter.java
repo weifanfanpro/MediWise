@@ -47,6 +47,8 @@ public final class ReminderConverter {
         dto.setDailyFrequency(entity.getDailyFrequency());
         dto.setMealTiming(entity.getMealTiming());
         dto.setPlanId(entity.getPlanId());
+        dto.setEnabled(entity.getEnabled());
+        dto.setUpdatedAt(entity.getUpdatedAt());
         dto.setCreatedAt(entity.getCreatedAt());
         return dto;
     }

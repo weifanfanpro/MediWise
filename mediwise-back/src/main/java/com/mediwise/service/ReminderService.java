@@ -18,15 +18,15 @@ import java.util.Map;
 public interface ReminderService {
 
     /**
-     * 为指定药箱条目创建（全量覆盖）提醒计划，事务内完成删旧建新。
-     * <p>覆盖语义：先查出该药箱条目原有的全部提醒并删除其关联的全部打卡日志（历史打卡记录随之清除），再删除旧提醒；
-     * 随后按 {@code request.times} 逐个时间点插入新提醒（新 {@code planId}，共享同一批次）：开始日期取今天（若当前时刻已过该时间点则顺延为明天）；
-     * 缺省值：单次剂量 "1"、单位 "次"、重复模式 {@code everyday}、餐时 {@code none}、铃声 false、震动 true。最后回写药箱条目的文字规则摘要 {@code rule}。</p>
+     * 为指定药箱条目创建或修改（差量覆盖）提醒计划，事务内按时刻槽位原地更新。
+     * <p>规则：已存在的时刻复用原提醒 id 与 startDate 原地更新；新时刻插入；移除的时刻软停用（{@code enabled=false}）。
+     * <b>全程不删除任何历史服药打卡日志</b>，planId 保持稳定；开始日期取今天（若当前时刻已过该时间点则顺延为明天）。
+     * times 必须非空且为合法 HH:mm；重复模式只认 everyday/weekday/custom（兼容把 weekdays 归一为 weekday）。</p>
      *
      * @param userId  当前登录用户主键（必须是该药箱条目的归属人 ownerUserId 本人）
-     * @param request 计划参数：{@code userMedicineId}（药箱条目 id）、{@code times}（HH:mm 时间点列表）、频次 frequency、剂量/重复模式/自定义星期/餐时等
-     * @return 新建并落库的提醒出参列表（按请求 {@code times} 顺序），{@code times} 为空时返回空列表（旧提醒仍会被清空）
-     * @throws com.mediwise.common.exception.BizException 药箱条目不存在（{@code MEDICINE_NOT_FOUND}）或条目不属于当前用户（{@code PERMISSION_OPERATE_MEDICINE}，家人代管方也不能代建计划）时抛出并回滚事务
+     * @param request 计划参数：{@code userMedicineId}、非空 {@code times}（HH:mm）、剂量/重复模式/customWeekdays/餐时等
+     * @return 当前启用并落库的提醒出参列表（按时间升序，频次与时刻个数一致）
+     * @throws com.mediwise.common.exception.BizException 参数非法（times 为空/时间格式错/重复规则或餐时非法）、药箱条目不存在或非本人药箱时抛出，抛出时旧计划完全不变
      */
     List<ReminderResponse> createPlan(String userId, CreateReminderPlanRequest request);
 
@@ -51,8 +51,8 @@ public interface ReminderService {
     ReminderResponse getById(String userId, Long id);
 
     /**
-     * 删除指定提醒并级联删除该提醒下的全部服药打卡日志，事务内提交。
-     * <p>仅提醒归属人本人可删除，已绑定的家人只有查看权限、无权删除。</p>
+     * 软停用指定提醒（{@code enabled=false}），保留提醒行引用与全部服药打卡历史日志，事务内提交。
+     * <p>仅提醒归属人本人可停用，已绑定的家人只有查看权限；重复停用幂等成功。</p>
      *
      * @param userId 当前登录用户主键（须等于提醒的 ownerUserId）
      * @param id     提醒主键（reminders.id）
@@ -65,9 +65,9 @@ public interface ReminderService {
      * <p>业务边界与幂等规则：</p>
      * <ul>
      *   <li>仅提醒归属人本人可打卡；日期缺省取中国时区今天，显式传入的 {@code date} 必须等于今天（仅支持当日补打卡/打卡，不支持跨天）。</li>
-     *   <li>幂等：同一提醒、同一日期、同一归属人已有打卡日志时直接返回成功且 {@code pointsDelta=0}，不重复加积分或扣库存。</li>
-     *   <li>窗口：当前时刻须在计划时刻前 {@code dueAheadMinutes} 分钟至后 {@code overdueAfterMinutes} 分钟之间，过早或过晚均拒绝。</li>
-     *   <li>副作用：写入打卡日志；若药箱条目可量化且有总量文本，按单次剂量扣减库存余量（最低为 0，解析异常仅记 warn 日志不回滚打卡）；发放打卡奖励积分 {@code TAKE_MEDICINE_POINTS}=1（source={@code takeMedicine}，refId=提醒 id）。</li>
+     *   <li>幂等：按 {@code (owner_user_id, date, slot_key)} 稳定槽位防重（兼容旧 reminder_id 维度），已有日志或撞唯一索引时直接返回成功且 {@code pointsDelta=0}，不重复加积分或扣库存。</li>
+     *   <li>窗口：当前时刻须在计划时刻前 {@code dueAheadMinutes} 分钟至后 {@code overdueAfterMinutes} 分钟之间，过早或过晚均拒绝；已软停用提醒不可打卡。</li>
+     *   <li>副作用：写入带药品名/时刻/剂量快照的打卡日志；若药箱条目可量化且有总量文本，按单次剂量扣减库存余量；发放打卡奖励积分 {@code TAKE_MEDICINE_POINTS}=1（source={@code takeMedicine}，refId=稳定槽位键+日期）。</li>
      * </ul>
      *
      * @param userId  当前登录用户主键（提醒归属人本人）

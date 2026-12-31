@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.mediwise.config.ReminderProperties;
 import com.mediwise.dto.response.MissedStatsResponse;
 import com.mediwise.entity.Reminder;
+import com.mediwise.entity.ReminderLog;
 import com.mediwise.entity.WeeklyMissedStat;
+import com.mediwise.mapper.ReminderLogMapper;
 import com.mediwise.mapper.ReminderMapper;
 import com.mediwise.mapper.WeeklyMissedStatMapper;
 import com.mediwise.service.DashboardService;
@@ -31,8 +33,10 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class MissedStatsScheduleJob {
 
-    /** 用药提醒 Mapper，用于查询所有存在提醒的用户主键 */
+    /** 用药提醒 Mapper，用于查询存在启用或历史提醒的用户主键 */
     private final ReminderMapper reminderMapper;
+    /** 服药打卡日志 Mapper，补充本周有打卡但提醒已删除用户的统计归属 */
+    private final ReminderLogMapper reminderLogMapper;
     /** 周漏服统计 Mapper，负责统计结果的查询与写入/更新 */
     private final WeeklyMissedStatMapper weeklyMissedStatMapper;
     /** 看板统计服务，负责按服药窗口规则计算单用户的漏服与准时率数据 */
@@ -53,15 +57,26 @@ public class MissedStatsScheduleJob {
                 reminderProperties.getOverdueAfterMinutes(),
                 reminderProperties.getMissedStatsCron());
 
-        // 取所有有提醒的用户，避免全表扫 users
+        // 统计用户取「现存提醒归属人 ∪ 本周有打卡日志的归属人」，避免当天删光提醒后漏更新周统计
         List<Reminder> allReminders = reminderMapper.selectList(new LambdaQueryWrapper<>());
         Set<String> ownerIds = allReminders.stream()
                 .map(Reminder::getOwnerUserId)
                 .filter(id -> id != null && !id.isBlank())
-                .collect(Collectors.toSet());
+                .collect(Collectors.toCollection(java.util.HashSet::new));
 
         String weekStart = com.mediwise.common.util.ChinaTimeUtil.weekStartString();
         String weekEnd = com.mediwise.common.util.ChinaTimeUtil.weekEndString();
+        try {
+            List<ReminderLog> weekLogs = reminderLogMapper.selectList(new LambdaQueryWrapper<ReminderLog>()
+                    .ge(ReminderLog::getDate, weekStart).le(ReminderLog::getDate, weekEnd));
+            for (ReminderLog log : weekLogs) {
+                if (log.getOwnerUserId() != null && !log.getOwnerUserId().isBlank()) {
+                    ownerIds.add(log.getOwnerUserId());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("周漏服统计读取本周打卡用户失败，仅按现存提醒统计: {}", e.getMessage());
+        }
         int success = 0;
         for (String ownerId : ownerIds) {
             try {

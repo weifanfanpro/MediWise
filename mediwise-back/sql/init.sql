@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS `user_points_logs` (
   `created_at` DATETIME     DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_pl_user` (`user_id`),
-  KEY `idx_pl_created` (`created_at`)
+  KEY `idx_pl_created` (`created_at`),
+  KEY `idx_pl_source_ref` (`user_id`, `source`, `ref_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='积分流水';
 
 -- 收货地址
@@ -213,23 +214,34 @@ CREATE TABLE IF NOT EXISTS `reminders` (
   `daily_frequency`  INT          DEFAULT 1 COMMENT '每日次数',
   `meal_timing`      VARCHAR(20)  DEFAULT 'none' COMMENT '餐时',
   `plan_id`          VARCHAR(64)  DEFAULT NULL COMMENT '同一批次计划 id',
+  `enabled`          TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '是否启用：1 启用 / 0 软停用（不删除历史打卡）',
+  `updated_at`       DATETIME     DEFAULT NULL COMMENT '最近更新时间',
   `created_at`       DATETIME     DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_rem_owner_user` (`owner_user_id`),
   KEY `idx_rem_um` (`user_medicine_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用药提醒';
 
--- 服药打卡记录
+-- 服药打卡记录（事件流水独立于提醒计划生命周期，带快照与稳定槽位键）
 CREATE TABLE IF NOT EXISTS `reminder_logs` (
-  `id`           BIGINT      NOT NULL AUTO_INCREMENT,
-  `reminder_id`  BIGINT      NOT NULL COMMENT '提醒 id',
-  `date`         VARCHAR(20) NOT NULL COMMENT '日期 yyyy-MM-dd',
-  `owner_user_id` VARCHAR(64) DEFAULT NULL COMMENT '归属用户 id',
-  `actor_user_id` VARCHAR(64) DEFAULT NULL COMMENT '打卡人 id',
-  `taken_at`     DATETIME    DEFAULT NULL COMMENT '打卡时间',
+  `id`             BIGINT       NOT NULL AUTO_INCREMENT,
+  `reminder_id`    BIGINT       NOT NULL COMMENT '提醒 id（仅作来源引用，防重不依赖它）',
+  `date`           VARCHAR(20)  NOT NULL COMMENT '日期 yyyy-MM-dd',
+  `owner_user_id`  VARCHAR(64)  DEFAULT NULL COMMENT '归属用户 id',
+  `actor_user_id`  VARCHAR(64)  DEFAULT NULL COMMENT '打卡人 id',
+  `user_medicine_id` BIGINT     DEFAULT NULL COMMENT '药箱条目 id 快照',
+  `medicine_name`  VARCHAR(200) DEFAULT NULL COMMENT '药品名称快照',
+  `schedule_time`  VARCHAR(10)  DEFAULT NULL COMMENT '计划服药时刻快照 HH:mm',
+  `dose_text`      VARCHAR(200) DEFAULT NULL COMMENT '单次剂量文案快照',
+  `dose_value`     VARCHAR(50)  DEFAULT NULL COMMENT '单次剂量数值快照',
+  `dose_unit`      VARCHAR(20)  DEFAULT NULL COMMENT '剂量单位快照',
+  `slot_key`       VARCHAR(80)  DEFAULT NULL COMMENT '稳定槽位键：u{userMedicineId}_{HH:mm}',
+  `taken_at`       DATETIME     DEFAULT NULL COMMENT '打卡时间',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_log_unique` (`reminder_id`, `date`, `owner_user_id`),
-  KEY `idx_log_owner_user_date` (`owner_user_id`, `date`)
+  UNIQUE KEY `uk_log_slot` (`owner_user_id`, `date`, `slot_key`),
+  KEY `idx_log_owner_user_date` (`owner_user_id`, `date`),
+  KEY `idx_log_um_date` (`user_medicine_id`, `date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='服药打卡记录';
 
 -- 提醒推送记录表已随微信小程序下线删除（原 reminder_push_logs），见 remove-miniprogram-fields.sql

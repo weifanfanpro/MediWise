@@ -65,14 +65,15 @@ object ReminderScheduler {
         time: String,
         doseText: String?,
         repeatMode: String?,
-        customWeekdays: String?
+        customWeekdays: String?,
+        startDate: String? = null
     ) {
         val (hour, minute) = parseTime(time) ?: return
         val skipToday = ReminderTakenStore.isTaken(context, reminderId)
-        val triggerAt = nextTriggerMillis(hour, minute, repeatMode, customWeekdays, skipToday) ?: return
+        val triggerAt = nextTriggerMillis(hour, minute, repeatMode, customWeekdays, skipToday, startDate) ?: return
 
         val pi = pendingIntent(
-            context, reminderId, medicineName, time, doseText, repeatMode, customWeekdays
+            context, reminderId, medicineName, time, doseText, repeatMode, customWeekdays, startDate
         )
         // 点状态栏闹钟图标时打开 App
         val showPi = PendingIntent.getActivity(
@@ -92,6 +93,7 @@ object ReminderScheduler {
         } catch (_: SecurityException) {
             runCatching { alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, pi) }
         }
+        addRegisteredId(context, reminderId)
     }
 
     fun cancel(context: Context, reminderId: Long) {
@@ -106,17 +108,26 @@ object ReminderScheduler {
             alarmManager.cancel(pi)
             pi.cancel()
         }
+        removeRegisteredId(context, reminderId)
     }
 
     fun cancelAll(context: Context, reminderIds: Collection<Long>) {
         reminderIds.forEach { cancel(context, it) }
     }
 
+    /**
+     * 与服务器启用中的提醒列表做全量对账：取消本地已注册但服务端已删除/停用的旧闹钟，再按最新参数重排有效闹钟。
+     * 网络拉取失败时保持本地现状，不误清离线闹钟。
+     */
     fun syncFromServer(context: Context, repository: ReminderRepository) {
         val tokenStore = TokenStore(context)
         if (!tokenStore.isLoggedIn) return
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            runCatching { repository.list() }.getOrNull()?.forEach { reminder ->
+            val list = runCatching { repository.list() }.getOrNull() ?: return@launch
+            val serverIds = list.mapNotNull { it.id.takeIf { id -> id > 0L }?.toString() }.toSet()
+            val staleIds = getRegisteredIds(context) - serverIds
+            staleIds.forEach { staleId -> cancel(context, staleId.toLongOrNull() ?: return@forEach) }
+            list.forEach { reminder ->
                 schedule(
                     context = context,
                     reminderId = reminder.id,
@@ -124,10 +135,30 @@ object ReminderScheduler {
                     time = reminder.time ?: return@forEach,
                     doseText = reminder.doseText,
                     repeatMode = reminder.repeatMode,
-                    customWeekdays = reminder.customWeekdays
+                    customWeekdays = reminder.customWeekdays,
+                    startDate = reminder.startDate
                 )
             }
         }
+    }
+
+    private const val PREFS_ALARM_INDEX = "mediwise_alarm_index"
+    private const val KEY_REGISTERED_IDS = "registered_ids"
+
+    private fun getRegisteredIds(context: Context): Set<String> =
+        context.getSharedPreferences(PREFS_ALARM_INDEX, Context.MODE_PRIVATE)
+            .getStringSet(KEY_REGISTERED_IDS, emptySet())?.toSet().orEmpty()
+
+    private fun addRegisteredId(context: Context, reminderId: Long) {
+        val next = getRegisteredIds(context) + reminderId.toString()
+        context.getSharedPreferences(PREFS_ALARM_INDEX, Context.MODE_PRIVATE)
+            .edit().putStringSet(KEY_REGISTERED_IDS, next).apply()
+    }
+
+    private fun removeRegisteredId(context: Context, reminderId: Long) {
+        val next = getRegisteredIds(context) - reminderId.toString()
+        context.getSharedPreferences(PREFS_ALARM_INDEX, Context.MODE_PRIVATE)
+            .edit().putStringSet(KEY_REGISTERED_IDS, next).apply()
     }
 
     fun canScheduleExact(context: Context): Boolean {
@@ -151,7 +182,8 @@ object ReminderScheduler {
         time: String,
         doseText: String?,
         repeatMode: String?,
-        customWeekdays: String?
+        customWeekdays: String?,
+        startDate: String?
     ): PendingIntent {
         val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
             putExtra(ReminderAlarmReceiver.EXTRA_ID, reminderId)
@@ -160,6 +192,7 @@ object ReminderScheduler {
             putExtra(ReminderAlarmReceiver.EXTRA_DOSE, doseText ?: "")
             putExtra(ReminderAlarmReceiver.EXTRA_MODE, repeatMode ?: "everyday")
             putExtra(ReminderAlarmReceiver.EXTRA_WEEKDAYS, customWeekdays ?: "")
+            putExtra(ReminderAlarmReceiver.EXTRA_START_DATE, startDate ?: "")
         }
         return PendingIntent.getBroadcast(
             context,
@@ -181,7 +214,8 @@ object ReminderScheduler {
         minute: Int,
         repeatMode: String?,
         customWeekdays: String?,
-        skipToday: Boolean = false
+        skipToday: Boolean = false,
+        startDate: String? = null
     ): Long? {
         val now = Calendar.getInstance()
         val candidate = Calendar.getInstance().apply {
@@ -190,13 +224,15 @@ object ReminderScheduler {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        val sameDay = candidate.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
-            candidate.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
-        if (candidate.timeInMillis <= now.timeInMillis || (skipToday && sameDay)) {
-            candidate.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        repeat(8) {
-            if (matchesDay(candidate, repeatMode, customWeekdays)) {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+        val cleanStart = startDate?.trim()?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+        repeat(16) {
+            val sameDay = candidate.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
+                candidate.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
+            val afterNow = candidate.timeInMillis > now.timeInMillis
+            val notTakenToday = !(skipToday && sameDay)
+            val reachedStart = cleanStart == null || fmt.format(candidate.time) >= cleanStart
+            if (afterNow && notTakenToday && reachedStart && matchesDay(candidate, repeatMode, customWeekdays)) {
                 return candidate.timeInMillis
             }
             candidate.add(Calendar.DAY_OF_YEAR, 1)
@@ -209,7 +245,7 @@ object ReminderScheduler {
         repeatMode: String?,
         customWeekdays: String?
     ): Boolean = when (repeatMode) {
-        "weekday" -> {
+        "weekday", "weekdays" -> {
             val dow = cal.get(Calendar.DAY_OF_WEEK)
             dow != Calendar.SUNDAY && dow != Calendar.SATURDAY
         }
@@ -217,10 +253,11 @@ object ReminderScheduler {
             val isoDow = cal.get(Calendar.DAY_OF_WEEK).let {
                 if (it == Calendar.SUNDAY) 7 else it - 1
             }
-            val days = customWeekdays.orEmpty().filter { it.isDigit() }.map { it.digitToInt() }
+            val days = customWeekdays.orEmpty().filter { it.isDigit() }.map { it.digitToInt() }.distinct()
             days.isNotEmpty() && days.contains(isoDow)
         }
-        else -> true
+        "everyday", null, "" -> true
+        else -> false
     }
 
     fun todayString(): String =
@@ -239,8 +276,10 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val dose = intent.getStringExtra(EXTRA_DOSE) ?: ""
         val mode = intent.getStringExtra(EXTRA_MODE) ?: "everyday"
         val weekdays = intent.getStringExtra(EXTRA_WEEKDAYS) ?: ""
+        val startDate = intent.getStringExtra(EXTRA_START_DATE)?.takeIf { it.isNotBlank() }
 
-        if (!ReminderTakenStore.isTaken(context, reminderId)) {
+        // 无通知权限时不单独播放循环铃声（否则用户屏幕无提示又无法关闭铃声）；有权限时通知与提醒音一起出
+        if (!ReminderTakenStore.isTaken(context, reminderId) && ReminderScheduler.hasNotificationPermission(context)) {
             AlarmTonePlayer.start(context)
             showNotification(context, reminderId, name, time, dose)
         }
@@ -252,7 +291,8 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             time = time,
             doseText = dose,
             repeatMode = mode,
-            customWeekdays = weekdays
+            customWeekdays = weekdays,
+            startDate = startDate
         )
     }
 
@@ -309,6 +349,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_DOSE = "extra_dose"
         const val EXTRA_MODE = "extra_mode"
         const val EXTRA_WEEKDAYS = "extra_weekdays"
+        const val EXTRA_START_DATE = "extra_start_date"
     }
 }
 

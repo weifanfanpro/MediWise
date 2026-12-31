@@ -65,6 +65,12 @@ public class ReminderResponse {
     /** 同一药品计划批次 ID（格式 {@code plan_<userMedicineId>_<时间戳>}） */
     private String planId;
 
+    /** 是否启用：true 启用 / false 已软停用（常规列表仅返回 true） */
+    private Boolean enabled;
+
+    /** 最近更新时间（LocalDateTime，可空） */
+    private LocalDateTime updatedAt;
+
     /** 提醒创建时间（LocalDateTime，序列化为 ISO 日期时间字符串） */
     private LocalDateTime createdAt;
 }

@@ -31,7 +31,8 @@ class ReminderNotifier(private val appContext: Context) {
                 time = time,
                 doseText = reminder.doseText,
                 repeatMode = reminder.repeatMode,
-                customWeekdays = reminder.customWeekdays
+                customWeekdays = reminder.customWeekdays,
+                startDate = reminder.startDate
             )
         }
     }

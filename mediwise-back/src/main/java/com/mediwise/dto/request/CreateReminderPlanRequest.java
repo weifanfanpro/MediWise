@@ -2,15 +2,17 @@ package com.mediwise.dto.request;
 
 import com.mediwise.common.exception.ExceptionMessageConstants;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 import java.util.List;
 
 /**
- * 为药箱条目创建服药提醒计划（频次、时点、重复规则等）。
- * <p>创建为覆盖式重建：先删除该药箱条目下全部旧提醒及关联打卡日志，再按 {@code times} 逐时点新建提醒（同一 {@code planId}），
- * 并回写药箱条目 {@code rule} 摘要。药箱条目不存在或不属于当前用户时抛业务异常（业务码 3001）；参数校验失败返回业务码 2001。</p>
+ * 为药箱条目创建或修改服药提醒计划（时点、剂量、重复规则等）。
+ * <p>差量更新：已有时刻原地复用提醒 id，新时刻插入，移除时刻软停用；全程保留历史打卡日志。
+ * times 必须非空且为合法 HH:mm，daily_frequency 服务端统一按去重后时刻数写入。
+ * 药箱条目不存在或不属于当前用户时抛业务异常；参数校验失败返回业务码 2001。</p>
  *
  * @author mediwise
  * @date 2026/12/10
@@ -25,8 +27,8 @@ public class CreateReminderPlanRequest {
     @NotNull(message = ExceptionMessageConstants.FREQUENCY_REQUIRED)
     private Integer frequency;
 
-    /** 计划服药时刻列表（元素格式 {@code HH:mm}）；必填（{@code @NotNull}），空列表会清空旧提醒且不新建提醒 */
-    @NotNull(message = ExceptionMessageConstants.TIMES_REQUIRED)
+    /** 计划服药时刻列表（元素格式 {@code HH:mm}）；必填且至少 1 个有效时间点，拒绝空列表误清计划 */
+    @NotEmpty(message = ExceptionMessageConstants.TIMES_REQUIRED)
     private List<String> times;
 
     /** 单次剂量数值（字符串形式数字，如 "1"）；可空，默认 "1" */
@@ -38,7 +40,7 @@ public class CreateReminderPlanRequest {
     /** 单次剂量展示文案（如「每次 1 片」）；可空，默认空串 */
     private String doseText;
 
-    /** 重复模式：{@code everyday} 每日 / {@code weekday} 工作日（周一至周五）/ {@code custom} 自定义星期；可空，默认 {@code everyday} */
+    /** 重复模式：{@code everyday} 每日 / {@code weekday} 工作日（周一至周五，兼容误传 weekdays 归一）/ {@code custom} 自定义星期（须传 customWeekdays）；可空，默认 {@code everyday} */
     private String repeatMode;
 
     /** 自定义星期列表（元素为 "1"~"7" 数字符串，1=周一…7=周日），以 JSON 数组字符串存入 custom_weekdays；仅 {@code repeatMode=custom} 时使用，可空 */

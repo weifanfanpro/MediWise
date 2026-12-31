@@ -62,7 +62,8 @@ public class DashboardServiceImpl implements DashboardService {
         List<Reminder> reminders = reminderMapper.selectList(
                 new LambdaQueryWrapper<Reminder>()
                         .eq(Reminder::getOwnerUserId, ownerUserId)
-                        .le(Reminder::getStartDate, today)
+                        .eq(Reminder::getEnabled, true)
+                        .and(w -> w.isNull(Reminder::getStartDate).or().le(Reminder::getStartDate, today))
                         .orderByAsc(Reminder::getTime));
 
         List<ReminderLog> logs = reminderLogMapper.selectList(
@@ -79,6 +80,10 @@ public class DashboardServiceImpl implements DashboardService {
         int overdueCount = 0;
 
         for (Reminder reminder : reminders) {
+            // 首页与闹钟/统计保持同一口径：非当天应服（如周末的工作日计划）不展示也不计逾期
+            if (!shouldRemindOnDate(reminder, today)) {
+                continue;
+            }
             String status;
             if (takenReminderIds.contains(reminder.getId())) {
                 status = STATUS_TAKEN;
@@ -139,7 +144,8 @@ public class DashboardServiceImpl implements DashboardService {
         List<Reminder> reminders = reminderMapper.selectList(
                 new LambdaQueryWrapper<Reminder>()
                         .eq(Reminder::getOwnerUserId, ownerUserId)
-                        .le(Reminder::getStartDate, today));
+                        .eq(Reminder::getEnabled, true)
+                        .and(w -> w.isNull(Reminder::getStartDate).or().le(Reminder::getStartDate, today)));
 
         List<ReminderLog> logs = reminderLogMapper.selectList(
                 new LambdaQueryWrapper<ReminderLog>()
@@ -159,7 +165,7 @@ public class DashboardServiceImpl implements DashboardService {
             // 按计划应服日期与重复规则累计当天应服次数
             int dayTotal = 0;
             for (Reminder reminder : reminders) {
-                if (reminder.getStartDate().compareTo(date) <= 0) {
+                if (reminder.getStartDate() == null || reminder.getStartDate().compareTo(date) <= 0) {
                     if (shouldRemindOnDate(reminder, date)) {
                         dayTotal++;
                     }
@@ -170,14 +176,15 @@ public class DashboardServiceImpl implements DashboardService {
                     .filter(log -> log.getDate().equals(date))
                     .count();
 
+            int takenForRate = Math.min(dayTotal, (int) dayTaken);
             totalReminders += dayTotal;
-            takenCount += (int) dayTaken;
+            takenCount += takenForRate;
 
             dailyStats.add(MissedStatsResponse.DayStat.builder()
                     .date(date)
                     .total(dayTotal)
-                    .taken((int) dayTaken)
-                    .missed(dayTotal - (int) dayTaken)
+                    .taken(takenForRate)
+                    .missed(Math.max(0, dayTotal - (int) dayTaken))
                     .build());
         }
 
@@ -242,7 +249,8 @@ public class DashboardServiceImpl implements DashboardService {
             double total = parseTotalAmount(medicine.getTotalAmountText());
             List<Reminder> reminders = reminderMapper.selectList(
                     new LambdaQueryWrapper<Reminder>()
-                            .eq(Reminder::getUserMedicineId, medicine.getId()));
+                            .eq(Reminder::getUserMedicineId, medicine.getId())
+                            .eq(Reminder::getEnabled, true));
 
             // 累加各提醒日均消耗量（单次剂量 × 频率权重），剂量格式异常的单条忽略
             double dailyUse = 0;
@@ -296,14 +304,29 @@ public class DashboardServiceImpl implements DashboardService {
                         .le(ReminderLog::getDate, today)
                         .orderByDesc(ReminderLog::getTakenAt));
 
+        // 老日志若缺药名快照，批量一次回查关联提醒补齐（消除逐条 N+1 查询与删除提醒后药名空白）
+        Set<Long> fallbackIds = logs.stream()
+                .filter(l -> l.getMedicineName() == null || l.getMedicineName().isBlank())
+                .map(ReminderLog::getReminderId).filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, String> fallbackNames = new HashMap<>();
+        if (!fallbackIds.isEmpty()) {
+            for (Reminder r : reminderMapper.selectBatchIds(fallbackIds)) {
+                if (r != null) {
+                    fallbackNames.put(r.getId(), r.getMedicineName());
+                }
+            }
+        }
+
         List<Map<String, Object>> result = new ArrayList<>();
         for (ReminderLog log : logs) {
-            // 补充关联提醒的药名；提醒可能已被删除，此时回退为空串
-            Reminder reminder = reminderMapper.selectById(log.getReminderId());
+            String name = log.getMedicineName() != null && !log.getMedicineName().isBlank()
+                    ? log.getMedicineName() : fallbackNames.getOrDefault(log.getReminderId(), "");
             Map<String, Object> item = new HashMap<>();
             item.put("id", log.getId());
             item.put("reminderId", log.getReminderId());
-            item.put("medicineName", reminder != null ? reminder.getMedicineName() : "");
+            item.put("medicineName", name);
+            item.put("time", log.getScheduleTime());
             item.put("date", log.getDate());
             item.put("takenAt", log.getTakenAt() != null ? log.getTakenAt().toString() : null);
             result.add(item);
@@ -399,17 +422,22 @@ public class DashboardServiceImpl implements DashboardService {
      *
      * @param reminder 提醒计划
      * @param date     日期字符串（yyyy-MM-dd）
-     * @return true 表示当天需要提醒；everyday 恒为 true，weekday 仅周一至周五，custom 匹配 customWeekdays JSON 数组中的星期值（1-7）
+     * @return true 表示当天需要提醒；everyday 恒为 true，weekday（兼容历史脏值 weekdays）仅周一至周五，custom 匹配 customWeekdays 中的 1-7
      */
     private boolean shouldRemindOnDate(Reminder reminder, String date) {
         int dayOfWeek = com.mediwise.common.util.ChinaTimeUtil.parseDate(date).getDayOfWeek().getValue();
-        return switch (reminder.getRepeatMode()) {
+        String mode = reminder.getRepeatMode() == null ? REPEAT_EVERYDAY : reminder.getRepeatMode().trim();
+        return switch (mode) {
             case REPEAT_EVERYDAY -> true;
-            case REPEAT_WEEKDAY -> dayOfWeek <= 5;
+            case REPEAT_WEEKDAY, "weekdays" -> dayOfWeek <= 5;
             case REPEAT_CUSTOM -> {
-                if (reminder.getCustomWeekdays() != null) {
-                    List<String> days = com.alibaba.fastjson2.JSON.parseArray(reminder.getCustomWeekdays(), String.class);
-                    yield days.contains(String.valueOf(dayOfWeek));
+                try {
+                    if (reminder.getCustomWeekdays() != null) {
+                        List<String> days = com.alibaba.fastjson2.JSON.parseArray(reminder.getCustomWeekdays(), String.class);
+                        yield days != null && days.contains(String.valueOf(dayOfWeek));
+                    }
+                } catch (Exception ignore) {
+                    // 非法 JSON 周几按当日不提醒处理
                 }
                 yield false;
             }

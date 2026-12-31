@@ -47,20 +47,22 @@ public class WorkflowModelConfig {
 
     /**
      * 提醒设置 Agent：对话模型，支持工具调用。
-     * <p>temperature 固定 0.3，最大输出 2000 token，超时时间取对话超时配置与 30000ms 的较大者。</p>
+     * <p>temperature 固定 0.3，最大输出 2000 token；单次模型调用超时取 {@code agentTimeoutMs}（默认 45 秒，最小 10 秒），
+     * 不再沿用 SSE 长对话超时（5 分钟）导致工具循环卡住用户请求线程。</p>
      *
-     * @param aiProperties 全局 AI 配置（提供 DeepSeek baseUrl、API Key、模型名与对话超时毫秒数）
+     * @param aiProperties       全局 AI 配置（提供 DeepSeek baseUrl、API Key 与模型名）
+     * @param workflowProperties 工作流配置（提供提醒 Agent 专用超时毫秒数）
      * @return 带 {@code workflowAgentChatModel} 限定名的提醒 Agent 对话模型客户端
      */
     @Bean
     @Qualifier("workflowAgentChatModel")
-    public OpenAiChatModel workflowAgentChatModel(AiProperties aiProperties) {
+    public OpenAiChatModel workflowAgentChatModel(AiProperties aiProperties, WorkflowProperties workflowProperties) {
         return OpenAiChatModel.builder()
                 .baseUrl(deepSeekBaseUrl(aiProperties))
                 .apiKey(aiProperties.getDeepseekApiKey())
                 .modelName(aiProperties.getDeepseekModel())
                 .temperature(0.3)
-                .timeout(Duration.ofMillis(Math.max(30_000, aiProperties.getChatTimeoutMs())))
+                .timeout(Duration.ofMillis(Math.max(10_000, workflowProperties.getAgentTimeoutMs())))
                 .maxTokens(2000)
                 .build();
     }

@@ -68,11 +68,21 @@ public class PointsServiceImpl implements PointsService {
     /**
      * {@inheritDoc}
      * <p>实现：事务内增加钱包余额、写入类型为 {@code earn} 的积分流水，并删除 Redis 余额缓存（{@code points:balance:{userId}}）。
-     * 注意：当前为“读-改-写”更新，非原子 SQL 自增；数据库写失败时事务整体回滚。</p>
+     * 幂等补充：当 {@code source=takeMedicine} 且 {@code refId} 非空时先按 (userId, source, refId) 查流水去重，已发放过直接忽略，
+     * 与打卡日志唯一键形成双保险，杜绝改期/重试导致同槽位当日重复发积分。</p>
      */
     @Override
     @Transactional
     public void addPoints(String userId, int points, String source, String refId) {
+        if ("takeMedicine".equals(source) && refId != null && !refId.isBlank()) {
+            Long already = logMapper.selectCount(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<UserPointsLog>()
+                    .eq(UserPointsLog::getUserId, userId)
+                    .eq(UserPointsLog::getSource, source)
+                    .eq(UserPointsLog::getRefId, refId));
+            if (already != null && already > 0) {
+                return;
+            }
+        }
         UserPointsWallet wallet = getWallet(userId);
         wallet.setPointsBalance(wallet.getPointsBalance() + points);
         wallet.setUpdatedAt(LocalDateTime.now());

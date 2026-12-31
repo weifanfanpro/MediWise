@@ -155,15 +155,15 @@ public class AdminWorkflowController {
                         "confirmOption", workflowProperties.getReminderConfirmOption(),
                         "deleteConfirmOption", workflowProperties.getReminderDeleteConfirmOption()),
                 promptText(promptProperties.getWorkflowReminderSystem(),
-                        "（代码内置提醒专员提示词：listMedicines → addMedicineFromLibrary → suggestReminderTimes → proposeReminderPlan → createReminderPlan；查询/修改/删除闭环）")));
+                        "（代码内置提醒专员提示词：listMedicines → addMedicineFromLibrary → suggestReminderTimes → proposeReminderPlan/proposeDeleteReminder 生成确认卡；真正创建/删除由宿主确认状态机执行）")));
         nodes.add(node("reminder_agent", "tool", "工具 Agent 循环", "LangChain4j AiServices", 4, 5,
                 "模型根据对话上下文调用工具：查询药箱列表、从药品库添加药品到药箱、生成时间选择卡片、生成待确认计划。",
-                Map.of("tools", "listMedicines / addMedicineFromLibrary / suggestReminderTimes / proposeReminderPlan / createReminderPlan / listReminders / proposeDeleteReminder / deleteReminder",
+                Map.of("tools", "listMedicines / addMedicineFromLibrary / suggestReminderTimes / proposeReminderPlan / listReminders / proposeDeleteReminder（写库由宿主确认流程执行）",
                         "mcp", "未接入外部 MCP 服务"),
                 null));
         nodes.add(node("reminder_times", "confirm", "时间选择卡片", "REMINDER_TIME_PICK", 5, 4.4,
                 "按每日次数生成多套时间方案 + 自定义输入，避免让用户纯打字输入时间。",
-                Map.of("options", "每日1~4次预设时段方案 + 自定义时间"), null));
+                Map.of("options", "每日1~6次预设时段方案 + 自定义时间"), null));
         nodes.add(node("reminder_confirm", "confirm", "创建/修改确认卡片", "REMINDER_PLAN_CONFIRM", 5, 5.4,
                 "展示药品、次数、时间、剂量、重复规则、餐时；用户确认后才真正写入提醒。",
                 Map.of("confirmPrompt", "确认无误后立即创建；可重新填写或取消"), null));

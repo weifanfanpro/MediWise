@@ -222,6 +222,24 @@ public class MedicineNameIndexService {
     }
 
     /**
+     * 按药品库主键精确读取药品记录（供药品卡片入口按 libraryId 取准确药名，不走整句模糊搜索）。
+     *
+     * @param libraryId 药品库主键
+     * @return 药品记录；id 为空、不存在或查询异常时返回 null
+     */
+    public MedicineLibrary findLibraryById(Long libraryId) {
+        if (libraryId == null) {
+            return null;
+        }
+        try {
+            return libraryMapper.selectById(libraryId);
+        } catch (Exception e) {
+            log.warn("按 libraryId 查询药品失败: libraryId={}, err={}", libraryId, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * 模糊检索候选药品库记录：直接基于内存快照行打分（不每次全表查库），同一药品取各名称行最高分，
      * 仅保留得分不低于 55 的候选，按分数降序截取后回查 MySQL 并保持该顺序返回。
      * <p>快照尚未初始化时先尝试全量加载；若内存无命中或需兜底新未入缓存记录，由调用方决定是否补充 MySQL 查询。</p>

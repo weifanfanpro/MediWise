@@ -150,7 +150,17 @@ fun MainScreen(
     val chatViewModel: ChatViewModel = viewModel(
         key = "chat",
         factory = viewModelFactory {
-            initializer { ChatViewModel(container.apiService, container.chatPinStore, container.chatStreamClient, container.chatCacheStore) }
+            initializer {
+                ChatViewModel(
+                    container.apiService,
+                    container.chatPinStore,
+                    container.chatStreamClient,
+                    container.chatCacheStore,
+                    onRemindersChanged = {
+                        container.reminderNotifier.syncAll(container.medicineHub.reminders)
+                    }
+                )
+            }
         }
     )
 

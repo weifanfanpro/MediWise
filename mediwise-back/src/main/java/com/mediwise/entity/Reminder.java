@@ -9,10 +9,11 @@ import java.time.LocalDateTime;
 
 /**
  * 用药提醒计划中的单条服药时刻，对应表 {@code reminders}。
- * <p>一个用药计划按多个时刻拆成多行，并通过 {@code planId} 关联同一批次；修改药箱计划会重建提醒并清理旧打卡。</p>
+ * <p>一个用药计划按多个时刻拆成多行并通过 {@code planId} 关联同一批次；修改计划按时刻差量更新复用原行 id，
+ * 不再删除关联打卡日志；移除的时刻通过 {@code enabled=false} 软停用。</p>
  *
  * @author mediwise
- * @date 2026/12/10
+ * @date 2026/12/31
  */
 @Data
 @TableName("reminders")
@@ -69,6 +70,12 @@ public class Reminder {
 
     /** 同一次计划创建的批次 id（格式如 {@code plan_<药箱id>_<毫秒时间戳>}），用于把多个时刻归为一组；历史单条数据可为 null */
     private String planId;
+
+    /** 是否启用：true 启用（参与首页/闹钟/列表） / false 已软停用；新建默认 true */
+    private Boolean enabled = true;
+
+    /** 最近更新时间（MySQL DATETIME），修改或软停用时刷新；历史数据可为 null */
+    private LocalDateTime updatedAt;
 
     /** 创建时间（MySQL DATETIME，格式 yyyy-MM-dd HH:mm:ss） */
     private LocalDateTime createdAt;

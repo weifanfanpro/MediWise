@@ -35,6 +35,9 @@ sealed interface ChatStreamEvent {
 
     /** 工作流：引导选项（健康知识板块下发，点选后作为用户消息回流） */
     data class QuickReply(val question: String?, val options: List<QuickReplyOption>) : ChatStreamEvent
+
+    /** 工作流：AI 提醒创建/修改/删除已落库，客户端需立即与服务器对账本地系统闹钟 */
+    data object ReminderChanged : ChatStreamEvent
 }
 
 /** 药品小卡片数据（对齐后端 drug_card 事件）。 */
@@ -154,6 +157,9 @@ class ChatStreamClient(private val tokenStore: TokenStore) {
                                     runCatching { gson.fromJson(el, QuickReplyOption::class.java) }.getOrNull()
                                 }.orEmpty()
                                 trySend(ChatStreamEvent.QuickReply(question, options))
+                            }
+                            "reminder_changed" -> {
+                                trySend(ChatStreamEvent.ReminderChanged)
                             }
                             else -> {
                                 // 无名 data 事件：DeepSeek 增量协议

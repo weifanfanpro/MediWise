@@ -23,6 +23,9 @@ public class WorkflowProperties {
     /** 意图识别超时（毫秒） */
     private int routerTimeoutMs = 30_000;
 
+    /** 提醒设置工具 Agent 单次模型调用超时（毫秒），默认 45 秒，避免沿用对话长超时导致 SSE 线程挂起数分钟 */
+    private int agentTimeoutMs = 45_000;
+
     /** 健康知识引导状态保留时长（分钟） */
     private int guideStateTtlMinutes = 30;
 

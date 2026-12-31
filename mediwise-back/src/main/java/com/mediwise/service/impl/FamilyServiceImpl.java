@@ -271,6 +271,8 @@ public class FamilyServiceImpl implements FamilyService {
                         reminder.setCustomWeekdays(JSON.toJSONString(plan.getCustomWeekdays()));
                     }
                     reminder.setNotifyVibrate(true);
+                    reminder.setEnabled(true);
+                    reminder.setUpdatedAt(LocalDateTime.now());
                     reminder.setDailyFrequency(plan.getFrequency() != null ? plan.getFrequency() : 1);
                     reminder.setMealTiming(plan.getMealTiming() != null ? plan.getMealTiming() : MEAL_NONE);
                     reminder.setPlanId(planId);

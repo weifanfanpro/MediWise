@@ -366,8 +366,8 @@ public class UserMedicineServiceImpl implements UserMedicineService {
 
     /**
      * {@inheritDoc}
-     * <p>实现：仅允许 owner 本人删除；事务内先查出关联的全部提醒并逐个删除打卡日志，再删除提醒，最后删除药箱条目本身。
-     * 注意：不删除共享的 medicines 药档记录。</p>
+     * <p>实现：仅允许 owner 本人删除；事务内将关联提醒全部软停用（enabled=false），最后删除药箱条目本身；
+     * <b>不删除任何服药打卡日志</b>，也不删除共享的 medicines 药档记录。</p>
      * @throws BizException 药箱条目不存在或无删除权限（{@code PERMISSION_DELETE_MEDICINE}）时抛出
      */
     @Override
@@ -378,18 +378,18 @@ public class UserMedicineServiceImpl implements UserMedicineService {
             throw new BizException(PERMISSION_DELETE_MEDICINE);
         }
 
-        // 先级联删除打卡日志，再删提醒，最后删药箱条目，保证无外键悬空
+        // 药箱条目删除：关联提醒统一软停用并保留打卡日志（日志自带药名/时刻快照），历史服药档案完整保留
         List<Reminder> reminders = reminderMapper.selectList(
                 new LambdaQueryWrapper<Reminder>()
                         .eq(Reminder::getUserMedicineId, id));
+        LocalDateTime now = LocalDateTime.now();
         for (Reminder reminder : reminders) {
-            reminderLogMapper.delete(
-                    new LambdaQueryWrapper<ReminderLog>()
-                            .eq(ReminderLog::getReminderId, reminder.getId()));
+            if (reminder != null && !Boolean.FALSE.equals(reminder.getEnabled())) {
+                reminder.setEnabled(false);
+                reminder.setUpdatedAt(now);
+                reminderMapper.updateById(reminder);
+            }
         }
-        reminderMapper.delete(
-                new LambdaQueryWrapper<Reminder>()
-                        .eq(Reminder::getUserMedicineId, id));
         userMedicineMapper.deleteById(id);
     }
 }
