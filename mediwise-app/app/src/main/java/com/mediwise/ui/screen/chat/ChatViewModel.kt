@@ -17,7 +17,11 @@ import com.mediwise.data.remote.DrugCardData
 import com.mediwise.data.remote.QuickReplyOption
 import com.mediwise.data.remote.UnauthorizedException
 import com.mediwise.data.remote.apiCall
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,7 +59,7 @@ data class ChatUiState(
     val sessionTitle: String? = null,
     val deepThinking: Boolean = false,
     val webSearch: Boolean = false,
-    /** 是否启用知识库 RAG 检索（默认开启，与后端默认一致，用户可在聊天输入框上方切换） */
+    /** 是否启用知识库 RAG 检索（默认开启，与后端默认一致，不向用户暴露开关） */
     val useKnowledgeBase: Boolean = true,
     val sessions: List<AiChatSession> = emptyList(),
     val pinnedIds: Set<Long> = emptySet(),
@@ -110,8 +114,6 @@ class ChatViewModel(
     fun toggleDeepThinking() = _state.update { it.copy(deepThinking = !it.deepThinking) }
 
     fun toggleWebSearch() = _state.update { it.copy(webSearch = !it.webSearch) }
-
-    fun toggleUseKnowledgeBase() = _state.update { it.copy(useKnowledgeBase = !it.useKnowledgeBase) }
 
     fun consumeToast() = _state.update { it.copy(toast = null) }
 
@@ -295,6 +297,30 @@ class ChatViewModel(
         activeStreamSessionId = effectiveSessionId
 
         streamJob = viewModelScope.launch {
+            val pacer = ChatStreamPacer()
+            val renderJob = launch(Dispatchers.Default) {
+                while (true) {
+                    val batch = pacer.nextBatch() ?: break
+                    if (batch.first.isEmpty() && batch.second.isEmpty()) {
+                        delay(pacer.tickMillis)
+                        continue
+                    }
+                    val (thinkDelta, contentDelta) = batch
+                    _state.update { state ->
+                        state.copy(
+                            messages = state.messages.map { m ->
+                                if (m.id == assistantMsgId) {
+                                    m.copy(
+                                        reasoning = if (thinkDelta.isNotEmpty()) (m.reasoning ?: "") + thinkDelta else m.reasoning,
+                                        content = m.content + contentDelta
+                                    )
+                                } else m
+                            }
+                        )
+                    }
+                    delay(pacer.tickMillis)
+                }
+            }
             try {
                 val req = AiChatSendRequest(
                     sessionId = s.sessionId,
@@ -315,26 +341,10 @@ class ChatViewModel(
                             }
                         }
                         is ChatStreamEvent.ThinkDelta -> {
-                            _state.update { state ->
-                                state.copy(
-                                    messages = state.messages.map { m ->
-                                        if (m.id == assistantMsgId) {
-                                            m.copy(reasoning = (m.reasoning ?: "") + event.text)
-                                        } else m
-                                    }
-                                )
-                            }
+                            pacer.offerReasoning(event.text)
                         }
                         is ChatStreamEvent.ContentDelta -> {
-                            _state.update { state ->
-                                state.copy(
-                                    messages = state.messages.map { m ->
-                                        if (m.id == assistantMsgId) {
-                                            m.copy(content = m.content + event.text)
-                                        } else m
-                                    }
-                                )
-                            }
+                            pacer.offerContent(event.text)
                         }
                         is ChatStreamEvent.DrugCard -> {
                             _state.update { state ->
@@ -361,24 +371,36 @@ class ChatViewModel(
                             _state.update { it.copy(sessionTitle = event.title) }
                         }
                         is ChatStreamEvent.Unauthorized -> {
+                            renderJob.cancelAndJoin()
+                            pacer.closeAndDrain()
                             _state.update { state ->
                                 state.copy(
-                                    sending = false,
                                     unauthorized = true,
                                     messages = state.messages.filterNot { it.id == assistantMsgId && it.content.isBlank() }
                                 )
                             }
                         }
                         is ChatStreamEvent.Error -> {
+                            // 先把已到达但尚未展示的缓冲正文补出，再标记中断/失败，避免丢已生成内容
+                            renderJob.cancelAndJoin()
+                            val (tailThink, tailContent) = pacer.closeAndDrain()
                             _state.update { state ->
                                 state.copy(
-                                    sending = false,
                                     messages = state.messages.map { m ->
                                         if (m.id == assistantMsgId) {
-                                            if (m.content.isBlank()) {
-                                                m.copy(content = event.message.toSafeErrorMessage(ErrorMessageConstants.CHAT_REPLY_FAILED), isError = true)
+                                            val fullThink = (m.reasoning ?: "") + tailThink
+                                            val fullContent = m.content + tailContent
+                                            val base = m.copy(
+                                                reasoning = fullThink.ifBlank { null },
+                                                content = fullContent
+                                            )
+                                            if (fullContent.isBlank()) {
+                                                base.copy(
+                                                    content = event.message.toSafeErrorMessage(ErrorMessageConstants.CHAT_REPLY_FAILED),
+                                                    isError = true
+                                                )
                                             } else {
-                                                m.copy(interrupted = true)
+                                                base.copy(interrupted = true)
                                             }
                                         } else m
                                     }
@@ -389,35 +411,47 @@ class ChatViewModel(
                             onRemindersChanged()
                         }
                         is ChatStreamEvent.Finished -> {
-                            _state.update { state ->
-                                val updated = state.messages.map { m ->
-                                    if (m.id == assistantMsgId && m.content.isBlank() && !m.isError && !m.interrupted) {
-                                        m.copy(content = "抱歉，本次未收到回复内容，请稍后重试。", isError = true)
-                                    } else m
-                                }
-                                state.copy(sending = false, messages = updated)
-                            }
+                            pacer.close()
                         }
                     }
                 }
-            } catch (ce: kotlinx.coroutines.CancellationException) {
+                pacer.close()
+                renderJob.join()
+            } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
+                renderJob.cancelAndJoin()
+                val (tailThink, tailContent) = pacer.closeAndDrain()
                 if (myGen == streamGeneration) {
                     _state.update { state ->
                         state.copy(
                             messages = state.messages.map { m ->
                                 if (m.id == assistantMsgId) {
-                                    if (m.content.isBlank()) m.copy(content = "连接异常，请稍后重试", isError = true)
-                                    else m.copy(interrupted = true)
+                                    val fullThink = (m.reasoning ?: "") + tailThink
+                                    val fullContent = m.content + tailContent
+                                    val base = m.copy(
+                                        reasoning = fullThink.ifBlank { null },
+                                        content = fullContent
+                                    )
+                                    if (fullContent.isBlank()) base.copy(content = "连接异常，请稍后重试", isError = true)
+                                    else base.copy(interrupted = true)
                                 } else m
                             }
                         )
                     }
                 }
             } finally {
+                pacer.close()
+                renderJob.cancel()
                 if (myGen == streamGeneration) {
-                    _state.update { it.copy(sending = false) }
+                    _state.update { state ->
+                        val updated = state.messages.map { m ->
+                            if (m.id == assistantMsgId && m.content.isBlank() && !m.isError && !m.interrupted) {
+                                m.copy(content = "抱歉，本次未收到回复内容，请稍后重试。", isError = true)
+                            } else m
+                        }
+                        state.copy(sending = false, messages = updated)
+                    }
                     saveCache(effectiveSessionId, _state.value.messages)
                     streamJob = null
                     activeStreamSessionId = null
@@ -631,10 +665,10 @@ class ChatViewModel(
         private const val PAGE_SIZE = 20
 
         val quickPrompts = listOf(
-            "999复方感冒灵颗粒怎么服用？",
-            "感冒发烧期间要注意什么？",
-            "帮我设置用药提醒",
-            "你好，介绍一下你自己"
+            "想了解某个药品怎么服用？",
+            "想咨询健康知识？",
+            "要我帮你设置用药提醒？",
+            "想随便聊聊？"
         )
 
         fun welcomeMessage() = ChatMessage(

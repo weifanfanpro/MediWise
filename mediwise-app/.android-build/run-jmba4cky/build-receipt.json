@@ -1,0 +1,9 @@
+{
+  "apk": "C:\\Users\\73037\\Desktop\\ZYZL\\mediwise-app\\.android-build\\run-jmba4cky\\app-debug.apk",
+  "source_apk": "C:\\Users\\73037\\Desktop\\ZYZL\\mediwise-app\\app\\build\\outputs\\apk\\debug\\app-debug.apk",
+  "package": "com.mediwise",
+  "task": ":app:assembleDebug",
+  "build_log": "C:\\Users\\73037\\Desktop\\ZYZL\\mediwise-app\\.android-build\\run-jmba4cky\\build.log",
+  "sha256": "a8c9327fbecfb03bed0567c0cc468cd803f2e414d67134f26938c8ffcd26cca1",
+  "rendering": "unverified"
+}

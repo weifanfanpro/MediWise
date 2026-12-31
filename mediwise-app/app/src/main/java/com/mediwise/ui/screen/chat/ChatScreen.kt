@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +50,6 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
@@ -66,18 +68,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
@@ -109,12 +116,23 @@ import com.mediwise.ui.theme.TextSecondary
 import com.mediwise.ui.theme.TextTertiary
 import com.mediwise.ui.theme.Warning
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** 咨询页氛围色：顶到底一条柔和蓝，避免「白顶栏 + 蓝底」断层。 */
 private val ChatSkyTop = Color(0xFFD7EBFF)
 private val ChatSkyMid = Color(0xFFEAF4FF)
 private val ChatSkyBottom = Color(0xFFF3F8FF)
 private val ComposerChipIdle = Color(0xFFF2F4F7)
+
+/** 最后一项已露出底部，且超出视口底部的距离不超过阈值，视为「停留在最低端」。 */
+private fun LazyListState.isNearBottom(thresholdPx: Int): Boolean {
+    val info = layoutInfo
+    if (info.totalItemsCount == 0) return true
+    val lastVisible = info.visibleItemsInfo.lastOrNull() ?: return true
+    if (lastVisible.index < info.totalItemsCount - 1) return false
+    val overflow = (lastVisible.offset + lastVisible.size) - info.viewportEndOffset
+    return overflow <= thresholdPx
+}
 
 /**
  * 依尼用药咨询：全屏沉浸 + 层叠侧栏历史。
@@ -161,12 +179,60 @@ fun ChatScreen(
         }
     }
 
+    val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
+    val bottomThresholdPx = with(density) { 64.dp.roundToPx() }
+    val isAtBottom by remember(bottomThresholdPx) {
+        derivedStateOf { listState.isNearBottom(bottomThresholdPx) }
+    }
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    var wasAtBottomBeforeIme by remember { mutableStateOf(true) }
+
+    fun scrollToLatest(animate: Boolean) {
+        coroutineScope.launch {
+            val lastIndex = listState.layoutInfo.totalItemsCount - 1
+            if (lastIndex < 0) return@launch
+            if (animate) listState.animateScrollToItem(lastIndex) else listState.scrollToItem(lastIndex)
+        }
+    }
+
+    // 键盘收起期间持续记录是否位于底部（弹出动画会压缩视口高度，必须用弹出前的位置判断）
+    LaunchedEffect(isImeVisible) {
+        if (!isImeVisible) {
+            snapshotFlow { isAtBottom }.collect { wasAtBottomBeforeIme = it }
+        }
+    }
+
+    // 点击输入框弹出键盘：原本滑到最低端才把内容顶上去；翻阅中间/更早内容时不跳走
+    LaunchedEffect(isImeVisible) {
+        if (isImeVisible && wasAtBottomBeforeIme) {
+            val lastIndex = listState.layoutInfo.totalItemsCount - 1
+            if (lastIndex >= 0) {
+                listState.animateScrollToItem(lastIndex)
+                delay(280)
+                if (wasAtBottomBeforeIme && isImeVisible) {
+                    listState.scrollToItem(lastIndex)
+                }
+            }
+        }
+    }
+
     val lastContentLen = state.messages.lastOrNull()?.content?.length ?: 0
+    val lastReasoningLen = state.messages.lastOrNull()?.reasoning?.length ?: 0
     val lastMessageId = state.messages.lastOrNull()?.id
-    LaunchedEffect(lastMessageId, lastContentLen, state.sending) {
-        val target = state.messages.size
-        if (target > 0) {
-            listState.scrollToItem((target - 1).coerceAtLeast(0))
+
+    // 发送新消息或打开会话时定位到最新一条
+    LaunchedEffect(lastMessageId) {
+        if (lastMessageId != null) {
+            val lastIndex = listState.layoutInfo.totalItemsCount - 1
+            if (lastIndex >= 0) listState.scrollToItem(lastIndex)
+        }
+    }
+    // 流式增长时仅在用户停留在底部附近才跟随，避免把向上翻阅的用户拽回底部
+    LaunchedEffect(lastContentLen, lastReasoningLen, state.sending) {
+        if (listState.isNearBottom(bottomThresholdPx)) {
+            val lastIndex = listState.layoutInfo.totalItemsCount - 1
+            if (lastIndex >= 0) listState.scrollToItem(lastIndex)
         }
     }
     // 滚动到顶部时加载更早历史消息
@@ -301,11 +367,12 @@ fun ChatScreen(
                     sending = state.sending,
                     deepThinking = state.deepThinking,
                     webSearch = state.webSearch,
-                    useKnowledgeBase = state.useKnowledgeBase,
                     onInputChange = viewModel::onInputChange,
+                    onInputFocus = {
+                        if (isAtBottom) scrollToLatest(animate = true)
+                    },
                     onToggleDeepThinking = viewModel::toggleDeepThinking,
                     onToggleWebSearch = viewModel::toggleWebSearch,
-                    onToggleUseKnowledgeBase = viewModel::toggleUseKnowledgeBase,
                     onSend = viewModel::send,
                     onStop = viewModel::stopGenerating
                 )
@@ -1136,11 +1203,10 @@ private fun ChatComposer(
     sending: Boolean,
     deepThinking: Boolean,
     webSearch: Boolean,
-    useKnowledgeBase: Boolean,
     onInputChange: (String) -> Unit,
+    onInputFocus: () -> Unit,
     onToggleDeepThinking: () -> Unit,
     onToggleWebSearch: () -> Unit,
-    onToggleUseKnowledgeBase: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit
 ) {
@@ -1181,6 +1247,7 @@ private fun ChatComposer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp, max = 120.dp)
+                    .onFocusChanged { if (it.isFocused) onInputFocus() }
                     .semantics { contentDescription = "输入用药问题" },
                 textStyle = TextStyle(
                     color = TextPrimary,
@@ -1231,13 +1298,6 @@ private fun ChatComposer(
                         label = "联网检索",
                         icon = Icons.Filled.Language,
                         onClick = onToggleWebSearch
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    ComposerModeChip(
-                        selected = useKnowledgeBase,
-                        label = "知识库",
-                        icon = Icons.Filled.Book,
-                        onClick = onToggleUseKnowledgeBase
                     )
                 }
                 Spacer(Modifier.width(8.dp))
